@@ -1,0 +1,1303 @@
+// Dirt Town VR launcher and setup ("DirtTown vr launcher.exe"). Finds the game, installs the mod files, edits the key bindings in
+// vrprobe.ini, checks SteamVR / OpenXR and starts the game with the mod. Drawn with GDI+ in the look of the game's menus.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <objidl.h>
+#include <gdiplus.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <tlhelp32.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <string>
+#include <vector>
+
+using namespace Gdiplus;
+
+#define LAUNCHER_VERSION L"v0.9.85"
+static const float W = 760.0f, H = 1092.0f;  // logical window size (scaled by the system DPI)
+
+// ---------------------------------------------------------------- state
+struct KeyRow { const wchar_t *label; const char *ini; int def; int vk; };
+static const int NKEYS = 5;
+static KeyRow g_keys[NKEYS] = {
+    {L"RECENTER VIEW", "recenter_key", VK_F7, VK_F7},
+    {L"VR MENU", "panel_key", VK_F4, VK_F4},
+    {L"FIRST PERSON ON FOOT", "fp_key", 0xDC, 0xDC},
+    {L"MOUSE BLOCK WHILE DRIVING", "mouse_block_key", VK_F1, VK_F1},
+    {L"SCREENSHOT", "screenshot_key", VK_SNAPSHOT, VK_SNAPSHOT},
+};
+struct Check { std::wstring label, hint; int state; };  // 0 ok, 1 warning, 2 missing
+static std::vector<Check> g_checks;
+
+static HWND g_hwnd;
+static float g_scale = 1.0f;
+static std::wstring g_exeDir, g_pkgDir, g_gameDir, g_modDir, g_status;  // g_pkgDir: where the mod files of the package are (the mod\ folder next to the launcher, or the launcher folder itself)
+static std::vector<std::wstring> g_libs;
+static int g_capture = -1;     // key row waiting for a key press
+static int g_hover = -1;
+static bool g_statusRed = false;
+static bool g_ffbOn = false;        // vrprobe.ini ffb_on: force feedback straight to the wheel / FFB joystick
+static int g_ffbStr = 70;           // vrprobe.ini ffb_strength_pct (wheel)
+static int g_ffbStr2 = 70;          // vrprobe.ini ffb_stick_strength_pct (joystick)
+static std::wstring g_ffbWheel, g_ffbStick;  // vrprobe.ini ffb_wheel / ffb_stick: "" auto, "none", or a device name
+static bool g_mouseLock = false;    // vrprobe.ini cockpit_mouse_lock: mouse look blocked in the cockpit from the start
+static bool g_diagOff = false;    // vrprobe.ini diagnostics=0: no CSV traces or periodic frame reports (the log stays)
+static bool g_matchFov = false;     // vrprobe.ini match_headset_fov: render with the headset's own projection (for double vision)
+static bool g_useOvr = false;       // vrprobe.ini backend=openvr: talk to SteamVR through OpenVR instead of OpenXR
+static bool g_forceXr = true;       // start the game with XR_RUNTIME_JSON = SteamVR's OpenXR runtime
+static std::wstring g_steamXr;      // steamxr_win64.json of the SteamVR install
+
+enum { B_BROWSE = 1, B_INSTALL, B_LOG, B_LAUNCH, B_RESET, B_UNINSTALL, B_XRFORCE, B_COLLECT, B_MATCH, B_OVR, B_NEWS, B_SIMDEF, B_DIAG, B_FFB, B_FFBSTR, B_FFBWHEEL, B_FFBSTICK, B_FFBSTR2, B_MLOCK, B_KEY0 = 22 };
+struct Btn { int id; RectF r; };
+static std::vector<Btn> g_btns;
+
+// ---------------------------------------------------------------- small helpers
+static bool fileExists(const std::wstring &p) { const DWORD a = GetFileAttributesW(p.c_str()); return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY); }
+static bool dirExists(const std::wstring &p) { const DWORD a = GetFileAttributesW(p.c_str()); return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY); }
+static std::wstring slash(std::wstring p) { if (!p.empty() && p.back() != L'\\' && p.back() != L'/') p += L'\\'; return p; }
+static long long fileSize(const std::wstring &p) {
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d)) return -1;
+    return ((long long)d.nFileSizeHigh << 32) | d.nFileSizeLow;
+}
+static std::string narrow(const std::wstring &w) {
+    if (w.empty()) return std::string();
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s((size_t)n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
+    return s;
+}
+static std::wstring widen(const std::string &s) {
+    if (s.empty()) return std::wstring();
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    std::wstring w((size_t)n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], n);
+    return w;
+}
+static std::wstring lower(std::wstring s) { for (auto &c : s) c = (wchar_t)towlower(c); return s; }
+static float fmaxf2(float a, float b) { return a > b ? a : b; }
+
+static std::wstring launcherIni() { return g_exeDir + L"DirtTownVR.ini"; }
+// Elevation check: -1 unknown, 0 normal, 1 elevated. A process we cannot even open from a normal one is elevated (access denied).
+static int lcElevation(HANDLE proc, bool *denied) {
+    if (denied) *denied = false;
+    HANDLE tok = nullptr;
+    if (!OpenProcessToken(proc, TOKEN_QUERY, &tok)) {
+        if (denied && GetLastError() == ERROR_ACCESS_DENIED) *denied = true;
+        return -1;
+    }
+    TOKEN_ELEVATION te{};
+    DWORD n = 0;
+    const int r = GetTokenInformation(tok, TokenElevation, &te, sizeof te, &n) ? (te.TokenIsElevated ? 1 : 0) : -1;
+    CloseHandle(tok);
+    return r;
+}
+
+static std::wstring compatReport(const std::wstring &exe) {
+    std::wstring t;
+    bool any = false;
+    const struct { HKEY root; const wchar_t *label; } roots[2] = {{HKEY_CURRENT_USER, L"this user"}, {HKEY_LOCAL_MACHINE, L"all users"}};
+    for (int i = 0; i < 2; i++) {
+        wchar_t val[512] = {0};
+        DWORD sz = sizeof val;
+        if (RegGetValueW(roots[i].root, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers", exe.c_str(), RRF_RT_REG_SZ, nullptr, val, &sz) != ERROR_SUCCESS) continue;
+        any = true;
+        std::wstring v(val);
+        for (size_t k = 0; k < v.size(); k++) v[k] = (wchar_t)towupper(v[k]);
+        t += std::wstring(L"Compatibility settings (") + roots[i].label + L"): " + val + L"\r\n";
+        t += std::wstring(L"  run as administrator: ") + (v.find(L"RUNASADMIN") != std::wstring::npos ? L"YES" : L"no") + L"\r\n";
+        t += std::wstring(L"  fullscreen optimizations: ") + (v.find(L"DISABLEDXMAXIMIZEDWINDOWEDMODE") != std::wstring::npos ? L"DISABLED" : L"enabled") + L"\r\n";
+    }
+    if (!any) t += L"Compatibility settings: none (not forced to run as administrator, fullscreen optimizations enabled)\r\n";
+    return t;
+}
+
+static std::wstring elevationReport() {
+    std::wstring t;
+    bool d = false;
+    const int me = lcElevation(GetCurrentProcess(), &d);
+    t += std::wstring(L"Launcher: ") + (me == 1 ? L"RUNS AS ADMINISTRATOR" : (me == 0 ? L"normal" : L"unknown")) + L"\r\n";
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return t;
+    static const wchar_t *names[] = {L"steam.exe", L"vrserver.exe", L"vrcompositor.exe", L"vrmonitor.exe", L"dirttown.exe"};
+    PROCESSENTRY32W pe;
+    pe.dwSize = sizeof pe;
+    bool seen[5] = {false, false, false, false, false};
+    int elev = 0, norm = 0;
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+        for (int i = 0; i < 5; i++) {
+            if (_wcsicmp(pe.szExeFile, names[i]) != 0 || seen[i]) continue;
+            seen[i] = true;
+            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+            bool denied = false;
+            int el = -1;
+            if (h) { el = lcElevation(h, &denied); CloseHandle(h); }
+            else if (GetLastError() == ERROR_ACCESS_DENIED) denied = true;
+            if (el < 0 && denied && me == 0) el = 1;
+            t += std::wstring(names[i]) + L": " + (el == 1 ? L"ADMINISTRATOR" : (el == 0 ? L"normal" : L"unknown")) + L"\r\n";
+            if (el == 1) elev++; else if (el == 0) norm++;
+        }
+    CloseHandle(snap);
+    if (!g_gameDir.empty()) t += L"dirttown.exe " + compatReport(g_gameDir + L"dirttown.exe");
+    if ((me == 1 && norm > 0) || (me == 0 && elev > 0)) t += L"WARNING: elevation levels differ between the launcher and Steam / SteamVR / the game. Run them all the same way (normally none as administrator).\r\n";
+    return t;
+}
+
+static std::wstring workDir() { return g_modDir.empty() ? g_pkgDir : g_modDir; }  // folder of vrprobe.ini
+static std::wstring modIni() { return workDir() + L"vrprobe.ini"; }
+
+// ---------------------------------------------------------------- key names (same text as vrprobe.ini)
+static std::string vkToText(int vk) {
+    char b[32];
+    if (vk >= VK_F1 && vk <= VK_F24) snprintf(b, sizeof b, "F%d", vk - VK_F1 + 1);
+    else if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) snprintf(b, sizeof b, "%c", vk);
+    else if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) snprintf(b, sizeof b, "Num%d", vk - VK_NUMPAD0);
+    else snprintf(b, sizeof b, "0x%02X", vk);
+    return b;
+}
+static int textToVk(const char *s, int def) {
+    while (*s == ' ') s++;
+    if (!*s) return def;
+    if ((s[0] == 'F' || s[0] == 'f') && isdigit((unsigned char)s[1])) {
+        const int n = atoi(s + 1);
+        if (n >= 1 && n <= 24) return VK_F1 + n - 1;
+    }
+    if (!_strnicmp(s, "Num", 3) && isdigit((unsigned char)s[3])) return VK_NUMPAD0 + (s[3] - '0');
+    if (s[1] == 0 && isalnum((unsigned char)s[0])) return toupper((unsigned char)s[0]);
+    char *e = nullptr;
+    const long v = strtol(s, &e, 0);
+    if (e != s && v > 0 && v < 255) return (int)v;
+    return def;
+}
+static std::wstring keyName(int vk) {
+    if (vk >= VK_F1 && vk <= VK_F24) { wchar_t b[8]; swprintf(b, 8, L"F%d", vk - VK_F1 + 1); return b; }
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) { wchar_t b[12]; swprintf(b, 12, L"NUM %d", vk - VK_NUMPAD0); return b; }
+    UINT sc = MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC);
+    LONG lp = (LONG)(sc << 16);
+    if (vk == VK_INSERT || vk == VK_DELETE || vk == VK_HOME || vk == VK_END || vk == VK_PRIOR || vk == VK_NEXT || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN)
+        lp |= (1 << 24);
+    wchar_t b[64] = L"";
+    if (GetKeyNameTextW(lp, b, 64) > 0) { std::wstring s = b; for (auto &c : s) c = (wchar_t)towupper(c); return s; }
+    wchar_t h[16];
+    swprintf(h, 16, L"KEY 0x%02X", vk);
+    return h;
+}
+static void loadKeys() {
+    const std::string ini = narrow(modIni());
+    for (auto &k : g_keys) {
+        char b[64] = "";
+        GetPrivateProfileStringA("vr", k.ini, "", b, sizeof b, ini.c_str());
+        k.vk = textToVk(b, k.def);
+    }
+}
+static void saveKey(const KeyRow &k) {
+    WritePrivateProfileStringA("vr", k.ini, vkToText(k.vk).c_str(), narrow(modIni()).c_str());
+}
+
+// ---------------------------------------------------------------- environment checks
+static bool regString(HKEY root, const wchar_t *sub, const wchar_t *name, REGSAM wow, std::wstring &out) {
+    HKEY k;
+    if (RegOpenKeyExW(root, sub, 0, KEY_READ | wow, &k) != ERROR_SUCCESS) return false;
+    wchar_t b[1024];
+    DWORD n = sizeof b, t = 0;
+    const bool ok = RegQueryValueExW(k, name, nullptr, &t, (LPBYTE)b, &n) == ERROR_SUCCESS && (t == REG_SZ || t == REG_EXPAND_SZ);
+    RegCloseKey(k);
+    if (ok) out = b;
+    return ok;
+}
+static void findLibraries() {
+    g_libs.clear();
+    std::wstring steam;
+    if (!regString(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", 0, steam))
+        regString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Valve\\Steam", L"InstallPath", 0, steam);
+    if (steam.empty()) return;
+    for (auto &c : steam) if (c == L'/') c = L'\\';
+    steam = slash(steam);
+    g_libs.push_back(steam);
+    FILE *f = _wfopen((steam + L"steamapps\\libraryfolders.vdf").c_str(), L"rb");
+    if (!f) return;
+    std::string txt;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) txt.append(buf, n);
+    fclose(f);
+    size_t pos = 0;
+    while ((pos = txt.find("\"path\"", pos)) != std::string::npos) {
+        pos += 6;
+        const size_t a = txt.find('"', pos);
+        if (a == std::string::npos) break;
+        const size_t b = txt.find('"', a + 1);
+        if (b == std::string::npos) break;
+        std::string p = txt.substr(a + 1, b - a - 1), q;
+        for (size_t i = 0; i < p.size(); i++) { q += p[i]; if (p[i] == '\\' && i + 1 < p.size() && p[i + 1] == '\\') i++; }
+        std::wstring w = slash(widen(q));
+        bool dup = false;
+        for (auto &l : g_libs) if (lower(l) == lower(w)) dup = true;
+        if (!dup) g_libs.push_back(w);
+        pos = b + 1;
+    }
+}
+static std::wstring findGame() {
+    static const wchar_t *names[] = {L"Dirt Town", L"Dirt Town Demo"};  // the full game first
+    for (auto &l : g_libs)
+        for (auto n : names) {
+            const std::wstring d = l + L"steamapps\\common\\" + n + L"\\";
+            if (fileExists(d + L"dirttown.exe")) return d;
+        }
+    return L"";
+}
+static bool processRunning(const wchar_t *exe) {
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (s == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W pe;
+    pe.dwSize = sizeof pe;
+    bool found = false;
+    if (Process32FirstW(s, &pe))
+        do { if (!_wcsicmp(pe.szExeFile, exe)) { found = true; break; } } while (Process32NextW(s, &pe));
+    CloseHandle(s);
+    return found;
+}
+// Version of a vrprobe.dll: the build puts "VRPROBE_VERSION=vX.Y.Z" in the file. Empty if the file has no marker (older build).
+static std::wstring dllVersion(const std::wstring &path) {
+    FILE *f = _wfopen(path.c_str(), L"rb");
+    if (!f) return L"";
+    std::string data;
+    char buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) data.append(buf, n);
+    fclose(f);
+    const std::string key = "VRPROBE_VERSION=";
+    const size_t p = data.find(key);
+    if (p == std::string::npos) return L"";
+    std::string v;
+    for (size_t i = p + key.size(); i < data.size() && data[i] && v.size() < 20; i++) v += data[i];
+    return widen(v);
+}
+static bool hasModFiles(const std::wstring &d) { return !d.empty() && fileExists(d + L"vrprobe.dll") && fileExists(d + L"SDL3_real.dll"); }
+
+static void refresh() {
+    g_useOvr = GetPrivateProfileIntW(L"vr", L"backend_openvr", 0, ((g_modDir.empty() ? g_pkgDir : g_modDir) + L"vrprobe.ini").c_str()) != 0;
+    g_matchFov = GetPrivateProfileIntW(L"vr", L"match_headset_fov", 0, ((g_modDir.empty() ? g_pkgDir : g_modDir) + L"vrprobe.ini").c_str()) != 0;
+    g_diagOff = GetPrivateProfileIntW(L"vr", L"diagnostics", 1, ((g_modDir.empty() ? g_pkgDir : g_modDir) + L"vrprobe.ini").c_str()) == 0;
+    {
+        const std::wstring ini = (g_modDir.empty() ? g_pkgDir : g_modDir) + L"vrprobe.ini";
+        g_ffbOn = GetPrivateProfileIntW(L"vr", L"ffb_on", 0, ini.c_str()) != 0;
+        g_mouseLock = GetPrivateProfileIntW(L"vr", L"cockpit_mouse_lock", 0, ini.c_str()) != 0;
+        g_ffbStr = GetPrivateProfileIntW(L"vr", L"ffb_strength_pct", 70, ini.c_str());
+        g_ffbStr2 = GetPrivateProfileIntW(L"vr", L"ffb_stick_strength_pct", g_ffbStr * GetPrivateProfileIntW(L"vr", L"ffb_stick_pct", 100, ini.c_str()) / 100, ini.c_str());
+        wchar_t b[128];
+        GetPrivateProfileStringW(L"vr", L"ffb_wheel", L"", b, 128, ini.c_str()); g_ffbWheel = b;
+        GetPrivateProfileStringW(L"vr", L"ffb_stick", L"", b, 128, ini.c_str()); g_ffbStick = b;
+    }
+    // where is the mod: the game folder if installed there, otherwise next to the launcher
+    g_modDir.clear();
+    if (hasModFiles(g_gameDir)) g_modDir = g_gameDir;
+    else if (hasModFiles(g_pkgDir)) g_modDir = g_pkgDir;
+
+    g_checks.clear();
+    const bool game = !g_gameDir.empty() && fileExists(g_gameDir + L"dirttown.exe");
+    g_checks.push_back({L"DIRT TOWN FOUND", game ? L"" : L"Press BROWSE and pick the Dirt Town folder.", game ? 0 : 2});
+
+    {
+        const std::wstring pkgVer = hasModFiles(g_pkgDir) ? dllVersion(g_pkgDir + L"vrprobe.dll") : L"";
+        const std::wstring package = pkgVer.empty() ? std::wstring(LAUNCHER_VERSION) : pkgVer;
+        if (g_modDir.empty() || g_modDir != g_gameDir) {  // the copy next to the launcher is only the package, not an installation
+            g_checks.push_back({L"MOD FILES", hasModFiles(g_pkgDir) ? L"Not installed in the game folder yet (package " + package + L" is ready): press INSTALL AND UPDATE." : L"vrprobe.dll / SDL3_real.dll not found next to this launcher.", 2});
+        } else {
+            std::wstring inst = dllVersion(g_modDir + L"vrprobe.dll");
+            const bool differs = g_modDir == g_gameDir && lower(g_gameDir) != lower(g_pkgDir) && hasModFiles(g_pkgDir) &&
+                (fileSize(g_pkgDir + L"vrprobe.dll") != fileSize(g_gameDir + L"vrprobe.dll") || fileSize(g_pkgDir + L"SDL3_real.dll") != fileSize(g_gameDir + L"SDL3_real.dll"));
+            const std::wstring label = L"MOD FILES  " + (inst.empty() ? std::wstring(L"(older version)") : inst);
+            if (differs || (!inst.empty() && inst != package && g_modDir == g_gameDir))
+                g_checks.push_back({label, L"Installed " + (inst.empty() ? std::wstring(L"an older version") : inst) + L", this package is " + package + L": press INSTALL AND UPDATE.", 1});
+            else
+                g_checks.push_back({label, L"", 0});
+        }
+    }
+
+    bool vrInstalled = false;
+    g_steamXr.clear();
+    for (auto &l : g_libs) {
+        if (fileExists(l + L"steamapps\\common\\SteamVR\\bin\\win64\\vrserver.exe")) vrInstalled = true;
+        if (g_steamXr.empty() && fileExists(l + L"steamapps\\common\\SteamVR\\steamxr_win64.json")) g_steamXr = l + L"steamapps\\common\\SteamVR\\steamxr_win64.json";
+    }
+    g_checks.push_back({L"STEAMVR INSTALLED", vrInstalled ? L"" : L"Install SteamVR from Steam (Library > Tools).", vrInstalled ? 0 : 2});
+
+    std::wstring rt;
+    bool xrOk = false;
+    if (regString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime", KEY_WOW64_64KEY, rt)) {
+        const std::wstring l = lower(rt);
+        xrOk = l.find(L"steamvr") != std::wstring::npos || l.find(L"steamxr") != std::wstring::npos;
+    }
+    if (xrOk) g_checks.push_back({L"STEAMVR IS THE OPENXR RUNTIME", L"", 0});
+    else if (g_forceXr && !g_steamXr.empty()) g_checks.push_back({L"STEAMVR IS THE OPENXR RUNTIME", L"Another runtime is the default: the game is started with SteamVR's (FORCE is on).", 0});
+    else g_checks.push_back({L"STEAMVR IS THE OPENXR RUNTIME", L"Turn FORCE on, or in SteamVR: Settings > OpenXR > Set SteamVR as OpenXR runtime.", 1});
+
+    const bool run = processRunning(L"vrserver.exe") || processRunning(L"vrmonitor.exe");
+    g_checks.push_back({L"STEAMVR RUNNING", run ? L"" : L"Start SteamVR and put the headset on before you launch.", run ? 0 : 1});
+}
+
+// ---------------------------------------------------------------- actions
+static void setStatus(const std::wstring &s, bool red = false) { g_status = s; g_statusRed = red; InvalidateRect(g_hwnd, nullptr, FALSE); }
+
+static void saveGameDir() { WritePrivateProfileStringW(L"launcher", L"game_dir", g_gameDir.c_str(), launcherIni().c_str()); }
+
+static void doBrowse() {
+    wchar_t name[MAX_PATH] = L"";
+    BROWSEINFOW bi{};
+    bi.hwndOwner = g_hwnd;
+    bi.pszDisplayName = name;
+    bi.lpszTitle = L"Select the Dirt Town folder (the one that contains dirttown.exe)";
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+    if (!pidl) return;
+    wchar_t path[MAX_PATH];
+    if (SHGetPathFromIDListW(pidl, path)) {
+        const std::wstring d = slash(path);
+        if (fileExists(d + L"dirttown.exe")) { g_gameDir = d; saveGameDir(); refresh(); loadKeys(); setStatus(L"Game folder set."); }
+        else setStatus(L"dirttown.exe is not in that folder.", true);
+    }
+    CoTaskMemFree(pidl);
+}
+
+static bool copyFile(const std::wstring &from, const std::wstring &to) { return CopyFileW(from.c_str(), to.c_str(), FALSE) != 0; }
+
+static int CALLBACK simdefBrowseCb(HWND wnd, UINT msg, LPARAM, LPARAM data) {
+    if (msg == BFFM_INITIALIZED && data) SendMessageW(wnd, BFFM_SETSELECTIONW, TRUE, data);
+    return 0;
+}
+
+// Copies "Dirt Town.simdef" and icon.jpg (from the simhub folder of the package, or of the game folder) to a folder the user picks.
+static void doSimDef() {
+    std::wstring src;
+    if (dirExists(g_pkgDir + L"simhub")) src = g_pkgDir + L"simhub\\";
+    else if (!g_gameDir.empty() && dirExists(g_gameDir + L"simhub")) src = g_gameDir + L"simhub\\";
+    if (src.empty() || !fileExists(src + L"Dirt Town.simdef")) { setStatus(L"The simhub folder (Dirt Town.simdef) was not found next to the launcher.", true); return; }
+    std::wstring start;
+    wchar_t la[MAX_PATH];
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", la, MAX_PATH)) {
+        start = slash(la) + L"SimHub\\ExternalSims";
+        if (!dirExists(start)) start = slash(la) + L"SimHub";
+        if (!dirExists(start)) start.clear();
+    }
+    wchar_t name[MAX_PATH] = L"";
+    BROWSEINFOW bi{};
+    bi.hwndOwner = g_hwnd;
+    bi.pszDisplayName = name;
+    bi.lpszTitle = L"Where should the SimHub definition (Dirt Town.simdef and icon.jpg) be copied to?";
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    bi.lpfn = simdefBrowseCb;
+    bi.lParam = start.empty() ? 0 : (LPARAM)start.c_str();
+    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+    if (!pidl) return;
+    wchar_t path[MAX_PATH];
+    if (SHGetPathFromIDListW(pidl, path)) {
+        const std::wstring d = slash(path);
+        const bool ok = copyFile(src + L"Dirt Town.simdef", d + L"Dirt Town.simdef");
+        if (fileExists(src + L"icon.jpg")) copyFile(src + L"icon.jpg", d + L"icon.jpg");
+        setStatus(ok ? L"SimHub definition copied to " + d : L"Could not copy the definition to " + d, !ok);
+    }
+    CoTaskMemFree(pidl);
+}
+
+static void doInstall() {
+    if (g_gameDir.empty() || !fileExists(g_gameDir + L"dirttown.exe")) { setStatus(L"Pick the game folder first (BROWSE).", true); return; }
+    if (!hasModFiles(g_pkgDir)) { setStatus(L"vrprobe.dll / SDL3_real.dll not found next to the launcher (mod folder).", true); return; }
+    if (lower(g_pkgDir) == lower(g_gameDir)) { setStatus(L"The launcher is already in the game folder: nothing to copy."); return; }
+    if (processRunning(L"dirttown.exe")) { setStatus(L"Close the game first, its files are in use.", true); return; }
+    bool ok = copyFile(g_pkgDir + L"vrprobe.dll", g_gameDir + L"vrprobe.dll") && copyFile(g_pkgDir + L"SDL3_real.dll", g_gameDir + L"SDL3_real.dll");
+    if (ok && fileExists(g_pkgDir + L"openvr_api.dll")) copyFile(g_pkgDir + L"openvr_api.dll", g_gameDir + L"openvr_api.dll");
+    if (ok && dirExists(g_pkgDir + L"simhub")) {
+        CreateDirectoryW((g_gameDir + L"simhub").c_str(), nullptr);
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((g_pkgDir + L"simhub\\*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                copyFile(g_pkgDir + L"simhub\\" + fd.cFileName, g_gameDir + L"simhub\\" + fd.cFileName);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
+    // keep the settings the user already has: bring an existing vrprobe.ini across only when the game folder has none
+    if (ok && fileExists(g_pkgDir + L"vrprobe.ini") && !fileExists(g_gameDir + L"vrprobe.ini")) copyFile(g_pkgDir + L"vrprobe.ini", g_gameDir + L"vrprobe.ini");
+    refresh();
+    loadKeys();
+    if (ok) setStatus(L"Mod files installed in the game folder.");
+    else setStatus(L"Could not copy the files (error " + std::to_wstring(GetLastError()) + L"). Is the game running?", true);
+}
+
+// The full game ships without steam_appid.txt. Started directly (as this launcher does) it then restarts itself through the Steam
+// client, and that new process does not get SDL3_DYNAMIC_API: the mod never loads. With steam_appid.txt next to the exe the game
+// stays in this process. The app id comes from the Steam library's appmanifest for this folder.
+static std::wstring steamAppIdFor(const std::wstring &gameDir) {
+    std::wstring d = gameDir;
+    while (!d.empty() && (d.back() == L'\\' || d.back() == L'/')) d.pop_back();
+    const size_t s1 = d.find_last_of(L"\\/");
+    if (s1 == std::wstring::npos) return L"";
+    const std::wstring folder = d.substr(s1 + 1), common = d.substr(0, s1);
+    const size_t s2 = common.find_last_of(L"\\/");
+    if (s2 == std::wstring::npos) return L"";
+    const std::wstring steamapps = common.substr(0, s2 + 1);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((steamapps + L"appmanifest_*.acf").c_str(), &fd);
+    std::wstring id;
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            FILE *f = _wfopen((steamapps + fd.cFileName).c_str(), L"rb");
+            if (!f) continue;
+            std::string txt;
+            char buf[8192];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof buf, f)) > 0) txt.append(buf, n);
+            fclose(f);
+            auto val = [&](const char *key) -> std::string {
+                const std::string k = std::string("\"") + key + "\"";
+                size_t p = txt.find(k);
+                if (p == std::string::npos) return "";
+                p = txt.find('"', p + k.size());
+                if (p == std::string::npos) return "";
+                const size_t e = txt.find('"', p + 1);
+                return e == std::string::npos ? "" : txt.substr(p + 1, e - p - 1);
+            };
+            if (lower(widen(val("installdir"))) == lower(folder)) { id = widen(val("appid")); break; }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    if (id.empty()) id = lower(folder) == L"dirt town demo" ? L"5471710" : L"5275590";  // known ids if the manifest is elsewhere
+    return id;
+}
+static bool ensureSteamAppId(const std::wstring &gameDir) {  // true if the file is there (shipped or written now)
+    const std::wstring f = gameDir + L"steam_appid.txt";
+    if (fileExists(f)) return true;
+    const std::string id = narrow(steamAppIdFor(gameDir));
+    FILE *o = _wfopen(f.c_str(), L"wb");
+    if (!o) return false;
+    fwrite(id.data(), 1, id.size(), o);
+    fclose(o);
+    FILE *m = _wfopen((gameDir + L"vrprobe_appid.created").c_str(), L"wb");  // marks the file as ours, so uninstall removes it
+    if (m) fclose(m);
+    return true;
+}
+
+static void doUninstall() {
+    if (g_gameDir.empty() || !fileExists(g_gameDir + L"vrprobe.dll")) { setStatus(L"The mod is not installed in the game folder.", true); return; }
+    if (lower(g_exeDir) == lower(g_gameDir)) { setStatus(L"The launcher runs from the game folder: remove the files by hand.", true); return; }
+    if (processRunning(L"dirttown.exe")) { setStatus(L"Close the game first, its files are in use.", true); return; }
+    if (MessageBoxW(g_hwnd, (L"Remove the mod from the game folder?\n\n" + g_gameDir + L"\n\nvrprobe.dll, SDL3_real.dll and the simhub folder will be deleted. The game itself is not touched.").c_str(),
+                    L"Uninstall Dirt Town VR", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    bool ok = true;
+    const wchar_t *files[] = {L"vrprobe.dll", L"SDL3_real.dll", L"openvr_api.dll"};
+    for (auto f : files) if (fileExists(g_gameDir + f) && !DeleteFileW((g_gameDir + f).c_str())) ok = false;
+    if (dirExists(g_gameDir + L"simhub")) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((g_gameDir + L"simhub\\*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileW((g_gameDir + L"simhub\\" + fd.cFileName).c_str()); } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        RemoveDirectoryW((g_gameDir + L"simhub").c_str());
+    }
+    if (fileExists(g_gameDir + L"vrprobe_appid.created")) {  // steam_appid.txt written by this launcher (the game did not ship one)
+        DeleteFileW((g_gameDir + L"steam_appid.txt").c_str());
+        DeleteFileW((g_gameDir + L"vrprobe_appid.created").c_str());
+    }
+    if (MessageBoxW(g_hwnd, L"Also delete your settings and logs (vrprobe.ini, vrprobe.log, vrprobe_couple_trace.csv, vrprobe_perf.csv)?\n\nChoose No to keep your settings for a later install.", L"Uninstall Dirt Town VR", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+        const wchar_t *extra[] = {L"vrprobe.ini", L"vrprobe.log", L"vrprobe_couple_trace.csv", L"vrprobe_perf.csv"};
+        for (auto f : extra) if (fileExists(g_gameDir + f)) DeleteFileW((g_gameDir + f).c_str());
+    }
+    refresh();
+    loadKeys();
+    if (ok) setStatus(L"Mod removed from the game folder.");
+    else setStatus(L"Some files could not be deleted (error " + std::to_wstring(GetLastError()) + L").", true);
+}
+
+// Collect everything needed to diagnose a problem into one zip on the desktop: the mod's log, trace and settings, SteamVR's
+// compositor and server logs, and a small info file.
+static bool runHidden(const std::wstring &cmd, DWORD waitMs) {
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    std::wstring c = cmd;
+    if (!CreateProcessW(nullptr, &c[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return false;
+    const DWORD w = WaitForSingleObject(pi.hProcess, waitMs);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return w == WAIT_OBJECT_0 && code == 0;
+}
+
+static void doCollect() {
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    const std::wstring dir = slash(tmp) + L"DirtTownVR_logs_" + std::to_wstring(GetTickCount64()) + L"\\";
+    if (!CreateDirectoryW(dir.c_str(), nullptr)) { setStatus(L"Could not create a temporary folder.", true); return; }
+    std::vector<std::wstring> names;
+    auto add = [&](const std::wstring &src, const std::wstring &name) {
+        if (fileExists(src) && copyFile(src, dir + name)) names.push_back(name);
+    };
+    const std::wstring wd = workDir();
+    add(wd + L"vrprobe.log", L"vrprobe.log");
+    add(wd + L"vrprobe_couple_trace.csv", L"vrprobe_couple_trace.csv");
+    add(wd + L"vrprobe_perf.csv", L"vrprobe_perf.csv");
+    add(wd + L"vrprobe.ini", L"vrprobe.ini");
+    {   // image dumps made with Shift + the key left of 1 (newest 12 files)
+        std::vector<std::wstring> dumps;
+        WIN32_FIND_DATAW fd;
+        HANDLE fh = FindFirstFileW((wd + L"vrprobe_dump_*").c_str(), &fd);
+        if (fh != INVALID_HANDLE_VALUE) {
+            do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) dumps.push_back(fd.cFileName); } while (FindNextFileW(fh, &fd));
+            FindClose(fh);
+        }
+        for (size_t i = 1; i < dumps.size(); i++)  // names start with a timestamp, so sorting by name = oldest first
+            for (size_t j = i; j > 0 && dumps[j] < dumps[j - 1]; j--) dumps[j].swap(dumps[j - 1]);
+        const size_t from = dumps.size() > 12 ? dumps.size() - 12 : 0;
+        for (size_t i = from; i < dumps.size(); i++) add(wd + dumps[i], dumps[i]);
+    }
+    std::wstring steamLogs;
+    for (auto &l : g_libs) { if (dirExists(l + L"logs")) { steamLogs = l + L"logs\\"; break; } }
+    if (!steamLogs.empty()) {
+        add(steamLogs + L"vrcompositor.txt", L"vrcompositor.txt");
+        add(steamLogs + L"vrserver.txt", L"vrserver.txt");
+    }
+    {   // info file
+        std::wstring rt;
+        regString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime", KEY_WOW64_64KEY, rt);
+        std::wstring t = L"Dirt Town VR launcher " LAUNCHER_VERSION L"\r\n";
+        t += L"Game folder: " + g_gameDir + L"\r\nMod folder: " + g_modDir + L"\r\n";
+        t += L"Active OpenXR runtime (system): " + rt + L"\r\n";
+        t += L"\r\nElevation (administrator) check:\r\n" + elevationReport() + L"\r\n";
+        t += L"Force SteamVR OpenXR at launch: " + std::wstring(g_forceXr ? L"on" : L"off") + L"\r\nSteamVR OpenXR file: " + g_steamXr + L"\r\n";
+        {   // registered OpenXR API layers
+            const struct { HKEY root; const wchar_t *rn; const wchar_t *sub; } lk[] = {
+                {HKEY_LOCAL_MACHINE, L"HKLM implicit", L"SOFTWARE\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit"},
+                {HKEY_LOCAL_MACHINE, L"HKLM explicit", L"SOFTWARE\\Khronos\\OpenXR\\1\\ApiLayers\\Explicit"},
+                {HKEY_CURRENT_USER, L"HKCU implicit", L"SOFTWARE\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit"},
+                {HKEY_CURRENT_USER, L"HKCU explicit", L"SOFTWARE\\Khronos\\OpenXR\\1\\ApiLayers\\Explicit"}};
+            bool any = false;
+            for (auto &k : lk) {
+                HKEY h;
+                if (RegOpenKeyExW(k.root, k.sub, 0, KEY_READ | KEY_WOW64_64KEY, &h) != ERROR_SUCCESS) continue;
+                for (DWORD i = 0;; i++) {
+                    wchar_t nm[1024];
+                    DWORD nlen = 1024, type = 0, data = 0, dlen = sizeof data;
+                    if (RegEnumValueW(h, i, nm, &nlen, nullptr, &type, (LPBYTE)&data, &dlen) != ERROR_SUCCESS) break;
+                    t += L"OpenXR API layer (" + std::wstring(k.rn) + L"): " + nm + ((type == REG_DWORD && data != 0) ? L" [disabled]" : L" [enabled]") + L"\r\n";
+                    any = true;
+                }
+                RegCloseKey(h);
+            }
+            if (!any) t += L"OpenXR API layers registered: none\r\n";
+        }
+        t += L"OpenVR backend (vrprobe.ini): " + std::wstring(g_useOvr ? L"on" : L"off (OpenXR)") + L"\r\n";
+        t += L"Match headset projection (vrprobe.ini): " + std::wstring(g_matchFov ? L"on" : L"off") + L"\r\n";
+        t += L"Diagnostics (vrprobe.ini): " + std::wstring(g_diagOff ? L"off" : L"on") + L"\r\n";
+        t += L"Force feedback (vrprobe.ini): " + std::wstring(g_ffbOn ? L"on" : L"off") + L", wheel strength " + std::to_wstring(g_ffbStr) + L" %, joystick strength " + std::to_wstring(g_ffbStr2) + L" %, wheel " + (g_ffbWheel.empty() ? L"auto" : g_ffbWheel) + L", joystick " + (g_ffbStick.empty() ? L"auto" : g_ffbStick) + L"\r\n";
+        t += L"SteamVR running: " + std::wstring(processRunning(L"vrserver.exe") ? L"yes" : L"no") + L"\r\n";
+        t += L"Game running: " + std::wstring(processRunning(L"dirttown.exe") ? L"yes" : L"no") + L"\r\n";
+        t += L"Steam logs folder: " + steamLogs + L"\r\n";
+        t += L"Files collected:";
+        for (auto &n : names) t += L" " + n;
+        t += L"\r\n";
+        const std::string u = narrow(t);
+        FILE *f = _wfopen((dir + L"info.txt").c_str(), L"wb");
+        if (f) { fwrite(u.data(), 1, u.size(), f); fclose(f); names.push_back(L"info.txt"); }
+    }
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    wchar_t desk[MAX_PATH] = L"";
+    SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desk);
+    wchar_t zn[64];
+    swprintf(zn, 64, L"DirtTownVR-logs-%04d%02d%02d-%02d%02d%02d.zip", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    const std::wstring zip = (desk[0] ? slash(desk) : g_exeDir) + zn;
+    bool ok = false;
+    if (names.size() > 1) {
+        std::wstring files;
+        for (auto &n : names) files += L" \"" + n + L"\"";
+        ok = runHidden(L"tar.exe -a -c -f \"" + zip + L"\" -C \"" + dir.substr(0, dir.size() - 1) + L"\"" + files, 30000);
+        if (!ok) {
+            std::wstring paths;
+            for (auto &n : names) paths += std::wstring(paths.empty() ? L"" : L",") + L"'" + dir + n + L"'";
+            ok = runHidden(L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Compress-Archive -Force -Path " + paths + L" -DestinationPath '" + zip + L"'\"", 60000);
+        }
+    }
+    for (auto &n : names) DeleteFileW((dir + n).c_str());
+    RemoveDirectoryW(dir.c_str());
+    if (ok && fileExists(zip)) {
+        std::wstring got;
+        for (auto &n : names) got += (got.empty() ? L"" : L", ") + n;
+        setStatus(L"Saved to the desktop: " + std::wstring(zn) + (steamLogs.empty() ? L"  (SteamVR logs not found)" : L""));
+        ShellExecuteW(g_hwnd, L"open", L"explorer.exe", (L"/select,\"" + zip + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+    } else {
+        setStatus(L"Could not create the zip (tar and PowerShell both failed).", true);
+    }
+}
+
+static void doLog() {
+    const std::wstring log = workDir() + L"vrprobe.log";
+    if (!fileExists(log)) { setStatus(L"No vrprobe.log yet: it is written when the game runs.", true); return; }
+    ShellExecuteW(g_hwnd, L"open", log.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+static void doLaunch() {
+    refresh();
+    if (g_gameDir.empty() || !fileExists(g_gameDir + L"dirttown.exe")) { setStatus(L"Pick the game folder first (BROWSE).", true); return; }
+    if (g_modDir.empty()) { setStatus(L"The mod files are missing: press INSTALL AND UPDATE.", true); return; }
+    if (processRunning(L"dirttown.exe")) { setStatus(L"The game is already running.", true); return; }
+    if (!(processRunning(L"vrserver.exe") || processRunning(L"vrmonitor.exe"))) {
+        if (MessageBoxW(g_hwnd, L"SteamVR is not running. The game would start flat on the monitor.\n\nLaunch anyway?", L"Dirt Town VR", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    }
+    if (!ensureSteamAppId(g_gameDir)) { setStatus(L"Could not write steam_appid.txt in the game folder (without it the game restarts through Steam and the mod does not load).", true); return; }
+    SetEnvironmentVariableW(L"SDL3_DYNAMIC_API", (g_modDir + L"vrprobe.dll").c_str());
+    if (g_forceXr && !g_steamXr.empty()) SetEnvironmentVariableW(L"XR_RUNTIME_JSON", g_steamXr.c_str());
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    std::wstring exe = g_gameDir + L"dirttown.exe";
+    std::wstring cmd = L"\"" + exe + L"\"";
+    if (CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, g_gameDir.c_str(), &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        setStatus(L"Game started" + std::wstring(g_forceXr && !g_steamXr.empty() ? L" with SteamVR as the OpenXR runtime" : L"") + L". Log: " + g_modDir + L"vrprobe.log");
+    } else {
+        setStatus(L"Could not start dirttown.exe (error " + std::to_wstring(GetLastError()) + L").", true);
+    }
+}
+
+static void doReset() {
+    for (auto &k : g_keys) { k.vk = k.def; saveKey(k); }
+    g_capture = -1;
+    setStatus(L"Keys reset to the defaults.");
+}
+
+// ---------------------------------------------------------------- drawing (the paper-and-ink look of the game's menus)
+static Color cPaper(255, 238, 231, 208), cInk(255, 38, 34, 30), cGrey(255, 118, 110, 98), cRed(255, 188, 50, 44), cDot(255, 160, 152, 136),
+    cBoard(255, 74, 64, 52), cGreen(255, 62, 108, 62), cAmber(255, 170, 110, 20);
+
+static FontFamily *g_fam, *g_mono;
+
+static void text(Graphics &g, const std::wstring &s, FontFamily *fam, float px, int style, const Color &c, float x, float y, float w, StringAlignment al = StringAlignmentNear, bool path = false) {
+    Font f(fam, px, style, UnitPixel);
+    SolidBrush b(c);
+    StringFormat sf;
+    sf.SetAlignment(al);
+    sf.SetTrimming(path ? StringTrimmingEllipsisPath : StringTrimmingEllipsisCharacter);
+    sf.SetFormatFlags(StringFormatFlagsNoWrap);
+    g.DrawString(s.c_str(), -1, &f, RectF(x, y, w, px * 1.6f), &sf, &b);
+}
+
+// Small option hint: wraps onto at most two lines inside its box (clipped there), so a long hint never runs past the window.
+static void hint(Graphics &g, const std::wstring &s, const Color &c, float x, float y, float w, bool bold = false) {
+    Font f(g_fam, 11.5f, bold ? FontStyleBold : FontStyleRegular, UnitPixel);
+    SolidBrush b(c);
+    StringFormat sf;
+    sf.SetTrimming(StringTrimmingEllipsisWord);
+    sf.SetFormatFlags(StringFormatFlagsLineLimit);
+    g.DrawString(s.c_str(), -1, &f, RectF(x, y, w, 11.5f * 2.6f), &sf, &b);
+}
+
+static void roundRect(GraphicsPath &p, float x, float y, float w, float h, float r) {
+    p.AddArc(x, y, r * 2, r * 2, 180, 90);
+    p.AddArc(x + w - r * 2, y, r * 2, r * 2, 270, 90);
+    p.AddArc(x + w - r * 2, y + h - r * 2, r * 2, r * 2, 0, 90);
+    p.AddArc(x, y + h - r * 2, r * 2, r * 2, 90, 90);
+    p.CloseFigure();
+}
+
+static void stampButton(Graphics &g, int id, const wchar_t *label, float x, float y, float w, float h, bool filled) {
+    g_btns.push_back({id, RectF(x, y, w, h)});
+    const bool hot = g_hover == id;
+    GraphicsPath p;
+    roundRect(p, x, y, w, h, 5);
+    const bool solid = filled || hot;
+    if (solid) { SolidBrush fb(Color(solid && !filled && hot ? 235 : 255, 188, 50, 44)); g.FillPath(&fb, &p); }
+    Pen pen(cRed, filled ? 3.0f : 2.4f);
+    g.DrawPath(&pen, &p);
+    if (!filled) { GraphicsPath p2; roundRect(p2, x + 4, y + 4, w - 8, h - 8, 3); Pen p3(cRed, 1.0f); g.DrawPath(&p3, &p2); }
+    text(g, label, g_fam, filled ? 20.0f : 15.0f, FontStyleBold, solid ? cPaper : cRed, x, y + (h - (filled ? 20.0f : 15.0f) * 1.25f) / 2, w, StringAlignmentCenter);
+}
+
+static void label(Graphics &g, const wchar_t *s, float x, float y) { text(g, s, g_fam, 13.0f, FontStyleBold, cRed, x, y, 300); }
+
+static void paint(HDC hdc) {
+    const int pw = (int)(W * g_scale), ph = (int)(H * g_scale);
+    Bitmap bmp(pw, ph, PixelFormat32bppPARGB);
+    Graphics g(&bmp);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+    g.ScaleTransform(g_scale, g_scale);
+    g_btns.clear();
+
+    // clipboard board, paper sheet, metal clip
+    SolidBrush board(cBoard);
+    g.FillRectangle(&board, 0.0f, 0.0f, W, H);
+    SolidBrush shadow(Color(90, 0, 0, 0)), paper(cPaper), ink(cInk);
+    g.FillRectangle(&shadow, 34.0f, 48.0f, W - 56.0f, H - 54.0f);
+    g.FillRectangle(&paper, 28.0f, 40.0f, W - 56.0f, H - 54.0f);
+    GraphicsPath clip;
+    roundRect(clip, W / 2 - 66, 12, 132, 46, 8);
+    SolidBrush clipB(Color(255, 150, 148, 142)), clipD(Color(255, 96, 94, 90));
+    g.FillPath(&clipB, &clip);
+    Pen clipP(Color(255, 96, 94, 90), 2.0f);
+    g.DrawPath(&clipP, &clip);
+    g.FillRectangle(&clipD, W / 2 - 40, 26.0f, 80.0f, 8.0f);
+
+    // title
+    text(g, L"DIRT TOWN VR", g_fam, 40.0f, FontStyleBold, cInk, 52, 62, 480);
+    text(g, std::wstring(L"LAUNCHER & SETUP  \x00B7  ") + LAUNCHER_VERSION + L"  \x00B7  MOD BY LAFFER", g_mono, 12.0f, FontStyleRegular, cGrey, 54, 112, 560);
+    {   // red stamp, a little crooked
+        GraphicsState st = g.Save();
+        g.TranslateTransform(W - 150, 96);
+        g.RotateTransform(-6.0f);
+        Pen sp(cRed, 3.0f);
+        GraphicsPath p;
+        roundRect(p, -62, -22, 124, 44, 5);
+        g.DrawPath(&sp, &p);
+        text(g, L"VR READY", g_fam, 22.0f, FontStyleBold, cRed, -62, -15, 124, StringAlignmentCenter);
+        g.Restore(st);
+    }
+    Pen rule1(cInk, 2.5f), rule2(cInk, 1.0f);
+    g.DrawLine(&rule1, 52.0f, 142.0f, W - 52.0f, 142.0f);
+    g.DrawLine(&rule2, 52.0f, 147.0f, W - 52.0f, 147.0f);
+
+    // game folder
+    label(g, L"GAME FOLDER", 52, 158);
+    text(g, g_gameDir.empty() ? L"(not found - press BROWSE)" : g_gameDir, g_mono, 13.0f, FontStyleRegular, g_gameDir.empty() ? cRed : cInk, 52, 180, 520, StringAlignmentNear, true);
+    stampButton(g, B_BROWSE, L"BROWSE", W - 52 - 124, 170, 124, 32, false);
+    stampButton(g, B_NEWS, L"UPDATE LOG", W - 52 - 112, 44, 112, 22, false);
+
+    // checklist
+    label(g, L"CHECKLIST", 52, 222);
+    Pen dots(cDot, 1.4f);
+    dots.SetDashStyle(DashStyleDot);
+    float y = 246;
+    for (auto &c : g_checks) {
+        const Color col = c.state == 0 ? cGreen : (c.state == 1 ? cAmber : cRed);
+        const wchar_t *st = c.state == 0 ? L"OK" : (c.state == 1 ? L"CHECK" : L"MISSING");
+        GraphicsState gs = g.Save();
+        g.TranslateTransform(52 + 36, y + 11);
+        g.RotateTransform(c.state == 0 ? -3.0f : 2.5f);
+        Pen sp(col, 2.0f);
+        GraphicsPath p;
+        roundRect(p, -34, -10, 68, 20, 3);
+        g.DrawPath(&sp, &p);
+        text(g, st, g_fam, 13.0f, FontStyleBold, col, -34, -9, 68, StringAlignmentCenter);
+        g.Restore(gs);
+        text(g, c.label, g_fam, 15.0f, FontStyleBold, cInk, 140, y + 1, 300);
+        if (c.label == L"STEAMVR IS THE OPENXR RUNTIME") stampButton(g, B_XRFORCE, g_forceXr ? L"FORCE: ON" : L"FORCE: OFF", W - 52 - 124, y - 1, 124, 24, false);
+        if (!c.hint.empty()) text(g, c.hint, g_fam, 12.0f, FontStyleRegular, cGrey, 140, y + 20, W - 140 - 52);
+        y += c.hint.empty() ? 28.0f : 42.0f;
+        g.DrawLine(&dots, 52.0f, y - 3, W - 52.0f, y - 3);
+    }
+
+    // keybinds
+    const float ky = y + 10.0f;  // worst case (every check with a hint) still ends above the buttons
+    label(g, L"KEYBINDS", 52, ky);
+    text(g, L"click a key, then press the new one  (Esc cancels)", g_mono, 11.0f, FontStyleRegular, cGrey, 200, ky + 1, W - 200 - 52, StringAlignmentFar);
+    for (int i = 0; i < NKEYS; i++) {
+        const float ry = ky + 26 + i * 32.0f;
+        text(g, g_keys[i].label, g_fam, 15.0f, FontStyleBold, cInk, 52, ry + 4, 260);
+        const float kx = 330, kw = 170, kh = 26;
+        g_btns.push_back({B_KEY0 + i, RectF(kx, ry, kw, kh)});
+        const bool armed = g_capture == i, hot = g_hover == B_KEY0 + i;
+        GraphicsPath p;
+        roundRect(p, kx, ry, kw, kh, 5);
+        SolidBrush fb(armed ? Color(255, 248, 226, 220) : (hot ? Color(255, 250, 244, 226) : Color(255, 246, 240, 222)));
+        g.FillPath(&fb, &p);
+        Pen kp(armed ? cRed : cInk, armed ? 2.4f : 1.8f);
+        g.DrawPath(&kp, &p);
+        Pen kb(Color(120, 38, 34, 30), 3.0f);
+        g.DrawLine(&kb, kx + 6, ry + kh + 1, kx + kw - 6, ry + kh + 1);
+        text(g, armed ? L"PRESS A KEY..." : keyName(g_keys[i].vk), g_mono, 14.0f, FontStyleBold, armed ? cRed : cInk, kx, ry + 4, kw, StringAlignmentCenter);
+    }
+    stampButton(g, B_RESET, L"RESET KEYS", W - 52 - 124, ky + 26, 124, 32, false);
+    text(g, L"Controller, joystick and wheel buttons: set them in the VR menu (F4), Buttons tab.", g_fam, 12.0f, FontStyleRegular, cGrey, 52, ky + 26 + NKEYS * 32.0f + 2, W - 104);
+
+    // option: match the headset projection (fixes double vision on some drivers)
+    {
+        const float oy = ky + 26 + NKEYS * 32.0f + 26.0f;
+        stampButton(g, B_MATCH, g_matchFov ? L"ON" : L"OFF", 52, oy, 70, 28, g_matchFov);
+        text(g, L"MATCH HEADSET PROJECTION", g_fam, 15.0f, FontStyleBold, cInk, 136, oy + 1, 400);
+        hint(g, L"Use if you have double vision in-game.", cGrey, 136, oy + 20, W - 136 - 52);
+        const float oy2 = oy + 50.0f;
+        stampButton(g, B_OVR, g_useOvr ? L"ON" : L"OFF", 52, oy2, 70, 28, g_useOvr);
+        text(g, L"USE OPENVR INSTEAD OF OPENXR", g_fam, 15.0f, FontStyleBold, cInk, 136, oy2 + 1, 500);
+        hint(g, L"EXPERIMENTAL: no eye tracking (foveation stays centred). Menus, UI and loading screen are SteamVR overlays and may look off.", cRed, 136, oy2 + 20, W - 136 - 52, true);
+    }
+
+    {   // SimHub definition
+        const float oy3 = ky + 26 + NKEYS * 32.0f + 26.0f + 100.0f;
+        stampButton(g, B_SIMDEF, L"INSTALL", 52, oy3, 70, 28, false);
+        text(g, L"INSTALL SIMHUB DEFINITION", g_fam, 15.0f, FontStyleBold, cInk, 136, oy3 + 1, 500);
+        hint(g, L"Copies the Dirt Town SimHub definition and icon to a folder you choose. The SimHub profiles are placeholders.", cGrey, 136, oy3 + 20, W - 136 - 52);
+        const float oy4 = oy3 + 50.0f;
+        stampButton(g, B_DIAG, g_diagOff ? L"ON" : L"OFF", 52, oy4, 70, 28, g_diagOff);
+        text(g, L"DISABLE DIAGNOSTICS", g_fam, 15.0f, FontStyleBold, cInk, 136, oy4 + 1, 500);
+        hint(g, L"Stops the debug CSV traces and frame reports; vrprobe.log is still written. Keep this OFF when reporting a problem.", cGrey, 136, oy4 + 20, W - 136 - 52);
+        const float oy5 = oy4 + 50.0f;
+        stampButton(g, B_FFB, g_ffbOn ? L"ON" : L"OFF", 52, oy5, 70, 28, g_ffbOn);
+        text(g, L"FORCE FEEDBACK (WHEEL / FFB JOYSTICK)", g_fam, 15.0f, FontStyleBold, cInk, 136, oy5 + 1, 500);
+        auto devLabel = [](const wchar_t *pre, const std::wstring &v) {
+            std::wstring n = v.empty() ? L"AUTO" : (v == L"none" ? L"NONE" : v);
+            if (n.size() > 18) n = n.substr(0, 17) + L"\x2026";
+            return std::wstring(pre) + n;
+        };
+        const std::wstring sl = std::to_wstring(g_ffbStr) + L"%", sl2 = std::to_wstring(g_ffbStr2) + L"%", wl = devLabel(L"WHEEL: ", g_ffbWheel), jl = devLabel(L"STICK: ", g_ffbStick);
+        stampButton(g, B_FFBWHEEL, wl.c_str(), 136, oy5 + 24, 214, 22, false);
+        stampButton(g, B_FFBSTR, sl.c_str(), 354, oy5 + 24, 60, 22, false);
+        stampButton(g, B_FFBSTICK, jl.c_str(), 428, oy5 + 24, 214, 22, false);
+        stampButton(g, B_FFBSTR2, sl2.c_str(), 646, oy5 + 24, W - 52 - 646, 22, false);
+        const float oy6 = oy5 + 56.0f;
+        stampButton(g, B_MLOCK, g_mouseLock ? L"ON" : L"OFF", 52, oy6, 70, 28, g_mouseLock);
+        text(g, L"LOCK MOUSE LOOK IN THE COCKPIT", g_fam, 15.0f, FontStyleBold, cInk, 136, oy6 + 1, 500);
+        hint(g, L"The mouse does not turn the view while driving in the cockpit (from the start; the mouse block key still toggles it).", cGrey, 136, oy6 + 20, W - 136 - 52);
+    }
+
+    // buttons
+    const float by = H - 14 - 24 - 56;
+    stampButton(g, B_INSTALL, L"INSTALL AND UPDATE", 52, by, 180, 46, false);
+    stampButton(g, B_UNINSTALL, L"UNINSTALL", 240, by, 112, 46, false);
+    stampButton(g, B_LOG, L"SHOW LOG", 360, by, 96, 46, false);
+    stampButton(g, B_COLLECT, L"COLLECT LOGS", 464, by, 126, 46, false);
+    stampButton(g, B_LAUNCH, L"LAUNCH", 598, by, W - 52 - 598, 46, true);
+    g.DrawLine(&rule2, 52.0f, by + 56.0f, W - 52.0f, by + 56.0f);
+    text(g, g_status.empty() ? L"Ready." : g_status, g_mono, 12.0f, FontStyleRegular, g_statusRed ? cRed : cGrey, 52, by + 60, W - 104, StringAlignmentNear, true);
+
+    Graphics wg(hdc);
+    wg.DrawImage(&bmp, 0, 0, pw, ph);
+}
+
+// ---------------------------------------------------------------- update log window
+// Separate scrollable window listing what changed in every version, newest first, read from CHANGELOG.md next to the launcher
+// (only the "## v..." sections; the development notes before them are skipped).
+struct NewsItem { int kind; std::wstring t; float h; };  // kind: 0 title, 1 version heading, 2 sub heading, 3 text, 4 bullet, 5 sub bullet
+static std::vector<NewsItem> g_news;
+static HWND g_newsWnd = nullptr;
+static int g_newsPos = 0, g_newsTotal = 0;
+static float g_newsLayoutW = 0.0f;
+static bool g_newsLoaded = false;
+
+static std::wstring utf8w(const std::string &s) {
+    if (s.empty()) return L"";
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w((size_t)(n > 0 ? n : 0), L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+    return w;
+}
+
+static std::wstring stripMd(const std::wstring &s) {
+    std::wstring o;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == L'`') continue;
+        if (s[i] == L'*' && i + 1 < s.size() && s[i + 1] == L'*') { i++; continue; }
+        o.push_back(s[i]);
+    }
+    return o;
+}
+
+static void loadNews() {
+    g_newsLoaded = true;
+    g_news.clear();
+    std::string data;
+    const std::wstring cand[2] = {g_exeDir + L"CHANGELOG.md", workDir() + L"CHANGELOG.md"};
+    for (int i = 0; i < 2 && data.empty(); i++) {
+        FILE *f = _wfopen(cand[i].c_str(), L"rb");
+        if (!f) continue;
+        char buf[8192];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) data.append(buf, n);
+        fclose(f);
+    }
+    g_news.push_back({0, L"UPDATE LOG", 0.0f});
+    if (data.empty()) {
+        g_news.push_back({3, L"CHANGELOG.md was not found next to the launcher. Keep it in the same folder as the launcher to see what changed in each version.", 0.0f});
+        return;
+    }
+    // sections in file order (oldest first), then shown newest first
+    std::vector<std::vector<NewsItem>> secs;
+    bool inVer = false;
+    size_t pos = 0;
+    while (pos <= data.size()) {
+        size_t e = data.find('\n', pos);
+        if (e == std::string::npos) e = data.size();
+        std::string ln = data.substr(pos, e - pos);
+        pos = e + 1;
+        while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back();
+        if (ln.empty()) continue;
+        if (ln.compare(0, 3, "## ") == 0) {
+            inVer = ln.size() > 4 && ln[3] == 'v' && ln[4] >= '0' && ln[4] <= '9';
+            if (inVer) secs.push_back({{1, stripMd(utf8w(ln.substr(3))), 0.0f}});
+            continue;
+        }
+        if (!inVer || secs.empty()) continue;
+        if (ln.compare(0, 4, "### ") == 0) secs.back().push_back({2, stripMd(utf8w(ln.substr(4))), 0.0f});
+        else if (ln.compare(0, 2, "- ") == 0) secs.back().push_back({4, stripMd(utf8w(ln.substr(2))), 0.0f});
+        else if (ln.compare(0, 4, "  - ") == 0 || ln.compare(0, 4, "    ") == 0) {
+            size_t k = ln.find_first_not_of(' ');
+            std::string r = ln.substr(k);
+            if (r.compare(0, 2, "- ") == 0) r = r.substr(2);
+            secs.back().push_back({5, stripMd(utf8w(r)), 0.0f});
+        } else secs.back().push_back({3, stripMd(utf8w(ln)), 0.0f});
+    }
+    for (size_t i = secs.size(); i-- > 0;)
+        for (auto &it : secs[i]) g_news.push_back(it);
+    if (secs.empty()) g_news.push_back({3, L"No version sections found in CHANGELOG.md.", 0.0f});
+}
+
+static Font newsFont(int kind) {
+    const float s = g_scale;
+    switch (kind) {
+        case 0: return Font(g_fam, 34.0f * s, FontStyleBold, UnitPixel);
+        case 1: return Font(g_fam, 22.0f * s, FontStyleBold, UnitPixel);
+        case 2: return Font(g_fam, 15.0f * s, FontStyleBold, UnitPixel);
+        default: return Font(g_fam, 14.0f * s, FontStyleRegular, UnitPixel);
+    }
+}
+
+static float newsIndent(int kind) { return (kind == 4 ? 18.0f : (kind == 5 ? 40.0f : 0.0f)) * g_scale; }
+
+static void newsLayout(Graphics &g, float width) {
+    const float s = g_scale, margin = 28.0f * s;
+    float y = 18.0f * s;
+    for (size_t i = 0; i < g_news.size(); i++) {
+        NewsItem &it = g_news[i];
+        Font f = newsFont(it.kind);
+        StringFormat sf;
+        const float tw = width - 2.0f * margin - newsIndent(it.kind);
+        RectF box;
+        g.MeasureString(it.t.c_str(), -1, &f, RectF(0, 0, tw > 40.0f ? tw : 40.0f, 100000.0f), &sf, &box);
+        float pre = 0.0f, post = 0.0f;
+        if (it.kind == 0) post = 10.0f * s;
+        else if (it.kind == 1) { pre = (i > 1 ? 26.0f : 6.0f) * s; post = 12.0f * s; }
+        else if (it.kind == 2) { pre = 8.0f * s; post = 4.0f * s; }
+        else post = 5.0f * s;
+        it.h = pre + box.Height + post;
+        y += it.h;
+    }
+    g_newsTotal = (int)(y + 24.0f * s);
+    g_newsLayoutW = width;
+}
+
+static void newsScrollInfo(HWND h) {
+    RECT rc;
+    GetClientRect(h, &rc);
+    const int page = rc.bottom - rc.top;
+    const int maxPos = g_newsTotal > page ? g_newsTotal - page : 0;
+    if (g_newsPos > maxPos) g_newsPos = maxPos;
+    if (g_newsPos < 0) g_newsPos = 0;
+    SCROLLINFO si{};
+    si.cbSize = sizeof si;
+    si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    si.nMin = 0;
+    si.nMax = g_newsTotal > 0 ? g_newsTotal - 1 : 0;
+    si.nPage = (UINT)page;
+    si.nPos = g_newsPos;
+    SetScrollInfo(h, SB_VERT, &si, TRUE);
+}
+
+static void newsPaint(HWND h, HDC dc) {
+    RECT rc;
+    GetClientRect(h, &rc);
+    const int pw = rc.right - rc.left, ph = rc.bottom - rc.top;
+    if (pw < 4 || ph < 4) return;
+    Bitmap bmp(pw, ph, PixelFormat32bppARGB);
+    Graphics g(&bmp);
+    g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    if (g_newsLayoutW != (float)pw) { newsLayout(g, (float)pw); newsScrollInfo(h); }
+    SolidBrush paper(cPaper), ink(cInk), red(cRed), grey(cGrey);
+    g.FillRectangle(&paper, 0, 0, pw, ph);
+    const float s = g_scale, margin = 28.0f * s;
+    float y = 18.0f * s - (float)g_newsPos;
+    Pen rule(cInk, 1.5f);
+    for (size_t i = 0; i < g_news.size(); i++) {
+        const NewsItem &it = g_news[i];
+        const float top = y;
+        y += it.h;
+        if (y < -4.0f || top > (float)ph) continue;
+        Font f = newsFont(it.kind);
+        StringFormat sf;
+        float pre = 0.0f;
+        if (it.kind == 1) pre = (i > 1 ? 26.0f : 6.0f) * s;
+        else if (it.kind == 2) pre = 8.0f * s;
+        const float ind = newsIndent(it.kind);
+        const float tw = (float)pw - 2.0f * margin - ind;
+        const SolidBrush *br = it.kind == 1 ? &red : (it.kind == 2 ? &grey : &ink);
+        g.DrawString(it.t.c_str(), -1, &f, RectF(margin + ind, top + pre, tw > 40.0f ? tw : 40.0f, 100000.0f), &sf, br);
+        if (it.kind == 1) g.DrawLine(&rule, margin, y - 7.0f * s, (float)pw - margin, y - 7.0f * s);
+        if (it.kind == 4 || it.kind == 5) {
+            const float cy = top + 9.0f * s;
+            g.FillEllipse(&ink, margin + ind - 12.0f * s, cy, 4.5f * s, 4.5f * s);
+        }
+    }
+    Graphics wg(dc);
+    wg.DrawImage(&bmp, 0, 0, pw, ph);
+}
+
+static LRESULT CALLBACK newsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    auto scrollTo = [&](int p) { g_newsPos = p; newsScrollInfo(h); InvalidateRect(h, nullptr, FALSE); };
+    RECT rc;
+    GetClientRect(h, &rc);
+    const int page = rc.bottom - rc.top, line = (int)(40.0f * g_scale);
+    switch (m) {
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(h, &ps);
+            newsPaint(h, dc);
+            EndPaint(h, &ps);
+            return 0;
+        }
+        case WM_ERASEBKGND: return 1;
+        case WM_SIZE: g_newsLayoutW = 0.0f; InvalidateRect(h, nullptr, FALSE); return 0;
+        case WM_MOUSEWHEEL: scrollTo(g_newsPos - (int)((short)HIWORD(w)) * line / WHEEL_DELTA); return 0;
+        case WM_VSCROLL: {
+            SCROLLINFO si{};
+            si.cbSize = sizeof si;
+            si.fMask = SIF_ALL;
+            GetScrollInfo(h, SB_VERT, &si);
+            int p = g_newsPos;
+            switch (LOWORD(w)) {
+                case SB_LINEUP: p -= line; break;
+                case SB_LINEDOWN: p += line; break;
+                case SB_PAGEUP: p -= page - line; break;
+                case SB_PAGEDOWN: p += page - line; break;
+                case SB_TOP: p = 0; break;
+                case SB_BOTTOM: p = g_newsTotal; break;
+                case SB_THUMBTRACK: case SB_THUMBPOSITION: p = si.nTrackPos; break;
+            }
+            scrollTo(p);
+            return 0;
+        }
+        case WM_KEYDOWN:
+            switch (w) {
+                case VK_UP: scrollTo(g_newsPos - line); return 0;
+                case VK_DOWN: scrollTo(g_newsPos + line); return 0;
+                case VK_PRIOR: scrollTo(g_newsPos - (page - line)); return 0;
+                case VK_NEXT: scrollTo(g_newsPos + (page - line)); return 0;
+                case VK_HOME: scrollTo(0); return 0;
+                case VK_END: scrollTo(g_newsTotal); return 0;
+                case VK_ESCAPE: DestroyWindow(h); return 0;
+            }
+            break;
+        case WM_DESTROY: g_newsWnd = nullptr; return 0;  // the launcher keeps running
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+static void showNews() {
+    if (g_newsWnd) { ShowWindow(g_newsWnd, SW_RESTORE); SetForegroundWindow(g_newsWnd); return; }
+    if (!g_newsLoaded) loadNews();
+    static bool reg = false;
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    if (!reg) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = newsProc;
+        wc.hInstance = inst;
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+        wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+        wc.lpszClassName = L"DirtTownVRUpdateLog";
+        RegisterClassW(&wc);
+        reg = true;
+    }
+    RECT mr;
+    GetWindowRect(g_hwnd, &mr);
+    const int ww = (int)(640.0f * g_scale), wh = (int)(780.0f * g_scale);
+    g_newsPos = 0;
+    g_newsLayoutW = 0.0f;
+    g_newsWnd = CreateWindowW(L"DirtTownVRUpdateLog", L"Dirt Town VR - update log", WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_VISIBLE, mr.left + 40, mr.top + 30, ww, wh, g_hwnd, nullptr, inst, nullptr);
+    if (g_newsWnd) SetFocus(g_newsWnd);
+}
+
+// ---------------------------------------------------------------- window
+static int hit(int px, int py) {
+    const float x = px / g_scale, y = py / g_scale;
+    for (auto &b : g_btns) if (x >= b.r.X && x <= b.r.X + b.r.Width && y >= b.r.Y && y <= b.r.Y + b.r.Height) return b.id;
+    return -1;
+}
+
+static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(h, &ps);
+            paint(dc);
+            EndPaint(h, &ps);
+            return 0;
+        }
+        case WM_ERASEBKGND: return 1;
+        case WM_TIMER:
+            if (g_capture < 0) { refresh(); InvalidateRect(h, nullptr, FALSE); }
+            return 0;
+        case WM_MOUSEMOVE: {
+            const int id = hit((short)LOWORD(l), (short)HIWORD(l));
+            if (id != g_hover) { g_hover = id; SetCursor(LoadCursorW(nullptr, id >= 0 ? MAKEINTRESOURCEW(32649) : MAKEINTRESOURCEW(32512))); InvalidateRect(h, nullptr, FALSE); }
+            return 0;
+        }
+        case WM_SETCURSOR:
+            if (LOWORD(l) == HTCLIENT) { SetCursor(LoadCursorW(nullptr, g_hover >= 0 ? MAKEINTRESOURCEW(32649) : MAKEINTRESOURCEW(32512))); return TRUE; }
+            break;
+        case WM_LBUTTONDOWN: {
+            const int id = hit((short)LOWORD(l), (short)HIWORD(l));
+            if (id < 0) { if (g_capture >= 0) { g_capture = -1; InvalidateRect(h, nullptr, FALSE); } return 0; }
+            if (id >= B_KEY0 && id < B_KEY0 + NKEYS) { g_capture = id - B_KEY0; setStatus(L"Press the new key for " + std::wstring(g_keys[g_capture].label) + L". Esc cancels."); SetFocus(h); return 0; }
+            g_capture = -1;
+            if (id == B_BROWSE) doBrowse();
+            else if (id == B_INSTALL) doInstall();
+            else if (id == B_UNINSTALL) doUninstall();
+            else if (id == B_LOG) doLog();
+            else if (id == B_COLLECT) doCollect();
+            else if (id == B_LAUNCH) doLaunch();
+            else if (id == B_RESET) doReset();
+            else if (id == B_NEWS) showNews();
+            else if (id == B_SIMDEF) doSimDef();
+            else if (id == B_MATCH) {
+                g_matchFov = !g_matchFov;
+                WritePrivateProfileStringW(L"vr", L"match_headset_fov", g_matchFov ? L"1" : L"0", modIni().c_str());
+                setStatus(g_matchFov ? L"Match headset projection ON (applies next time the game starts)." : L"Match headset projection OFF (applies next time the game starts).");
+            }
+            else if (id == B_MLOCK) {
+                g_mouseLock = !g_mouseLock;
+                WritePrivateProfileStringW(L"vr", L"cockpit_mouse_lock", g_mouseLock ? L"1" : L"0", modIni().c_str());
+                setStatus(g_mouseLock ? L"Mouse look locked in the cockpit (applies next time the game starts; also in the VR menu, 1st pers. tab)." : L"Mouse look in the cockpit unlocked (applies next time the game starts).");
+            }
+            else if (id == B_FFB) {
+                g_ffbOn = !g_ffbOn;
+                WritePrivateProfileStringW(L"vr", L"ffb_on", g_ffbOn ? L"1" : L"0", modIni().c_str());
+                setStatus(g_ffbOn ? L"Force feedback ON (applies next time the game starts). Close other FFB software (Pit House, SimHub wheel FFB) first." : L"Force feedback OFF (applies next time the game starts).");
+            }
+            else if (id == B_FFBSTR || id == B_FFBSTR2) {
+                int &v = id == B_FFBSTR ? g_ffbStr : g_ffbStr2;
+                v = v >= 200 ? 20 : (v / 10) * 10 + 10;
+                WritePrivateProfileStringW(L"vr", id == B_FFBSTR ? L"ffb_strength_pct" : L"ffb_stick_strength_pct", std::to_wstring(v).c_str(), modIni().c_str());
+                setStatus(std::wstring(id == B_FFBSTR ? L"Wheel" : L"Joystick") + L" force feedback strength " + std::to_wstring(v) + L" % (click to step 20..200 %; also in the VR menu, FFB tab).");
+            }
+            else if (id == B_FFBWHEEL || id == B_FFBSTICK) {
+                // choices: auto, every device the mod found last time (vrprobe_ffb_devices.txt), none
+                std::vector<std::wstring> opt{L""};
+                FILE *f = _wfopen((workDir() + L"vrprobe_ffb_devices.txt").c_str(), L"rb");
+                if (f) {
+                    char line[256];
+                    while (fgets(line, sizeof line, f)) {
+                        std::string l = line;
+                        while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+                        if (!l.empty()) opt.push_back(utf8w(l));
+                    }
+                    fclose(f);
+                }
+                opt.push_back(L"none");
+                std::wstring &cur = id == B_FFBWHEEL ? g_ffbWheel : g_ffbStick;
+                size_t k = 0;
+                for (size_t i = 0; i < opt.size(); i++) if (opt[i] == cur) { k = i; break; }
+                cur = opt[(k + 1) % opt.size()];
+                WritePrivateProfileStringW(L"vr", id == B_FFBWHEEL ? L"ffb_wheel" : L"ffb_stick", cur.c_str(), modIni().c_str());
+                setStatus(std::wstring(id == B_FFBWHEEL ? L"Wheel: " : L"Joystick: ") + (cur.empty() ? L"auto" : cur) +
+                          (opt.size() <= 2 ? L"  (no device list yet: start the game once with force feedback ON)" : L""));
+            }
+            else if (id == B_DIAG) {
+                g_diagOff = !g_diagOff;
+                WritePrivateProfileStringW(L"vr", L"diagnostics", g_diagOff ? L"0" : L"1", modIni().c_str());
+                setStatus(g_diagOff ? L"Diagnostics OFF: no debug traces (applies next time the game starts)." : L"Diagnostics ON (applies next time the game starts).");
+            }
+            else if (id == B_OVR) {
+                g_useOvr = !g_useOvr;
+                WritePrivateProfileStringW(L"vr", L"backend_openvr", g_useOvr ? L"1" : L"0", modIni().c_str());
+                setStatus(g_useOvr ? L"OpenVR backend ON (applies next time the game starts). Needs openvr_api.dll next to vrprobe.dll: press INSTALL AND UPDATE." : L"OpenXR backend (default) ON (applies next time the game starts).");
+            }
+            else if (id == B_XRFORCE) {
+                g_forceXr = !g_forceXr;
+                WritePrivateProfileStringW(L"launcher", L"force_steamvr_openxr", g_forceXr ? L"1" : L"0", launcherIni().c_str());
+                refresh();
+                setStatus(g_forceXr ? L"The game will use SteamVR's OpenXR runtime." : L"The game will use the system's default OpenXR runtime.");
+            }
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN: {
+            if (g_capture < 0) break;
+            const int vk = (int)w;
+            if (vk == VK_ESCAPE) { g_capture = -1; setStatus(L"Cancelled."); return 0; }
+            if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LWIN || vk == VK_RWIN || vk == VK_CAPITAL || vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON) return 0;
+            for (int i = 0; i < NKEYS; i++)
+                if (i != g_capture && g_keys[i].vk == vk) { setStatus(L"That key is already used for " + std::wstring(g_keys[i].label) + L".", true); return 0; }
+            g_keys[g_capture].vk = vk;
+            saveKey(g_keys[g_capture]);
+            const std::wstring nm = g_keys[g_capture].label;
+            g_capture = -1;
+            setStatus(nm + L" set to " + keyName(vk) + L".");
+            return 0;
+        }
+        case WM_DESTROY: PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
+    SetProcessDPIAware();
+    CoInitialize(nullptr);
+    GdiplusStartupInput gin;
+    ULONG_PTR tok = 0;
+    GdiplusStartup(&tok, &gin, nullptr);
+    {
+        FontFamily famP(L"Bahnschrift"), monoP(L"Consolas");
+        g_fam = famP.IsAvailable() ? &famP : nullptr;
+        g_mono = monoP.IsAvailable() ? &monoP : nullptr;
+        FontFamily segoe(L"Segoe UI"), courier(L"Courier New");
+        if (!g_fam) g_fam = &segoe;
+        if (!g_mono) g_mono = &courier;
+
+        wchar_t exe[MAX_PATH];
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring e = exe;
+        g_exeDir = e.substr(0, e.find_last_of(L'\\') + 1);
+        g_pkgDir = dirExists(g_exeDir + L"mod") && hasModFiles(g_exeDir + L"mod\\") ? g_exeDir + L"mod\\" : g_exeDir;
+
+        HDC sdc = GetDC(nullptr);
+        g_scale = (float)GetDeviceCaps(sdc, LOGPIXELSX) / 96.0f;
+        ReleaseDC(nullptr, sdc);
+        if (g_scale < 1.0f) g_scale = 1.0f;
+
+        findLibraries();
+        g_forceXr = GetPrivateProfileIntW(L"launcher", L"force_steamvr_openxr", 1, launcherIni().c_str()) != 0;
+        wchar_t gd[MAX_PATH] = L"";
+        GetPrivateProfileStringW(L"launcher", L"game_dir", L"", gd, MAX_PATH, launcherIni().c_str());
+        if (gd[0] && fileExists(slash(gd) + L"dirttown.exe")) g_gameDir = slash(gd);
+        else if (fileExists(g_exeDir + L"dirttown.exe")) g_gameDir = g_exeDir;  // launcher placed in the game folder
+        else g_gameDir = findGame();
+        {   // a folder remembered from the demo: switch to the full game once it is installed
+            const std::wstring full = findGame();
+            if (lower(g_gameDir).find(L"dirt town demo") != std::wstring::npos && !full.empty() && lower(full).find(L"dirt town demo") == std::wstring::npos) { g_gameDir = full; saveGameDir(); }
+        }
+        if (!g_gameDir.empty()) saveGameDir();
+        refresh();
+        loadKeys();
+
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = proc;
+        wc.hInstance = inst;
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+        wc.lpszClassName = L"DirtTownVRLauncher";
+        wc.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));  // launcher.ico (launcher.rc)
+        if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+        RegisterClassW(&wc);
+        RECT r = {0, 0, (LONG)(W * g_scale), (LONG)(H * g_scale)};
+        const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        AdjustWindowRect(&r, style, FALSE);
+        g_hwnd = CreateWindowW(wc.lpszClassName, L"Dirt Town VR", style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+        ShowWindow(g_hwnd, show);
+        SetTimer(g_hwnd, 1, 2000, nullptr);
+        if (g_gameDir.empty()) setStatus(L"Dirt Town was not found automatically: press BROWSE.", true);
+        else if (g_modDir.empty()) setStatus(L"Press INSTALL, then LAUNCH.");
+        else setStatus(L"Ready.");
+
+        MSG msg;
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    }
+    GdiplusShutdown(tok);
+    CoUninitialize();
+    return 0;
+}

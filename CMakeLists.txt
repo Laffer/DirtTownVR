@@ -1,0 +1,146 @@
+cmake_minimum_required(VERSION 3.20)
+project(dirttown_vr CXX C)
+
+set(CMAKE_CXX_STANDARD 17)
+
+include(FetchContent)
+
+# SDL3 is used twice: its headers/procs list define the jump-table layout for the shim, and its shared build becomes
+# SDL3_real.dll (the real implementation). It must be >= the SDL version inside dirttown.exe (newer is fine).
+FetchContent_Declare(SDL3
+  GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+  GIT_TAG        release-3.4.0
+  GIT_SHALLOW    TRUE)
+set(SDL_SHARED ON CACHE BOOL "" FORCE)
+set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+
+# OpenXR loader (static, linked into vrprobe.dll)
+FetchContent_Declare(OpenXR
+  GIT_REPOSITORY https://github.com/KhronosGroup/OpenXR-SDK.git
+  GIT_TAG        release-1.1.63
+  GIT_SHALLOW    TRUE)
+set(DYNAMIC_LOADER OFF CACHE BOOL "" FORCE)
+set(BUILD_API_LAYERS OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_CONFORMANCE_TESTS OFF CACHE BOOL "" FORCE)
+
+# OpenVR (optional second backend, vrprobe.ini backend_openvr=1): header + import lib are used to build, openvr_api.dll ships next to vrprobe.dll
+FetchContent_Declare(OpenVR
+  GIT_REPOSITORY https://github.com/ValveSoftware/openvr.git
+  GIT_TAG        v2.15.6
+  GIT_SHALLOW    TRUE
+  SOURCE_SUBDIR  _no_cmake_here)  # only the headers / import lib / dll are used, not its CMake project
+
+FetchContent_MakeAvailable(SDL3 OpenXR OpenVR)
+
+# Expose the raw D3D12 device / queue / texture resource from SDL3_real.dll (idempotent source patch).
+set(SDL3_SRC "${sdl3_SOURCE_DIR}")
+# Appends three exported helpers to SDL's D3D12 backend so the shim can reach the raw D3D12 device, queue and
+# texture resource behind SDL_GPU objects (idempotent; built into SDL3_real.dll).
+set(_sdl_d3d12 "${sdl3_SOURCE_DIR}/src/gpu/d3d12/SDL_gpu_d3d12.c")
+file(READ "${_sdl_d3d12}" _sdl_d3d12_content)
+string(FIND "${_sdl_d3d12_content}" "dirttown-vr v3" _sdl_patch_pos)
+if(_sdl_patch_pos EQUAL -1)
+  # drop an older (v1 / v2) patch block if present, then append the current one
+  string(FIND "${_sdl_d3d12_content}" "#ifdef SDL_GPU_D3D12\n// ---- dirttown-vr" _old_pos)
+  if(NOT _old_pos EQUAL -1)
+    string(SUBSTRING "${_sdl_d3d12_content}" 0 ${_old_pos} _sdl_d3d12_content)
+    file(WRITE "${_sdl_d3d12}" "${_sdl_d3d12_content}")
+  endif()
+  file(APPEND "${_sdl_d3d12}" "
+
+#ifdef SDL_GPU_D3D12
+// ---- dirttown-vr v3: raw handles for the OpenXR bridge, shading-rate (foveation) hooks ----
+__declspec(dllexport) void *SDLVR_D3D12_GetDevice(SDL_GPUDevice *device)
+{
+    return device ? (void *)((D3D12Renderer *)device->driverData)->device : NULL;
+}
+__declspec(dllexport) void *SDLVR_D3D12_GetQueue(SDL_GPUDevice *device)
+{
+    return device ? (void *)((D3D12Renderer *)device->driverData)->commandQueue : NULL;
+}
+__declspec(dllexport) void *SDLVR_D3D12_GetTextureResource(SDL_GPUTexture *texture)
+{
+    D3D12TextureContainer *c = (D3D12TextureContainer *)texture;
+    return (c && c->activeTexture) ? (void *)c->activeTexture->resource : NULL;
+}
+static const IID SDLVR_IID_CmdList5 = { 0x55050859, 0x4024, 0x474c, { 0x87, 0xf5, 0x64, 0x72, 0xea, 0xee, 0x44, 0xea } };
+/* Fixed foveation: apply (or clear, image == NULL) a screen-space shading-rate image on a command buffer. 1 = done. */
+__declspec(dllexport) int SDLVR_D3D12_SetShadingRateImage(SDL_GPUCommandBuffer *commandBuffer, void *image)
+{
+    D3D12CommandBuffer *cb = (D3D12CommandBuffer *)commandBuffer;
+    ID3D12GraphicsCommandList5 *l5 = NULL;
+    D3D12_SHADING_RATE_COMBINER comb[2];
+    if (!cb || !cb->graphicsCommandList) return 0;
+    if (FAILED(ID3D12GraphicsCommandList_QueryInterface(cb->graphicsCommandList, &SDLVR_IID_CmdList5, (void **)&l5)) || !l5) return 0;
+    comb[0] = D3D12_SHADING_RATE_COMBINER_PASSTHROUGH;
+    comb[1] = image ? D3D12_SHADING_RATE_COMBINER_OVERRIDE : D3D12_SHADING_RATE_COMBINER_PASSTHROUGH;
+    ID3D12GraphicsCommandList5_RSSetShadingRate(l5, D3D12_SHADING_RATE_1X1, comb);
+    ID3D12GraphicsCommandList5_RSSetShadingRateImage(l5, (ID3D12Resource *)image);
+    ID3D12GraphicsCommandList5_Release(l5);
+    return 1;
+}
+#endif
+")
+  message(STATUS "dirttown-vr: patched SDL_gpu_d3d12.c")
+else()
+  message(STATUS "dirttown-vr: SDL_gpu_d3d12.c already patched")
+endif()
+
+# Find the shim sources wherever they are under this folder (src/, source/, flat, ...), ignoring build output.
+file(GLOB_RECURSE _vrxr_hits "${CMAKE_CURRENT_SOURCE_DIR}/vrxr.cpp")
+list(FILTER _vrxr_hits EXCLUDE REGEX "/(build|_deps|out)/")
+if(NOT _vrxr_hits)
+  file(GLOB _top RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/*")
+  file(GLOB _sub RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/*/*")
+  list(FILTER _sub EXCLUDE REGEX "^(build|out)/")
+  message(FATAL_ERROR
+    "vrxr.cpp not found under: ${CMAKE_CURRENT_SOURCE_DIR}\n"
+    "Top level: ${_top}\n"
+    "One level down: ${_sub}\n"
+    "(file names must be exactly vrprobe.cpp, vrxr.cpp, vrxr.h - Windows may hide a .txt extension)")
+endif()
+list(GET _vrxr_hits 0 _vrxr_path)
+get_filename_component(VR_SRC_DIR "${_vrxr_path}" DIRECTORY)
+foreach(_f vrprobe.cpp vrxr.h)
+  if(NOT EXISTS "${VR_SRC_DIR}/${_f}")
+    message(FATAL_ERROR "${_f} is missing next to vrxr.cpp (${VR_SRC_DIR}). Copy all three files into the same folder.")
+  endif()
+endforeach()
+message(STATUS "dirttown-vr: sources in ${VR_SRC_DIR}")
+
+set_target_properties(SDL3-shared PROPERTIES OUTPUT_NAME "SDL3_real")
+# Release layout: only "DirtTown vr launcher.exe" and CHANGELOG.md in the root folder; vrprobe.dll, SDL3_real.dll, openvr_api.dll and simhub\ go into mod\
+set_target_properties(SDL3-shared PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>/mod")
+
+add_library(vrprobe SHARED "${VR_SRC_DIR}/vrprobe.cpp" "${VR_SRC_DIR}/vrxr.cpp")
+target_include_directories(vrprobe PRIVATE
+  ${sdl3_SOURCE_DIR}/include
+  ${sdl3_SOURCE_DIR}/src
+  ${sdl3_SOURCE_DIR}/src/dynapi)
+target_include_directories(vrprobe PRIVATE ${openvr_SOURCE_DIR}/headers)
+target_link_libraries(vrprobe PRIVATE openxr_loader gdiplus ws2_32 pdh "${openvr_SOURCE_DIR}/lib/win64/openvr_api.lib")
+if(MSVC)
+  # openvr_api.dll is loaded on demand: the mod still starts (OpenXR) when the file is missing
+  target_link_libraries(vrprobe PRIVATE delayimp)
+  target_link_options(vrprobe PRIVATE /DELAYLOAD:openvr_api.dll)
+endif()
+set_target_properties(vrprobe PROPERTIES PREFIX "" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>/mod")
+# The shim never links SDL; it only borrows headers. Keep both DLLs side by side.
+add_dependencies(vrprobe SDL3-shared)
+add_custom_command(TARGET vrprobe POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy "${openvr_SOURCE_DIR}/bin/win64/openvr_api.dll" $<TARGET_FILE_DIR:vrprobe>)
+# SimHub definition + icon, next to vrprobe.dll (the shim registers simhub/Dirt Town.simdef with SimHub at game start)
+add_custom_command(TARGET vrprobe POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/simhub" "$<TARGET_FILE_DIR:vrprobe>/simhub")
+
+# Launcher / setup program ("DirtTown vr launcher.exe"): finds the game, installs the mod files, edits key bindings, starts the game.
+if(EXISTS "${VR_SRC_DIR}/launcher.cpp")
+  add_executable(DirtTownVR WIN32 "${VR_SRC_DIR}/launcher.cpp" "${VR_SRC_DIR}/launcher.rc")  # launcher.rc: the exe / window icon (launcher.ico)
+  set_target_properties(DirtTownVR PROPERTIES OUTPUT_NAME "DirtTown vr launcher")
+  target_link_libraries(DirtTownVR PRIVATE gdiplus ole32 shell32 shlwapi advapi32 user32 gdi32)
+  # the launcher's UPDATE LOG window reads CHANGELOG.md from its own folder
+  add_custom_command(TARGET DirtTownVR POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md" $<TARGET_FILE_DIR:DirtTownVR>)
+endif()
