@@ -1,6 +1,6 @@
 # Dirt Town VR
 
-A VR mod for **Dirt Town (Demo)** (`dirttown.exe`, SDL3 / Direct3D 12). It gives you real stereo 3D, head tracking, a floating menu/HUD panel and motion-rig output (SimHub) through **OpenXR / SteamVR**. Made by Laffer.
+A VR mod for **Dirt Town (Early Access)** (`dirttown.exe`, SDL3 / Direct3D 12). It gives you real stereo 3D, head tracking, a floating menu/HUD panel and motion-rig output (SimHub) through **OpenXR / SteamVR**. Made by Laffer.
 
 Nothing is injected and the game files are not changed. The game uses SDL3 with SDL's "dynamic API" enabled, so a DLL can be named in an environment variable and supplies the SDL functions instead. The mod (`vrprobe.dll`) wraps the real SDL (`SDL3_real.dll`), reads the camera and draw data and renders the scene for both eyes.
 
@@ -11,29 +11,18 @@ Developed and tested with a Pimax Dream Air on SteamVR. Other OpenXR headsets ru
 ## 1. Requirements
 
 - Windows 10/11, a GPU that runs the game well at the headset's resolution (the game is drawn twice per frame).
-- Dirt Town (Demo), Steam version, Direct3D 12 (the default).
-- SteamVR installed and set as the active OpenXR runtime: SteamVR > Settings > OpenXR > "Set SteamVR as OpenXR runtime".
-- To build the mod: Visual Studio 2022 (C++ desktop workload) and CMake 3.20+.
+- Dirt Town (Early Access), Steam version, Direct3D 12 (the default). The demo is still found by the launcher but is no longer tested.
+- SteamVR installed. The launcher starts the game with SteamVR's OpenXR runtime by default, so it does not have to be the system default.
 - Optional: SimHub, for motion rigs / bass shakers.
 
 ## 2. Install
 
-1. **Build** (once). In the folder with `CMakeLists.txt`:
+1. Download `DirtTownVR-vX.Y.Z.zip` from the [Releases](https://github.com/Laffer/DirtTownVR/releases) page and unzip it anywhere (not into the game folder). Keep the layout: `DirtTown vr launcher.exe` with the `mod` folder next to it.
+2. Close the game and run **`DirtTown vr launcher.exe`**. It finds Dirt Town through Steam (or use BROWSE).
+3. Press **INSTALL AND UPDATE**. This copies the mod into the game folder; your settings (`vrprobe.ini`) are kept.
+4. Start SteamVR and press **LAUNCH**.
 
-       cmake -S . -B build -A x64
-       cmake --build build --config Release
-
-   The first run downloads SDL 3.4.0 and the OpenXR loader and patches SDL a little. The result is in `build\Release`: only `DirtTown vr launcher.exe` and `CHANGELOG.md` in the root, and the mod files (`vrprobe.dll`, `SDL3_real.dll`, `openvr_api.dll`, `simhub\`) in the `mod` subfolder. Keep that layout when you move the release; the launcher finds the `mod` folder next to itself. (If the game's own SDL is newer than 3.4.0, raise `GIT_TAG` in `CMakeLists.txt`.)
-
-2. **Keep these together in one folder** (the build folder is fine):
-   - `DirtTown vr launcher.exe` (the launcher)
-   - `vrprobe.dll`
-   - `SDL3_real.dll`
-   - `simhub\` (the SimHub definition and icon, only needed for motion output)
-
-3. **Run `DirtTown vr launcher.exe`**. It finds Dirt Town Demo through Steam (or use BROWSE), then press **INSTALL AND UPDATE** to copy the mod into the game folder. See section 3 for the launcher.
-
-   Without the launcher: copy the files to a folder, put `launch.bat` next to them and edit its line `set "GAMEDIR=E:\Games\SteamLibrary\steamapps\common\Dirt Town Demo"` if your game is somewhere else.
+To update, download the new zip and press INSTALL AND UPDATE again: the MOD FILES line tells you when the game folder has an older version. See section 3 for everything the launcher does.
 
 ## 3. Launcher (`DirtTown vr launcher.exe`)
 
@@ -52,16 +41,14 @@ A small program in the look of the game's menus:
 ## 4. Launch
 
 1. Start **SteamVR** and put the headset on / make sure it is tracking.
-2. Press **LAUNCH** in the launcher, or run **`launch.bat`**. It sets `SDL3_DYNAMIC_API` to `vrprobe.dll`, changes to the game folder and starts `dirttown.exe`.
-3. Alternatively, in Steam set the launch options for Dirt Town (no space before `&&`):
+2. Press **LAUNCH** in the launcher. It starts `dirttown.exe` with the mod.
+3. When the headset starts tracking, a 5 s countdown appears in front of you and then the view is recentered once. Sit in your normal driving position during the countdown. You can recenter any time (default key F7).
 
-       cmd /c "set SDL3_DYNAMIC_API=C:\path\to\vrprobe.dll&& %command%"
+`vrprobe.log` is written in the game folder and `vrprobe.ini` (settings) is created there on the first run.
 
-4. When the headset starts tracking, a 5 s countdown appears in front of you and then the view is recentered once. Sit in your normal driving position during the countdown. You can recenter any time (default key F7).
+Without the launcher (advanced): set the Steam launch options for Dirt Town to `cmd /c "set SDL3_DYNAMIC_API=C:\path	orprobe.dll&& %command%"` (no space before `&&`), pointing at the installed `vrprobe.dll`.
 
-`vrprobe.log` is written next to `vrprobe.dll` and `vrprobe.ini` (settings) is created there on the first run.
-
-If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.dll` is wrong or `SDL3_real.dll` is missing. If it says *"Using a newer SDL build might help"*, see the `GIT_TAG` note above.
+If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.dll` is wrong or `SDL3_real.dll` is missing. Press INSTALL AND UPDATE in the launcher again.
 
 ## 5. Quick start
 
@@ -130,7 +117,7 @@ While the VR menu is open the mouse moves a cursor in the menu: click tabs and r
 1. Keep the `simhub` folder (with `Dirt Town.simdef` and `icon.jpg`) next to `vrprobe.dll`. The mod registers the definition when the game starts (a `.simlink` file under `%LocalAppData%\SimHub\ExternalSims\Registrations`). Restart SimHub once afterwards so it picks the game up.
 2. In SimHub, pick "Dirt Town" as the game, set up your motion profile(s).
 3. In the VR panel, SimHub tab: switch "SimHub motion output" on.
-   Note: the SimHub profiles are placeholders, and vehicle detection currently only works on demo content.
+   Note: the SimHub profiles are placeholders, and vehicle detection only knows the truck, loaders, hauler and dozer so far.
 4. For automatic profile switching, use the game's vehicle id (`truck`, `loaders`, `hauler`, `dozer`) in SimHub's profile / car filter.
 
 ## 7. The options panel
@@ -204,11 +191,9 @@ When reporting a problem, send `vrprobe.log` (and `vrprobe_couple_trace.csv` for
 |---|---|
 | `vrprobe.dll`, `SDL3_real.dll` | the mod and the real SDL (keep together) |
 | `DirtTown vr launcher.exe`, `DirtTownVR.ini` | the launcher and its saved game folder |
-| `launch.bat` | starts the game with the mod (without the launcher) |
 | `vrprobe.ini` | your settings (created at first run) |
 | `vrprobe.log`, `vrprobe_couple_trace.csv`, `vrprobe_perf.csv` | logs, rewritten every run (`vrprobe_perf.csv`: CPU and GPU time of every frame; the log's `timing:` lines summarise it) |
 | `simhub\Dirt Town.simdef`, `simhub\icon.jpg` | SimHub definition and icon |
-| `src\` | source (`vrprobe.cpp`, `vrxr.cpp`, `vrxr.h`) |
 | `CHANGELOG.md` | history of every version and what changed |
 
 ## Comfort and rig extras (v0.9.20)
@@ -216,3 +201,12 @@ When reporting a problem, send `vrprobe.log` (and `vrprobe_couple_trace.csv` for
 - **Dynamic resolution** (Comfort tab): once a second the mod compares the game's frame rate with the headset's refresh rate. Missed frames lower the render scale, a long stretch of spare time raises it again, never above the Render scale setting (View tab) or below the minimum. Each step resizes the game's render targets, so expect a brief hitch on a change; steps are slow on purpose. Changes are logged as `dynres:`.
 - **SimHub tab:** *Motion strength* scales tilt and accelerations, *Tilt limit* softly caps pitch and roll, the session is reported as paused while the VR menu is open, and *Rig test sweep* runs 12 s of pitch, roll, surge, sway, heave and all together (SimHub output must be on and the menu open; it stops when the menu closes).
 - **Update log:** the UPDATE LOG button in the launcher opens a scrollable list of everything that changed in each version (needs CHANGELOG.md next to `DirtTown vr launcher.exe`).
+
+## Building from source (developers)
+
+Not needed to play: the release zip is ready to use. Needs Visual Studio 2022 (C++ desktop workload) and CMake 3.20+. In the repository folder:
+
+    cmake -S . -B build -A x64
+    cmake --build build --config Release
+
+The first run downloads SDL 3.4.0, the OpenXR loader and OpenVR, and patches SDL a little. The result in `build\Release` has the same layout as the release zip. If the game's own SDL is newer than 3.4.0, raise `GIT_TAG` in `CMakeLists.txt`. Source: `srcrprobe.cpp` (the mod), `srcrxr.cpp` / `vrxr.h` (OpenXR / OpenVR), `src\launcher.cpp` (the launcher). `launch.bat` is an old helper for starting without the launcher.
