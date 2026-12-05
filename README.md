@@ -4,7 +4,11 @@ A VR mod for **Dirt Town (Early Access)** (`dirttown.exe`, SDL3 / Direct3D 12). 
 
 Nothing is injected and the game files are not changed. The game uses SDL3 with SDL's "dynamic API" enabled, so a DLL can be named in an environment variable and supplies the SDL functions instead. The mod (`vrprobe.dll`) wraps the real SDL (`SDL3_real.dll`), reads the camera and draw data and renders the scene for both eyes.
 
-Developed and tested with a Pimax Dream Air on SteamVR. Other OpenXR headsets running through SteamVR should work but are untested.
+Tested headsets:
+- Pimax Dream Air on SteamVR (main development headset)
+- Pico 4 with Virtual Desktop (VDXR, Virtual Desktop's own OpenXR runtime)
+
+Other OpenXR headsets and runtimes should work but are untested. With VDXR, set FORCE in the launcher to OFF so the game uses VDXR instead of SteamVR.
 
 ---
 
@@ -12,7 +16,7 @@ Developed and tested with a Pimax Dream Air on SteamVR. Other OpenXR headsets ru
 
 - Windows 10/11, a GPU that runs the game well at the headset's resolution (the game is drawn twice per frame).
 - Dirt Town (Early Access), Steam version, Direct3D 12 (the default). The demo is still found by the launcher but is no longer tested.
-- SteamVR installed. The launcher starts the game with SteamVR's OpenXR runtime by default, so it does not have to be the system default.
+- SteamVR installed, or another OpenXR runtime such as Virtual Desktop's VDXR. The launcher starts the game with SteamVR's OpenXR runtime by default (FORCE: ON), so SteamVR does not have to be the system default; turn FORCE off to use the system's active runtime.
 - Optional: SimHub, for motion rigs / bass shakers.
 
 ## 2. Install
