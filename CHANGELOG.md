@@ -945,7 +945,8 @@ No space before `&&`. `SDL3_real.dll` must stay next to `vrprobe.dll`. A wrong p
   draws, so when the camera is patched this frame's cab parts are already there; the cab members found by the lock
   are re-solved from those rows (every part must agree within 0.2 deg / 1.2 cm, else the v0.9.84 prediction is used).
   The eye spot and the view rotation then follow the cab exactly as the game draws it this frame, including uneven
-  steps and bumps, which the prediction could not know. Not yet confirmed in the headset.
+  steps and bumps, which the prediction could not know. Tested: this frame's parts were used in ~96% of frames while
+  driving the loader (short fallbacks to the prediction), and head turns while driving feel smooth.
 - Log: "cab lock: this frame's cab parts available at the camera in X of Y frames" (if X stays 0 the rows arrive
   after the camera and nothing changes from v0.9.84).
 - Trace column step_pred: +4 = this frame's cab parts used.
