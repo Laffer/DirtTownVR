@@ -196,12 +196,6 @@ When reporting a problem, send `vrprobe.log` (and `vrprobe_couple_trace.csv` for
 | `simhub\Dirt Town.simdef`, `simhub\icon.jpg` | SimHub definition and icon |
 | `CHANGELOG.md` | history of every version and what changed |
 
-## Comfort and rig extras (v0.9.20)
-- **Comfort vignette** (Comfort tab, OpenXR only): soft dark edges that close in while the game camera turns (Dynamic) or stay put (Always). Head movement does not trigger it.
-- **Dynamic resolution** (Comfort tab): once a second the mod compares the game's frame rate with the headset's refresh rate. Missed frames lower the render scale, a long stretch of spare time raises it again, never above the Render scale setting (View tab) or below the minimum. Each step resizes the game's render targets, so expect a brief hitch on a change; steps are slow on purpose. Changes are logged as `dynres:`.
-- **SimHub tab:** *Motion strength* scales tilt and accelerations, *Tilt limit* softly caps pitch and roll, the session is reported as paused while the VR menu is open, and *Rig test sweep* runs 12 s of pitch, roll, surge, sway, heave and all together (SimHub output must be on and the menu open; it stops when the menu closes).
-- **Update log:** the UPDATE LOG button in the launcher opens a scrollable list of everything that changed in each version (needs CHANGELOG.md next to `DirtTown vr launcher.exe`).
-
 ## Building from source (developers)
 
 Not needed to play: the release zip is ready to use. Needs Visual Studio 2022 (C++ desktop workload) and CMake 3.20+. In the repository folder:
