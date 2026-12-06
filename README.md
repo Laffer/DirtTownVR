@@ -4,6 +4,8 @@ A VR mod for **Dirt Town (Early Access)** (`dirttown.exe`, SDL3 / Direct3D 12). 
 
 Nothing is injected and the game files are not changed. The game uses SDL3 with SDL's "dynamic API" enabled, so a DLL can be named in an environment variable and supplies the SDL functions instead. The mod (`vrprobe.dll`) wraps the real SDL (`SDL3_real.dll`), reads the camera and draw data and renders the scene for both eyes.
 
+**Discord:** questions, feedback and bug reports go to the [Dirt Town VR channel](https://discord.com/channels/747967102895390741/1576100659965722734) (you need to be a member of that Discord server for the link to open).
+
 Tested headsets:
 - Pimax Dream Air on SteamVR (main development headset)
 - Pico 4 with Virtual Desktop (VDXR, Virtual Desktop's own OpenXR runtime)
@@ -187,7 +189,7 @@ To reset everything, delete `vrprobe.ini`.
 | Objects pop out when turning your head | Head-coupled camera on, game FOV slider high, recalibrate the mouse sensitivity (Comfort tab). |
 | Wrong vehicle in SimHub | Choose the vehicle by hand in the SimHub tab. Send `vrprobe.log` if detection fails. |
 
-When reporting a problem, send `vrprobe.log` (and `vrprobe_couple_trace.csv` for head-coupling issues) together with a short description of what you did and saw.
+Report problems in the [Discord channel](https://discord.com/channels/747967102895390741/1576100659965722734). When reporting a problem, send `vrprobe.log` (and `vrprobe_couple_trace.csv` for head-coupling issues) together with a short description of what you did and saw.
 
 ## 11. Files
 
