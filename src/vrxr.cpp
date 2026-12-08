@@ -92,6 +92,7 @@ static double g_waitMs = 0.0;
 double waitMs() { return g_waitMs; }
 static double g_periodMs = 0.0;
 double displayPeriodMs() { return g_periodMs; }
+long long displayTimeNs() { return (long long)g_displayTime; }
 
 static ID3D12Device *g_dev = nullptr;
 static ID3D12CommandQueue *g_queue = nullptr;

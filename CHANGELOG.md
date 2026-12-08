@@ -950,3 +950,63 @@ No space before `&&`. `SDL3_real.dll` must stay next to `vrprobe.dll`. A wrong p
 - Log: "cab lock: this frame's cab parts available at the camera in X of Y frames" (if X stays 0 the rows arrive
   after the camera and nothing changes from v0.9.84).
 - Trace column step_pred: +4 = this frame's cab parts used.
+
+## v0.9.86
+- Cockpit: the view no longer tilts with the game camera's up/down angle. The game keeps its cockpit camera's pitch from
+  before you got in (in a user's log 15-22 deg down against the cab on the first entry, about level after getting out
+  and in again). With the cab rotation lock that pitch became the base of the VR view, so the cab looked tilted and
+  turning the head sideways turned it into a roll the wrong way; re-entering the vehicle "fixed" it. Now only the
+  heading of the game camera in the cab is used; the view is levelled against the cab's own up axis (so it still
+  tilts with the vehicle) and your head does the looking up and down. The Pitch offset setting still applies on top
+  (if you raised it to compensate, set it back to 0). ini: cab_level_view=0 restores the old behaviour.
+- Log: "cab lock: game camera tilted X deg in the cab; view kept level with the cab".
+
+## v0.9.87
+- Cockpit level view (v0.9.86): the view jumped ~28 deg (and back) when the vehicle tilted past about 30 deg. The cab's
+  up axis was chosen again every frame and switched to a different axis at that angle. It is now chosen once when the
+  cab lock starts and kept until the lock ends. Log: "cab lock: cab up axis taken from the cab / from the world".
+- Frame times checked (excavator / truck test, render scale 100 %, game at 3840x2160): GPU time 13.8 ms per frame with
+  a 13.9 ms budget at 72 Hz, and the GPU still busy with the previous frame for ~5 ms when the next one starts. The
+  missed frames (about 1 in 10 in the vehicle) are the GPU running out of time, not the mod's lock or tracking.
+
+## v0.9.88
+- Steady game clock (Comfort tab, on by default; ini game_clock_steady): turning a vehicle was not perfectly smooth
+  while head turns were. The game moves its vehicles by how long its last frame took, measured at the start of its
+  loop, and that moment shifts by a few ms from frame to frame (waits for the GPU and the headset). The headset shows
+  the frames at a fixed rate, so a turning loader turned 0.6 deg in one frame and 1.1 deg in the next (the per-frame
+  turn followed the game's frame-to-frame timing, correlation 0.6). The mod now shifts the game's SDL clock so that at
+  each frame start it has moved on by exactly the headset's display step (one period, two after a missed frame). In
+  between it runs at real speed and it never goes backwards; differences over 30 ms resync it (logged).
+  Log: "game clock: steady ... the game read SDL_GetTicksNS / SDL_GetTicks / SDL_GetPerformanceCounter N times" shows
+  which clock the game uses. If all three stay 0 the game times itself another way and this changes nothing.
+- Recenter on entering a vehicle (UI/input tab, off by default; ini recenter_on_vehicle): recenters the view 1.5 s
+  after you get into a vehicle, once the game camera has settled in the cab. Log: "recenter: got into a vehicle".
+
+## v0.9.89
+- Steady game clock (v0.9.88) measured in the headset test: while a vehicle turns, the turn per frame varied by 3.8-5.3 %
+  with it on and 6.6-8.2 % with it off (about 10 % in v0.9.87). Frame times are the same either way. It stays on by default.
+- "Recenter on entering a vehicle" is now "Face cab forward on entering" (same ini key, recenter_on_vehicle). It was a
+  head recenter, so wherever the head pointed 1.5 s after getting in became forward. Now the head is left alone: the
+  cockpit view is turned to the cab's forward (the cab part's horizontal axis nearest to the game camera's heading),
+  level, from the driver's eye spot. The game camera's own heading in the cab no longer matters. The view stays like
+  that until the real mouse turns the camera. Needs the cab rotation lock and the level view (both on by default).
+  Log: "seat snap: view faces the cab's forward (game camera was X deg to the side of it)".
+- VR menu: the Comfort tab had 10 rows and ran into the footer text. Face cab forward on entering moved to the 1st person
+  tab (with the other cockpit settings), Mouse smoothing to the UI/input tab. Tabs with more than 8 rows (View) now use
+  tighter row spacing so the last row stays above the footer.
+
+## v0.9.90
+- Saves seemed to be gone after installing the mod (reported by a player with 17 hours on the Valley map). They were not
+  deleted. Since v0.9.40 the launcher and the DLL wrote steam_appid.txt next to dirttown.exe, so that the full game
+  would not restart itself through Steam (and lose the mod) when started from the launcher. With that file the game
+  takes itself for a developer build and keeps everything (saves, settings, bindings) in <game folder>\out\home\<Steam id>
+  instead of %APPDATA%\Dirt Town\<Steam id>, so it showed an empty save list.
+  Now nothing writes steam_appid.txt. The launcher starts the game with SteamAppId / SteamGameId set, as Steam itself
+  does. INSTALL AND UPDATE, LAUNCH and UNINSTALL remove a steam_appid.txt that an older version wrote (only when
+  vrprobe_appid.created marks it as ours). Before that they copy what the game kept in out\home\<Steam id> (saves,
+  settings, bindings made while the mod was installed) into %APPDATA%\Dirt Town\<Steam id>: only files that are not
+  there yet; nothing is overwritten and the out folder is not deleted. If a file with the same name was already there,
+  the launcher says so and offers to open both folders.
+  The DLL no longer writes the file; if an old one is still there it only logs a warning (moving saves while the game
+  runs could leave that session's saves behind).
+- Log: "steam: SteamAppId ..., steam_appid.txt present / absent" at start.

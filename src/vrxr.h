@@ -88,6 +88,7 @@ int gazeStatus();
 bool gazeAngles(float *yawDeg, float *pitchDeg);  // latest gaze direction in OpenXR LOCAL space (yaw, pitch in degrees)
 bool gazeDir(float d[3]);                         // latest gaze direction as a unit vector in OpenXR LOCAL space; false if no live data
 
+long long displayTimeNs();  // v0.9.88: predicted display time of the current frame (OpenXR, ns; 0 = unknown)
 double displayPeriodMs();  // display refresh period reported by the runtime (0 until known), in milliseconds
 double waitMs();  // how long the last xrWaitFrame blocked (headset pacing), in milliseconds
 

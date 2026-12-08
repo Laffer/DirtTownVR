@@ -67,7 +67,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v0.9.85"
+#define VR_VERSION "v0.9.90"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -339,7 +339,12 @@ static const double kPi = 3.14159265358979323846;
 // Settings (vrprobe.ini next to vrprobe.dll; edited by hand or through the in-VR panel)
 // ---------------------------------------------------------------------------
 static int g_keyRecenter = VK_F7, g_keyPanel = VK_F4;
+static bool g_cabLevel = true;   // v0.9.86: cockpit view base keeps only the heading of the game camera in the cab (no tilt)
 static float g_pitchOff = 0.0f;    // extra pitch in degrees (+ = look up)
+static bool g_gameClock = true;    // v0.9.88: steady game clock (game time moves in headset frame steps), ini game_clock_steady
+static bool g_vehRecenter = false; // v0.9.88: when getting into a vehicle, face the cab's forward from the seat (v0.9.89), ini recenter_on_vehicle
+static bool g_seatSnapReq = false; // v0.9.89: snap the cockpit view to the cab's forward at the next camera block
+static bool g_qoffHold = false;    // v0.9.89: the snapped view base is kept (no passive learning) until the real mouse turns the camera
 static bool g_perfHud = false;    // performance overlay (fps, cpu / gpu load, frame time graph), ini perf_overlay
 static float g_rollOff = 0.0f;     // horizon roll in degrees (+ = the view turns clockwise), -15..15
 static float g_heightOff = 0.0f;   // extra eye height in metres
@@ -765,8 +770,11 @@ static void saveSettings() {
     iniPutF("fp_pitch_deg", g_fpPitch);
     iniPutF("fp_hide_radius_m", g_fpHideR);
     iniPutF("pitch_offset_deg", g_pitchOff);
+    iniPutI("cab_level_view", g_cabLevel ? 1 : 0);
     iniPutF("roll_offset_deg", g_rollOff);
     iniPutI("perf_overlay", g_perfHud ? 1 : 0);
+    iniPutI("game_clock_steady", g_gameClock ? 1 : 0);
+    iniPutI("recenter_on_vehicle", g_vehRecenter ? 1 : 0);
     iniPutF("height_offset_m", g_heightOff);
     iniPutI("dual_eye", g_dualSetting ? 1 : 0);
     iniPutI("cursor_mode", g_cursorMode);
@@ -877,8 +885,11 @@ static void loadSettings() {
     g_diag = iniF("diagnostics", 1.0f) != 0.0f;
     g_fpHideR = clampf(iniF("fp_hide_radius_m", 0.5f), 0.1f, 3.0f);
     g_pitchOff = clampf(iniF("pitch_offset_deg", 0.0f), -60.0f, 60.0f);
+    g_cabLevel = iniF("cab_level_view", 1.0f) != 0.0f;
     g_rollOff = clampf(iniF("roll_offset_deg", 0.0f), -15.0f, 15.0f);
     g_perfHud = iniF("perf_overlay", 0.0f) != 0.0f;
+    g_gameClock = iniF("game_clock_steady", 1.0f) != 0.0f;
+    g_vehRecenter = iniF("recenter_on_vehicle", 0.0f) != 0.0f;
     g_heightOff = clampf(iniF("height_offset_m", 0.0f), -2.0f, 3.0f);
     g_dualSetting = iniF("dual_eye", 1.0f) != 0.0f;
     g_cursorMode = (int)clampf(iniF("cursor_mode", 0.0f), 0.0f, 2.0f);
@@ -1592,6 +1603,10 @@ static void labFrame() {
             const float dIa = std::fabs(g_cplIa[0] - g_rotLockIaPrev);
             g_rotLockIaPrev = g_cplIa[0];
             float alR = g_realRecent > 0 ? 0.15f : ((dIa > 0.0015f || std::fabs(g_cplIa[0]) > 0.09f || std::fabs(g_cplIa[1]) > 0.09f || g_camJump) ? 0.0f : al);  // learn only with the head near straight ahead
+            if (g_qoffHold) {  // v0.9.89: snapped to the cab's forward: keep it until the real mouse turns the camera
+                if (g_realRecent > 0) { g_qoffHold = false; logf("cab lock: mouse turned the camera; view follows the game camera again"); }
+                else alR = 0.0f;
+            }
             if (q[0] * g_lockQoff[0] + q[1] * g_lockQoff[1] + q[2] * g_lockQoff[2] + q[3] * g_lockQoff[3] < 0.0f) for (int k = 0; k < 4; k++) q[k] = -q[k];
             if (g_realRecent == 0 && alR > 0.0f) {
                 // v0.9.75: the slow learning only absorbs small drift. In the articulated wheel loader the game's cockpit camera does not
@@ -2073,6 +2088,65 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
         float Ro[9], Rb[9];
         quatToMat(g_lockQoff, Ro);
         m3mul(Rcb, g_lockRrel, g_refPred.R);  // the cab now
+        if (g_cabLevel) {
+            // v0.9.86: the game's cockpit camera keeps whatever up/down tilt it had (mouse, last vehicle): 15-22 deg down against the cab
+            // after getting in, until you get out and in again. The headset adds its own pitch on top, so the cab looked tilted, and
+            // turning the head sideways turned that tilt into a roll the wrong way. Keep only the heading of the camera in the cab:
+            // forward levelled against the cab's up axis (the part axis closest to world up, so the view still tilts with the cab).
+            // v0.9.87: the cab's up axis is chosen once when the lock (re)starts and then kept. Choosing it every frame switched axes
+            // when the vehicle tilted past 30 deg, and the view jumped ~28 deg and back.
+            static float upC[3] = {0, 1, 0};
+            static unsigned long long upF = 0;
+            if (g_frame > upF + 30) {  // lock just started (or came back after a pause)
+                const float *Rw = g_refPred.R;
+                float u[3] = {Rw[3], Rw[4], Rw[5]};  // world up in the cab part frame (row 1 of world <- cab)
+                int bk = 0;
+                for (int k = 1; k < 3; k++) if (std::fabs(u[k]) > std::fabs(u[bk])) bk = k;
+                if (std::fabs(u[bk]) > 0.866f) { const float sg = u[bk] > 0.0f ? 1.0f : -1.0f; u[0] = u[1] = u[2] = 0.0f; u[bk] = sg; }  // within 30 deg: the cab's own axis
+                memcpy(upC, u, sizeof upC);
+                logf("cab lock: cab up axis %s (%.2f %.2f %.2f in the cab part frame)", std::fabs(u[bk]) == 1.0f ? "taken from the cab" : "taken from the world (cab tilted at lock-in)", u[0], u[1], u[2]);
+            }
+            upF = g_frame;
+            const float up[3] = {upC[0], upC[1], upC[2]};
+            const float bz[3] = {Ro[2], Ro[5], Ro[8]};  // camera back axis in the cab frame
+            const float d = bz[0] * up[0] + bz[1] * up[1] + bz[2] * up[2];
+            float z[3] = {bz[0] - d * up[0], bz[1] - d * up[1], bz[2] - d * up[2]};
+            const float zl = std::sqrt(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]);
+            if (zl > 0.2f) {
+                for (int k = 0; k < 3; k++) z[k] /= zl;
+                const float x[3] = {up[1] * z[2] - up[2] * z[1], up[2] * z[0] - up[0] * z[2], up[0] * z[1] - up[1] * z[0]};
+                for (int k = 0; k < 3; k++) { Ro[k * 3 + 0] = x[k]; Ro[k * 3 + 1] = up[k]; Ro[k * 3 + 2] = z[k]; }
+                if (g_seatSnapReq) {
+                    // v0.9.89: face the cab's forward: the cab part's horizontal axis closest to where the camera looks (the parts are
+                    // boxes lined up with the vehicle), whatever the game camera's own heading in the cab was.
+                    g_seatSnapReq = false;
+                    float bz[3] = {z[0], z[1], z[2]}, bd = -2.0f;
+                    for (int a = 0; a < 3; a++)
+                        for (int sg = -1; sg <= 1; sg += 2) {
+                            float c[3] = {0, 0, 0};
+                            c[a] = (float)sg;
+                            const float cu = c[0] * up[0] + c[1] * up[1] + c[2] * up[2];
+                            for (int k = 0; k < 3; k++) c[k] -= cu * up[k];
+                            const float cl = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+                            if (cl < 0.5f) continue;  // the up axis itself
+                            for (int k = 0; k < 3; k++) c[k] /= cl;
+                            const float dd = c[0] * z[0] + c[1] * z[1] + c[2] * z[2];
+                            if (dd > bd) { bd = dd; memcpy(bz, c, sizeof bz); }
+                        }
+                    const float nx[3] = {up[1] * bz[2] - up[2] * bz[1], up[2] * bz[0] - up[0] * bz[2], up[0] * bz[1] - up[1] * bz[0]};
+                    for (int k = 0; k < 3; k++) { Ro[k * 3 + 0] = nx[k]; Ro[k * 3 + 1] = up[k]; Ro[k * 3 + 2] = bz[k]; }
+                    matToQuat(Ro, g_lockQoff);
+                    g_qoffHold = true;
+                    logf("seat snap: view faces the cab's forward (game camera was %.1f deg to the side of it)", std::acos(clampf(bd, -1.0f, 1.0f)) * 57.2958f);
+                }
+                if (eye == 0) {
+                    static int nLog = 0;
+                    static float lastTilt = 0.0f;
+                    const float tilt = std::asin(clampf(d, -1.0f, 1.0f)) * 57.2958f;
+                    if (std::fabs(tilt - lastTilt) > 3.0f && nLog < 30) { nLog++; lastTilt = tilt; logf("cab lock: game camera tilted %.1f deg in the cab; view kept level with the cab", tilt); }
+                }
+            }
+        }
         m3mul(g_refPred.R, Ro, Rb);  // world <- camera
         for (int i = 0; i < 3; i++)
             for (int j = 0; j < 3; j++) Vg[i][j] = Rb[j * 3 + i];
@@ -2827,9 +2901,9 @@ static HFONT g_pfontS = nullptr, g_pfontBig = nullptr;
 static const char *TAB_NAMES[10] = {"View", "1st pers.", "Comfort", "UI/input", "SimHub", "FFB", "FFB fx", "Bindings", "Buttons", "Foveated"};
 static const int TAB_ITEMS[10][11] = {
     {1, 101, 2, 4, 13, 9, 26, 40, 62, -1, -1},         // pitch offset, eye height, world scale, both eyes, mirror, loading screen, render scale, headset projection
-    {3, 14, 15, 16, 41, 80, 64, -1, -1, -1, -1},      // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock
-    {17, 27, 19, 70, 71, 72, 73, 79, 102, -1, -1},    // head coupling on, axes, recalibrate, vignette mode / strength, dynamic resolution on / minimum, performance overlay
-    {5, 6, 7, 8, 11, 20, 21, -1, -1, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter
+    {3, 14, 15, 16, 41, 80, 64, 103, -1, -1, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
+    {17, 27, 19, 70, 71, 72, 73, 104, 102, -1, -1},   // head coupling on, axes, recalibrate, vignette mode / strength, dynamic resolution on / minimum, steady game clock, performance overlay
+    {5, 6, 7, 8, 11, 20, 21, 79, -1, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
     {81, 83, 82, 84, 89, 68, 87, 67, 88, -1, -1}, // force feedback on, third person, wheel device / strength, joystick device / strength, test pulse, debug overlay, status
     {100, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99}, // which device, then its per-effect strengths (wheel: the first 6)
@@ -2862,6 +2936,8 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
     switch (i) {
         case 1: snprintf(name, ns, "Pitch offset"); snprintf(val, vs, "%+.0f deg", g_pitchOff); break;
         case 102: snprintf(name, ns, "Performance overlay"); snprintf(val, vs, "%s", g_perfHud ? "On" : "Off"); break;
+        case 103: snprintf(name, ns, "Face cab forward on entering"); snprintf(val, vs, "%s", g_vehRecenter ? "On" : "Off"); break;
+        case 104: snprintf(name, ns, "Steady game clock"); snprintf(val, vs, "%s", g_gameClock ? "On" : "Off"); break;
         case 101: snprintf(name, ns, "Horizon roll"); snprintf(val, vs, "%+.1f deg", g_rollOff); break;
         case 2: snprintf(name, ns, "Eye height offset"); snprintf(val, vs, "%+.2f m", g_heightOff); break;
         case 3: snprintf(name, ns, "First person on foot  [5 = toggle]"); snprintf(val, vs, "%s", g_fpOn ? "On" : "Off"); break;
@@ -3014,6 +3090,8 @@ static void panelAdjust(int i, int d) {
         case 67: g_ffbDbgMode = (g_ffbDbgMode + 4 + d) % 4; break;
         case 68: g_ffbTp = !g_ffbTp; break;
         case 102: g_perfHud = !g_perfHud; break;
+        case 103: g_vehRecenter = !g_vehRecenter; break;
+        case 104: g_gameClock = !g_gameClock; break;
         case 64: g_mouseBlock = !g_mouseBlock; g_cockpitMouseLock = g_mouseBlock; break;
         case 82: g_ffbGain = (int)clampf((float)(g_ffbGain + 10 * d), 0.0f, 200.0f); break;
         case 89: g_ffbStickPct = (int)clampf((float)(g_ffbStickPct + 10 * d), 0.0f, 200.0f); break;
@@ -3077,6 +3155,8 @@ static void panelAction(int i) {
     else if (i == 67) g_ffbDbgMode = (g_ffbDbgMode + 1) % 4;
     else if (i == 68) g_ffbTp = !g_ffbTp;
     else if (i == 102) g_perfHud = !g_perfHud;
+    else if (i == 103) g_vehRecenter = !g_vehRecenter;
+    else if (i == 104) g_gameClock = !g_gameClock;
     else if (i == 64) { g_mouseBlock = !g_mouseBlock; g_cockpitMouseLock = g_mouseBlock; }
     else if (i == 87) g_ffbTestMs = g_ffbTestMs ? 0 : (g_ffbOn ? GetTickCount64() : 0);
     else if (i == 83) ffbCycle(g_ffbWheel, sizeof g_ffbWheel, 1);
@@ -3406,8 +3486,11 @@ static void drawPanel() {
                 panelItem(id, name, sizeof name, val, sizeof val);
                 char *br = strchr(name, '[');
                 if (br) { *br = 0; for (char *q = br - 1; q >= name && *q == ' '; --q) *q = 0; }
-                const float y = 204.0f + row * (g_panelTab == 6 ? 34.0f : (g_panelTab == 8 ? 37.0f : ((g_panelTab == 4 || g_panelTab == 5) ? 40.0f : 46.0f)));  // SimHub tab: tighter rows, the info lines below need the room
-                g_panelHits.push_back({58.0f, y - 7.0f, 742.0f, y + 35.0f, 1, row});
+                // SimHub tab: tighter rows, the info lines below need the room. Other tabs: 46 px, tighter when more than 8 rows (v0.9.89:
+                // rows past 8 ran into the footer at y 598)
+                const float rowH = g_panelTab == 6 ? 34.0f : (g_panelTab == 8 ? 37.0f : ((g_panelTab == 4 || g_panelTab == 5) ? 40.0f : (n > 8 ? 386.0f / (float)n : 46.0f)));
+                const float y = 204.0f + row * rowH;
+                g_panelHits.push_back({58.0f, y - 7.0f, 742.0f, y + std::fmin(35.0f, rowH - 8.0f), 1, row});
                 const bool sel = row == g_panelSel;
                 const std::wstring lab = wide(name);
                 const Font &fl = sel ? fLabSel : fLab;
@@ -5491,8 +5574,10 @@ static void updateXrEyeData() {
     }
 }
 
+static void clockFrame();
 static void xrFrameStart() {
     g_xrFrameValid = vrxr::beginFrame();
+    clockFrame();
     if (g_xrFrameValid) updateXrEyeData();
     controllersStep();
 }
@@ -5610,6 +5695,17 @@ static void xrFrameEnd(int renderedEye) {
             placeInHeadFrame(0.0f, 0.0f, -g_uiDist, ov.ui.p);
             ov.ui.w = W;
             ov.ui.h = H;
+        }
+        {   // v0.9.88: recenter once when getting into a vehicle (after the game camera has settled in the cab)
+            static bool wasVeh = false;
+            static unsigned long long entT = 0;
+            const unsigned long long now = GetTickCount64();
+            if (g_inVeh && !wasVeh) { entT = now; g_qoffHold = false; }
+            if (!g_inVeh) entT = 0;
+            wasVeh = g_inVeh;
+            // v0.9.89: not a head recenter (that made wherever the head pointed the new forward): the cockpit view is turned to the
+            // cab's forward from the seat; the physical forward of the last recenter stays.
+            if (g_vehRecenter && entT && now - entT > 1500 && !g_panelOpen && g_lockUse && g_rotLock && g_cplMode == 2) { entT = 0; g_seatSnapReq = true; }
         }
         if (g_autoRecenter && !g_arDone) {  // countdown after the headset first tracks, then recenter once
             const unsigned long long now = GetTickCount64();
@@ -6990,6 +7086,62 @@ static bool SDLCALL H_SDL_GetWindowSizeInPixels(SDL_Window *a, int *w, int *h) {
     return r;
 }
 
+// v0.9.88 steady game clock. The game moves its vehicles by the time its last frame took, measured when its loop starts. That
+// moment shifts by a few ms from frame to frame (waits for the GPU and the headset), while the headset shows the frames at a fixed
+// rate, so a turning vehicle turned 0.6 deg in one frame and 1.1 deg in the next (the head, predicted by the headset, stays smooth).
+// The game's SDL clock is shifted so that at each frame start it has moved on exactly as far as the headset's display time
+// (one display period, two after a missed frame). It runs at real speed in between and never goes backwards.
+static std::atomic<long long> g_clkOff{0};      // added to the real clock (ns)
+static std::atomic<long long> g_clkLastNs{0}, g_clkLastPc{0}, g_clkLastMs{0};  // last values handed out (never go back)
+static unsigned long long g_clkCalls[3] = {0, 0, 0};
+static long long clkMono(std::atomic<long long> &last, long long v) {
+    long long p = last.load(std::memory_order_relaxed);
+    while (v > p && !last.compare_exchange_weak(p, v, std::memory_order_relaxed)) {}
+    return v > p ? v : p;
+}
+static void clockFrame() {
+    static long long lastPdt = 0, anchor = 0;
+    static int nResync = 0, nLog = 0;
+    const long long now = (long long)g_real.SDL_GetTicksNS();
+    long long off = g_clkOff.load();
+    const long long pdt = g_xrFrameValid ? vrxr::displayTimeNs() : 0;
+    if (!g_gameClock || pdt <= 0) {
+        if (off != 0 && !g_gameClock) logf("game clock: steady clock off");
+        // keep the clock continuous when switching off: fold the offset in slowly is not needed, the monotonic guard holds it
+        g_clkOff = 0; lastPdt = 0; anchor = 0;
+        return;
+    }
+    const long long cur = now + off;  // the game's clock now, if nothing changes
+    long long want = lastPdt > 0 ? anchor + (pdt - lastPdt) : cur;
+    const long long err = want - cur;
+    if (lastPdt <= 0 || pdt - lastPdt <= 0 || pdt - lastPdt > 100000000LL || err > 30000000LL || err < -30000000LL) {
+        if (lastPdt > 0 && nResync++ < 20) logf("game clock: resynced (display step %.1f ms, clock off by %.1f ms)", (pdt - lastPdt) * 1e-6, err * 1e-6);
+        want = cur;
+    } else want -= err / 50;  // keep the long-term rate equal to real time (2 % of the difference per frame)
+    anchor = want;
+    lastPdt = pdt;
+    g_clkOff = want - now;
+    if ((g_frame % 1800) == 900 && nLog++ < 40)
+        logf("game clock: steady, offset %.2f ms; the game read SDL_GetTicksNS %llu, SDL_GetTicks %llu, SDL_GetPerformanceCounter %llu times so far", (want - now) * 1e-6,
+             g_clkCalls[0], g_clkCalls[1], g_clkCalls[2]);
+}
+static Uint64 SDLCALL H_SDL_GetTicksNS(void) {
+    g_clkCalls[0]++;
+    const long long v = (long long)g_real.SDL_GetTicksNS() + g_clkOff.load(std::memory_order_relaxed);
+    return (Uint64)clkMono(g_clkLastNs, v < 0 ? 0 : v);
+}
+static Uint64 SDLCALL H_SDL_GetTicks(void) {
+    g_clkCalls[1]++;
+    const long long v = ((long long)g_real.SDL_GetTicksNS() + g_clkOff.load(std::memory_order_relaxed)) / 1000000LL;
+    return (Uint64)clkMono(g_clkLastMs, v < 0 ? 0 : v);
+}
+static Uint64 SDLCALL H_SDL_GetPerformanceCounter(void) {
+    g_clkCalls[2]++;
+    static const long long freq = (long long)g_real.SDL_GetPerformanceFrequency();
+    const long long off = g_clkOff.load(std::memory_order_relaxed);
+    const long long v = (long long)g_real.SDL_GetPerformanceCounter() + (freq > 0 ? (long long)((double)off * (double)freq * 1e-9) : 0);
+    return (Uint64)clkMono(g_clkLastPc, v);
+}
 static SDL_Gamepad *SDLCALL H_SDL_OpenGamepad(SDL_JoystickID a) {
     SDL_Gamepad *p = g_real.SDL_OpenGamepad(a);
     logf("game: SDL_OpenGamepad(%u) -> %p (%s)", (unsigned)a, (void *)p, p && g_real.SDL_GetGamepadName ? g_real.SDL_GetGamepadName(p) : "?");
@@ -7276,29 +7428,24 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     g_log = fopen(logPath, "w");
     logf("vrprobe " VR_VERSION " (built %s %s)", __DATE__, __TIME__);
     logf("vrprobe starting. apiver=%u tablesize=%u (our table=%zu)", apiver, tablesize, sizeof(JumpTable));
-    {   // The full game ships without steam_appid.txt: started outside Steam it restarts itself through the Steam client, and that
-        // process starts without SDL3_DYNAMIC_API (no mod). With the file next to the exe it stays in this process.
+    {   // v0.9.90: older versions wrote steam_appid.txt next to the exe so the game would not restart through Steam without the mod.
+        // With that file the game takes itself for a developer build and keeps its saves in <game>\out\home instead of
+        // %APPDATA%\Dirt Town: players' saves seemed gone. Remove our file (marked by vrprobe_appid.created) and say so; the
+        // launcher now starts the game with SteamAppId / SteamGameId set instead, as Steam does.
         char exeDir[MAX_PATH];
         GetModuleFileNameA(nullptr, exeDir, MAX_PATH);
         char *es = strrchr(exeDir, '\\');
         if (es) es[1] = 0;
-        char idPath[MAX_PATH + 32];
+        char idPath[MAX_PATH + 32], mk[MAX_PATH + 32];
         snprintf(idPath, sizeof idPath, "%ssteam_appid.txt", exeDir);
+        snprintf(mk, sizeof mk, "%svrprobe_appid.created", exeDir);
+        // Nothing is moved or deleted here: the game may already have picked its save folder for this run, and saves made now would
+        // be left behind. The launcher does it (INSTALL AND UPDATE / LAUNCH) while the game is closed.
+        if (GetFileAttributesA(mk) != INVALID_FILE_ATTRIBUTES)
+            logf("steam: WARNING: the steam_appid.txt an older version of the mod wrote is still here, so the game keeps its saves in out\\home "
+                 "instead of %%APPDATA%%\\Dirt Town. Close the game and press INSTALL AND UPDATE in the launcher to move them back.");
         const char *envId = getenv("SteamAppId");
-        if (GetFileAttributesA(idPath) == INVALID_FILE_ATTRIBUTES && !(envId && envId[0])) {
-            char low[MAX_PATH];
-            snprintf(low, sizeof low, "%s", exeDir);
-            for (char *c = low; *c; c++) *c = (char)tolower((unsigned char)*c);
-            const char *id = strstr(low, "dirt town demo") ? "5471710" : "5275590";
-            if (FILE *f = fopen(idPath, "wb")) {
-                fwrite(id, 1, strlen(id), f);
-                fclose(f);
-                char mk[MAX_PATH + 32];
-                snprintf(mk, sizeof mk, "%svrprobe_appid.created", exeDir);
-                if (FILE *m = fopen(mk, "wb")) fclose(m);
-                logf("steam: wrote steam_appid.txt (%s) so the game does not restart through Steam without the mod", id);
-            } else logf("steam: could not write %s; the game may restart through Steam without the mod", idPath);
-        }
+        logf("steam: SteamAppId %s, steam_appid.txt %s", envId && envId[0] ? envId : "not set", GetFileAttributesA(idPath) != INVALID_FILE_ATTRIBUTES ? "present (the game keeps its saves in out\\home)" : "absent");
     }
 
     loadSettings();
@@ -7377,6 +7524,9 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     HOOK(SDL_SetGPUViewport);
     HOOK(SDL_GetWindowSizeInPixels);
     HOOK(SDL_OpenGamepad);
+    HOOK(SDL_GetTicksNS);
+    HOOK(SDL_GetTicks);
+    HOOK(SDL_GetPerformanceCounter);
     HOOK(SDL_OpenJoystick);
     HOOK(SDL_GetJoystickAxis);
     HOOK(SDL_RumbleJoystick);

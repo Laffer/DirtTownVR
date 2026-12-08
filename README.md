@@ -131,9 +131,9 @@ While the VR menu is open the mouse moves a cursor in the menu: click tabs and r
 | Tab | Contents |
 |---|---|
 | View | pitch offset, eye height offset, world scale, both eyes every frame, desktop mirror, loading screen, render scale |
-| 1st person | first person on foot, eye height / forward / pitch, cockpit position and rotation lock |
-| Comfort | head-coupled camera, axes, recalibrate mouse sensitivity, comfort vignette, dynamic resolution |
-| UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown |
+| 1st person | first person on foot, eye height / forward / pitch, cockpit position and rotation lock, cockpit mouse lock, face cab forward on entering |
+| Comfort | head-coupled camera, axes, recalibrate mouse sensitivity, comfort vignette, dynamic resolution, steady game clock, performance overlay |
+| UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing |
 | SimHub | motion output on/off, UDP port, motion smoothing, view switch smoothing, vehicle for SimHub profile, live values and status |
 | Bindings | keys: recenter, panel, first person, mouse block, screenshot (press 5, then the new key) |
 | Buttons | controller / joystick button bindings and their hold times |
@@ -164,6 +164,8 @@ While the VR menu is open the mouse moves a cursor in the menu: click tabs and r
 | `diag_joy` | 1 | 1 = log joystick axes and the game's force feedback calls to vrprobe.log (diagnostics) |
 | `dyn_res`, `dyn_res_min_pct` | 0, 70 | dynamic resolution on/off and its lowest render scale; the Render scale setting is its maximum |
 | `vignette_mode`, `vignette_pct` | 0, 50 | comfort vignette: 0 off, 1 dynamic (follows how fast the game camera turns), 2 always; strength 10..100 |
+| `game_clock_steady` | 1 | 1 = the game's clock moves in headset frame steps, so turning vehicles rotate evenly |
+| `recenter_on_vehicle` | 0 | 1 = 1.5 s after getting into a vehicle, turn the cockpit view to face the cab's forward from the seat (your head direction at that moment does not matter) |
 | `simhub_vehicle` | 0 | 0 = automatic, 1..4 = truck, loaders, hauler, dozer |
 | `screenshot_size_pct` | 50 | screenshot size: 100, 50 or 25 % |
 | `bindN_dev`, `bindN_btn`, `bindN_hold_s` | empty | button bindings (N = 0 menu, 1 recenter, 2 first person, 3 mouse block) |
@@ -187,6 +189,7 @@ To reset everything, delete `vrprobe.ini`.
 | Mouse does not move the view | "Mouse block while driving" on? Press F1 again. It only blocks in the cockpit view. |
 | SimHub shows no game or data | Output on in the SimHub tab? `simhub` folder next to `vrprobe.dll`, SimHub restarted, UDP port 30777 free. |
 | Objects pop out when turning your head | Head-coupled camera on, game FOV slider high, recalibrate the mouse sensitivity (Comfort tab). |
+| My saves are gone after installing the mod | They are not deleted. Versions before v0.9.90 put a `steam_appid.txt` in the game folder, and with it the game keeps its saves in `<game folder>\out\home\<Steam id>\saves` instead of `%APPDATA%\Dirt Town\<Steam id>\saves`. Update to v0.9.90 or later and press INSTALL AND UPDATE (it removes the file), or delete `steam_appid.txt` and `vrprobe_appid.created` from the game folder yourself. Saves made while the file was there stay in the `out\home` folder; copy them across by hand if you want them (back up the normal saves folder first). |
 | Wrong vehicle in SimHub | Choose the vehicle by hand in the SimHub tab. Send `vrprobe.log` if detection fails. |
 
 Report problems in the [Discord channel](https://discord.com/channels/747967102895390741/1576100659965722734). When reporting a problem, send `vrprobe.log` (and `vrprobe_couple_trace.csv` for head-coupling issues) together with a short description of what you did and saw.
