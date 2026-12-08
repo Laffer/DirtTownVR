@@ -67,7 +67,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v0.9.91"
+#define VR_VERSION "v0.9.95"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -341,6 +341,7 @@ static const double kPi = 3.14159265358979323846;
 static int g_keyRecenter = VK_F7, g_keyPanel = VK_F4;
 static bool g_cabLevel = true;   // v0.9.86: cockpit view base keeps only the heading of the game camera in the cab (no tilt)
 static float g_pitchOff = 0.0f;    // extra pitch in degrees (+ = look up)
+static unsigned g_cabRefGen = 0;  // v0.9.93: counts new cab reference parts (each has its own axes, so its own up axis)
 static bool g_gameClock = true;    // v0.9.88: steady game clock (game time moves in headset frame steps), ini game_clock_steady
 static bool g_vehRecenter = false; // v0.9.88: when getting into a vehicle, face the cab's forward from the seat (v0.9.89), ini recenter_on_vehicle
 static bool g_seatSnapReq = false; // v0.9.89: snap the cockpit view to the cab's forward at the next camera block
@@ -1487,6 +1488,7 @@ static void labFrame() {
         RefPose cur;
         if (haveCab) cur = cab;
         else {  // newly found: its frame becomes the cab frame; every part sharing its orientation is a member
+            g_cabRefGen++;
             memcpy(cur.R, g_labC[pick].R, sizeof cur.R);
             memcpy(cur.t, g_labC[pick].t, sizeof cur.t);
             cur.l = g_labC[pick].l;
@@ -2097,7 +2099,12 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
             // when the vehicle tilted past 30 deg, and the view jumped ~28 deg and back.
             static float upC[3] = {0, 1, 0};
             static unsigned long long upF = 0;
-            if (g_frame > upF + 30) {  // lock just started (or came back after a pause)
+            static unsigned upGen = 0;
+            // v0.9.93: also when the cab reference part changed. Right after getting into the dozer the lock took a small part
+            // (up = its y axis), lost it and 10 frames later took the main cab part (up = its z axis) with no 30-frame pause, so
+            // the old part's up axis was kept and the view was levelled against a sideways axis: tilted 90 deg.
+            if (g_frame > upF + 30 || upGen != g_cabRefGen) {  // lock just started (or came back after a pause, or a new reference part)
+                upGen = g_cabRefGen;
                 const float *Rw = g_refPred.R;
                 float u[3] = {Rw[3], Rw[4], Rw[5]};  // world up in the cab part frame (row 1 of world <- cab)
                 int bk = 0;
@@ -2298,12 +2305,17 @@ static std::unordered_map<SDL_GPUTransferBuffer *, TbSpan> g_tbPart;    // trans
 // The game draws parts from more than one row buffer in a frame (two in the full game), so each is tracked on its own.
 struct PartBuf {
     SDL_GPUBuffer *b = nullptr; std::vector<float> rows; unsigned long long frame = 0, fed = ~0ull;
+    unsigned long long used = 0;  // v0.9.95: last frame a part block was drawn from this buffer
     // per row: where the camera sits in the row's own frame, how fast that point moves (m per frame, smoothed), samples
     std::vector<float> pc, rate; std::vector<int> nS; size_t nRows = 0;
 };
 static float g_partThr = 0.0035f;  // eye-point rate (m per frame) under which a part row counts as cab
 static int g_excavN = 0;          // frames in a row with the upper body swung far round against the tracks
-static PartBuf g_pb[8];
+// v0.9.95: the game makes new row buffers as you drive around the map (8 by frame ~9100 in a 90 Hz test). Only the first 8 were
+// ever tracked, so from then on the cab's rows were not read: no exact cab pose for this frame ("0 of 0 parts used now") and the
+// view fell back to the step prediction, which turns unevenly. A new buffer now takes the slot unused for longest (over 2 s).
+static const int PB_MAX = 16;
+static PartBuf g_pb[PB_MAX];
 static int g_pbN = 0;
 static SDL_GPUBuffer *g_lastVsb = nullptr;
 static int g_partNear = 0;
@@ -2479,7 +2491,22 @@ static bool patchPartBlockXR(float *f) {
     }
     if (!ok) return false;
     PartBuf *pb = g_lastVsb ? partBufFind(g_lastVsb) : nullptr;
-    if (g_lastVsb && !pb && g_pbN < 8) { pb = &g_pb[g_pbN++]; pb->b = g_lastVsb; logf("part rows: row buffer %d (%p) found", g_pbN, (void *)g_lastVsb); }
+    if (g_lastVsb && !pb) {
+        if (g_pbN < PB_MAX) { pb = &g_pb[g_pbN++]; pb->b = g_lastVsb; logf("part rows: row buffer %d (%p) found", g_pbN, (void *)g_lastVsb); }
+        else {
+            int old = 0;
+            for (int i = 1; i < g_pbN; i++) if (g_pb[i].used < g_pb[old].used) old = i;
+            if (g_pb[old].used + 180 < g_frame) {
+                static int nLog = 0;
+                if (nLog++ < 40) logf("part rows: row buffer %p takes slot %d (its buffer unused for %llu frames)", (void *)g_lastVsb, old + 1, g_frame - g_pb[old].used);
+                g_pb[old] = PartBuf();
+                pb = &g_pb[old];
+                pb->b = g_lastVsb;
+                g_cfN = 0;  // the cab group's rows may point into that slot; set again by the next cab solve
+            }
+        }
+    }
+    if (pb) pb->used = g_frame;
     if (pb && g_xrOk && g_xrFrameValid && g_eye == 0) partFeed(*pb);
     memcpy(f, g_Mnew, 16 * sizeof(float));
     return true;
@@ -7094,6 +7121,17 @@ static bool SDLCALL H_SDL_GetWindowSizeInPixels(SDL_Window *a, int *w, int *h) {
 static std::atomic<long long> g_clkOff{0};      // added to the real clock (ns)
 static std::atomic<long long> g_clkLastNs{0}, g_clkLastPc{0}, g_clkLastMs{0};  // last values handed out (never go back)
 static unsigned long long g_clkCalls[3] = {0, 0, 0};
+// v0.9.92: the game reads SDL_GetPerformanceCounter once per frame (its frame timer), but late in the frame, after a varying
+// amount of its own work (4..7 ms). With the clock running at real speed after the frame start, the time it measured still
+// followed the real frame lengths (12.2 / 16.6 ms in a 6-frame cycle on a busy PC), so a turning excavator moved 0.8x then
+// 1.2x per frame. The performance counter is now held at the frame start's value; it only runs on if no new frame comes
+// within CLK_HOLD_NS (loading), so code that waits for time to pass cannot hang.
+static std::atomic<long long> g_clkFrameNs{0};   // real SDL_GetTicksNS at the last frame start (0 = not holding)
+static const long long CLK_HOLD_NS = 40000000LL;
+// v0.9.94: the hold is off again. In the headset test (4 vehicles, 90 Hz) it made turning less even than with no steady clock
+// at all (turn step jitter 15..26 % against 6..12 % off) and the steps followed the real frame length the wrong way round
+// (correlation -0.64..-0.87): the game uses another clock as well, so holding only this one splits the two apart.
+static const bool g_clkHold = false;
 static long long clkMono(std::atomic<long long> &last, long long v) {
     long long p = last.load(std::memory_order_relaxed);
     while (v > p && !last.compare_exchange_weak(p, v, std::memory_order_relaxed)) {}
@@ -7109,6 +7147,7 @@ static void clockFrame() {
         if (off != 0 && !g_gameClock) logf("game clock: steady clock off");
         // keep the clock continuous when switching off: fold the offset in slowly is not needed, the monotonic guard holds it
         g_clkOff = 0; lastPdt = 0; anchor = 0;
+        g_clkFrameNs = 0;
         return;
     }
     const long long cur = now + off;  // the game's clock now, if nothing changes
@@ -7121,6 +7160,7 @@ static void clockFrame() {
     anchor = want;
     lastPdt = pdt;
     g_clkOff = want - now;
+    g_clkFrameNs = now;
     if ((g_frame % 1800) == 900 && nLog++ < 40)
         logf("game clock: steady, offset %.2f ms; the game read SDL_GetTicksNS %llu, SDL_GetTicks %llu, SDL_GetPerformanceCounter %llu times so far", (want - now) * 1e-6,
              g_clkCalls[0], g_clkCalls[1], g_clkCalls[2]);
@@ -7138,7 +7178,12 @@ static Uint64 SDLCALL H_SDL_GetTicks(void) {
 static Uint64 SDLCALL H_SDL_GetPerformanceCounter(void) {
     g_clkCalls[2]++;
     static const long long freq = (long long)g_real.SDL_GetPerformanceFrequency();
-    const long long off = g_clkOff.load(std::memory_order_relaxed);
+    long long off = g_clkOff.load(std::memory_order_relaxed);
+    const long long fns = g_clkFrameNs.load(std::memory_order_relaxed);
+    if (fns > 0 && g_clkHold) {  // held at the frame start: subtract the real time since then (up to CLK_HOLD_NS)
+        const long long el = (long long)g_real.SDL_GetTicksNS() - fns;
+        off -= el < 0 ? 0 : (el > CLK_HOLD_NS ? CLK_HOLD_NS : el);
+    }
     const long long v = (long long)g_real.SDL_GetPerformanceCounter() + (freq > 0 ? (long long)((double)off * (double)freq * 1e-9) : 0);
     return (Uint64)clkMono(g_clkLastPc, v);
 }

@@ -1022,3 +1022,42 @@ No space before `&&`. `SDL3_real.dll` must stay next to `vrprobe.dll`. A wrong p
   above the game image and below the game UI and the VR menu, and is hidden on the loading screen. The menu row is now
   "Comfort vignette" on both backends.
   Log: "OpenVR vignette overlay: W x H m at 2.5 m, centre x y" the first time it shows.
+
+## v0.9.92
+- Steady game clock, second part. A player's log (excavator, v0.9.91, OpenXR, 140 % render scale) showed that the clock
+  did nothing there: each frame's turn of the excavator followed the real length of the frame before it (correlation
+  0.85; 0.20 on a less loaded PC). On that PC the game thread needs 4..7 ms per frame, and the frame lengths ran in a
+  6-frame cycle (12.2, 12.4, 16.6, 13.9 ... ms), so the cab turned 0.8x and then 1.2x its normal step every sixth frame:
+  a 12 Hz stutter while turning. The game reads SDL_GetPerformanceCounter once per frame (its frame timer), late in the
+  frame after its own work; the clock was set right at the frame start but then ran at real speed, so the game still
+  measured the real frame lengths. The performance counter is now held at the frame start's value for the whole frame,
+  so the game's frame time is exactly the headset's display step. If no new frame comes within 40 ms (loading) it runs
+  on at real speed, so code that waits for time to pass cannot hang. SDL_GetTicksNS / SDL_GetTicks are unchanged.
+  Same setting (Steady game clock, game_clock_steady). Log: "game clock: steady (frame timer held per frame)".
+
+## v0.9.93
+- Getting into the dozer, the view was tilted 90 deg. The cab lock first took a small part as the cab reference (its up is
+  its y axis), lost it, and 10 frames later took the main cab part (its up is its z axis). The level view (v0.9.87) picks
+  the cab's up axis only when the lock starts after a pause of 30 frames, so it kept the small part's axis and levelled
+  the view against a sideways axis of the main part. The up axis is now picked again whenever the cab reference part
+  changes. Log: "cab lock: cab up axis taken from the cab" after each "reference part found".
+
+## v0.9.94
+- The v0.9.92 frame-timer hold is off again (the steady game clock works as in v0.9.91). Headset test on v0.9.93, 90 Hz,
+  four vehicles, clock off then on: with it on, the per-frame turn varied more (jitter 15.2 % / 26.4 % / 14.8 % against
+  5.9 % / 12.2 % / 12.5 % off) and each step followed the real length of the frame before it the wrong way round
+  (correlation -0.64 .. -0.87; about 0 with the clock off). The game evidently also times the vehicles with another clock,
+  so holding only SDL_GetPerformanceCounter set the two against each other.
+
+## v0.9.95
+- Vehicles turned less evenly the longer a session ran. Headset test (v0.9.94, 90 Hz, four vehicles): before frame ~10000
+  the view's per-frame cab turn varied 2..14 %, after it 17..32 %, with the steady game clock on or off (the clock toggle in
+  the last two tests fell at about that frame, so whichever setting came second looked worse). The game's own cab and
+  camera stayed as even as before; only the mod's cab pose got worse. Cause: the game makes new part row buffers as you
+  drive around, and the mod tracked only the first 8 (the 8th appeared at frame ~9100). The current vehicle's rows were
+  then in an untracked buffer, so this frame's exact cab pose (v0.9.85) was never available again ("this frame's cab parts
+  available ... 0 of 0 parts used now") and the view fell back to the step prediction. Now up to 16 buffers are tracked
+  and a new one takes the slot that has been unused longest (over 2 s). Log: "part rows: row buffer ... takes slot N".
+- Steady game clock at 90 Hz: comparing only the stretches before the buffer problem, it makes little difference there
+  (turn jitter with it on 5.5 / 13.7 / 13.6 %, with it off 5.9 / 12.2 / 12.5 % in the same three vehicles). It helped at
+  72 Hz (v0.9.89 test), so it stays on by default.
