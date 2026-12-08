@@ -67,7 +67,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v0.9.90"
+#define VR_VERSION "v0.9.91"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -3011,7 +3011,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 40: snprintf(name, ns, g_dynOn ? "Render scale (maximum)  [5 = apply now]" : "Render scale  [5 = apply now]"); snprintf(val, vs, "%d %%%s", g_renderScale, effScale() != g_scaleApplied ? " *" : ""); break;
         case 70: {
             static const char *vm[] = {"Off", "Dynamic", "Always"};
-            snprintf(name, ns, vrxr::backend() ? "Vignette (OpenXR only)" : "Comfort vignette");
+            snprintf(name, ns, "Comfort vignette");
             snprintf(val, vs, "%s", vm[g_vigMode]);
             break;
         }
@@ -5626,7 +5626,7 @@ static void xrFrameEnd(int renderedEye) {
         }
         ov.dbgW = ov.dbgH = N;
     }
-    if (g_vigMode > 0 && vrxr::backend() == 0) {
+    if (g_vigMode > 0) {
         static float Rp[9], omegaS = 0.0f, lvl = 0.0f;
         static bool haveR = false, haveT = false;
         static LARGE_INTEGER tp;

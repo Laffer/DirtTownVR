@@ -152,7 +152,7 @@ While the VR menu is open the mouse moves a cursor in the menu: click tabs and r
 | `couple_head` | 1 | head-coupled camera |
 | `render_scale_pct` | 100 | render scale |
 | `match_headset_fov` | 0 | 1 = render with the headset's own projection |
-| `backend_openvr` | 0 | 1 = use OpenVR instead of OpenXR (experimental; no eye tracking; needs `openvr_api.dll`) |
+| `backend_openvr` | 0 | 1 = use OpenVR instead of OpenXR (experimental; no eye tracking; the comfort vignette is one overlay for both eyes; needs `openvr_api.dll`) |
 | `fov_mode` | 0 | foveation: 0 off, 1 fixed, 2 tracked (eyes) |
 | `fov_inner_pct` / `fov_outer_pct` | 40 / 75 | sharp zone and blend zone size |
 | `fov_strength` | 1 | 0 mild, 1 balanced, 2 aggressive |

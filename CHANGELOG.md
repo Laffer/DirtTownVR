@@ -1010,3 +1010,15 @@ No space before `&&`. `SDL3_real.dll` must stay next to `vrprobe.dll`. A wrong p
   The DLL no longer writes the file; if an old one is still there it only logs a warning (moving saves while the game
   runs could leave that session's saves behind).
 - Log: "steam: SteamAppId ..., steam_appid.txt present / absent" at start.
+
+## v0.9.91
+- OpenVR backend (backend_openvr=1): the steady game clock (v0.9.88) did nothing there. It steps the game's clock by the
+  headset's display time, and only the OpenXR path reported one, so under OpenVR the clock switched itself off every
+  frame while the menu still showed it on. The OpenVR path now reports SteamVR's vsync counter x refresh period (exact
+  display steps), so vehicles turn as evenly as under OpenXR.
+- OpenVR backend: the comfort vignette works there too (it was OpenXR only). OpenXR draws it per eye; SteamVR overlays
+  cannot be limited to one eye, so under OpenVR it is one head-locked overlay 2.5 m out that covers both eyes' views
+  (the two eyes see it within about 1.5 % of its width of each other, so the soft edge shows no double image). It sits
+  above the game image and below the game UI and the VR menu, and is hidden on the loading screen. The menu row is now
+  "Comfort vignette" on both backends.
+  Log: "OpenVR vignette overlay: W x H m at 2.5 m, centre x y" the first time it shows.

@@ -54,7 +54,7 @@ struct Overlay {
     // maps 1:1 onto the eye image, visible to that eye only.
     const uint8_t *dbgPix[2] = {nullptr, nullptr};
     uint32_t dbgW = 0, dbgH = 0;
-    // Comfort vignette (OpenXR only): one RGBA8 straight-alpha image shared by both eyes, covering each eye's whole field of view
+    // Comfort vignette: one RGBA8 straight-alpha image shared by both eyes, covering each eye's whole field of view (OpenVR: one head-locked overlay over both eyes)
     // (dark edges, clear centre), drawn per eye above the scene and below the UI / menu layers. nullptr = no vignette.
     const uint8_t *vigPix = nullptr;
     uint32_t vigW = 0, vigH = 0;

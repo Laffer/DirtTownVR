@@ -961,7 +961,8 @@ static float g_ovrHeadNow[12];
 static bool g_ovrRendered[2] = {false, false}, g_ovrExact[2] = {false, false};
 static float g_ovrTH[2] = {1, 1}, g_ovrTV[2] = {1, 1};
 struct OvrOv { vr::VROverlayHandle_t h = vr::k_ulOverlayHandleInvalid; bool shown = false; OvrTex tex; ID3D12Resource *up = nullptr; UINT64 upSize = 0, upFence = 0; };
-static OvrOv g_ovUi, g_ovPanel, g_ovCur, g_ovLoad, g_ovHud;
+static OvrOv g_ovUi, g_ovPanel, g_ovCur, g_ovLoad, g_ovHud, g_ovVig;
+static std::vector<uint8_t> g_ovVigLast;  // the vignette image last sent (uploaded again only when it changes)
 static unsigned g_ovrErrs = 0;
 static int g_ovrLastErr = 0;
 
@@ -1068,6 +1069,14 @@ static bool ovrBeginFrame() {
     g_waitMs = (double)(q1.QuadPart - q0.QuadPart) * 1000.0 / (double)qf.QuadPart;
     g_frameBegun = true;
     g_shouldRender = (ce == vr::VRCompositorError_None);
+    {  // display time for the steady game clock: SteamVR's vsync counter x refresh period, so it moves in exact display steps
+        float sinceVs = 0.0f;
+        uint64_t vsN = 0;
+        if (g_periodMs > 0.0 && g_vrs->GetTimeSinceLastVsync(&sinceVs, &vsN))
+            g_displayTime = (XrTime)((double)(vsN + 2) * g_periodMs * 1e6);
+        else  // no vsync info: wall clock (the steady clock then follows real time, like before)
+            g_displayTime = (XrTime)((double)q1.QuadPart * 1e9 / (double)qf.QuadPart);
+    }
     if ((int)ce != g_ovrLastErr) {
         g_ovrLastErr = (int)ce;
         logf("OpenVR: WaitGetPoses result %d%s", (int)ce, ce == vr::VRCompositorError_None ? " (ok)" : (ce == vr::VRCompositorError_DoNotHaveFocus ? " (do not have focus: dashboard or another app is in front)" : ""));
@@ -1222,6 +1231,51 @@ static void ovrOvImage(OvrOv &o, const uint8_t *pix, uint32_t pw, uint32_t ph) {
     if (oe != vr::VROverlayError_None && ++g_ovrErrs <= 10) logf("OpenVR: SetOverlayTexture failed (%d)", (int)oe);
 }
 
+// Comfort vignette: OpenVR overlays cannot be limited to one eye, so one head-locked overlay covers both eyes' views.
+// It sits 2.5 m out, where the two eyes see it within about 1.5 % of its width of each other, so the soft edge shows no double image.
+static void ovrVignette(const Overlay &ov) {
+    if (!(g_shouldRender && g_viewsValid && ov.vigPix && ov.vigW && ov.vigH) ||
+        !ovrOvEnsure(g_ovVig, "dirttown.vr.vignette", "Dirt Town VR Vignette", 5)) {
+        ovrOvHide(g_ovVig);
+        return;
+    }
+    const float D = 2.5f;
+    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+    for (int i = 0; i < 2; i++) {  // each eye's view corners in head space, met with the plane z = -D
+        const vr::HmdMatrix34_t t = g_vrs->GetEyeToHeadTransform(i ? vr::Eye_Right : vr::Eye_Left);
+        float l, r, tp, bt;
+        g_vrs->GetProjectionRaw(i ? vr::Eye_Right : vr::Eye_Left, &l, &r, &tp, &bt);
+        const float xs[2] = {l, r}, ys[2] = {-tp, -bt};
+        for (int a = 0; a < 2; a++)
+            for (int b = 0; b < 2; b++) {
+                const float d[3] = {xs[a], ys[b], -1.0f};
+                float w[3];
+                for (int k = 0; k < 3; k++) w[k] = t.m[k][0] * d[0] + t.m[k][1] * d[1] + t.m[k][2] * d[2];
+                if (w[2] > -0.05f) continue;  // a corner at 90 deg or more to the side: leave it to the others
+                const float s = (-D - t.m[2][3]) / w[2];
+                const float px = t.m[0][3] + w[0] * s, py = t.m[1][3] + w[1] * s;
+                x0 = std::fmin(x0, px); x1 = std::fmax(x1, px);
+                y0 = std::fmin(y0, py); y1 = std::fmax(y1, py);
+            }
+    }
+    if (!(x1 > x0 + 0.1f && y1 > y0 + 0.1f)) { ovrOvHide(g_ovVig); return; }
+    const size_t n = (size_t)ov.vigW * ov.vigH * 4;
+    if (g_ovVigLast.size() != n || memcmp(g_ovVigLast.data(), ov.vigPix, n) != 0) {
+        g_ovVigLast.assign(ov.vigPix, ov.vigPix + n);
+        ovrOvImage(g_ovVig, ov.vigPix, ov.vigW, ov.vigH);
+    }
+    const float W = x1 - x0, H = y1 - y0;
+    vr::HmdMatrix34_t m = {{{1, 0, 0, 0.5f * (x0 + x1)}, {0, 1, 0, 0.5f * (y0 + y1)}, {0, 0, 1, -D}}};
+    g_vro->SetOverlayWidthInMeters(g_ovVig.h, W);
+    g_vro->SetOverlayTexelAspect(g_ovVig.h, (W / (float)ov.vigW) / (H / (float)ov.vigH));
+    g_vro->SetOverlayTransformTrackedDeviceRelative(g_ovVig.h, vr::k_unTrackedDeviceIndex_Hmd, &m);
+    if (!g_ovVig.shown) {
+        g_vro->ShowOverlay(g_ovVig.h);
+        g_ovVig.shown = true;
+        logf("OpenVR vignette overlay: %.2f x %.2f m at %.1f m, centre %.3f %.3f", W, H, D, 0.5f * (x0 + x1), 0.5f * (y0 + y1));
+    }
+}
+
 static void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dxgiFormat, float tH, float tV, const Overlay &ov) {
     auto copyEye = [&](int e, void *res, float th, float tv) {
         if (!(g_shouldRender && g_viewsValid && (e == 0 || e == 1) && res)) return;
@@ -1262,6 +1316,7 @@ static void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t
 
     ovrOvHide(g_ovLoad);  // the game is rendering again
     if (g_vro) {
+        ovrVignette(ov);
         bool uiOk = false;
         if (g_shouldRender && ov.uiRes && ovrEnsureTex(g_ovrUi, ov.uiW, ov.uiH, ov.uiFmt) && ovrOvEnsure(g_ovUi, "dirttown.vr.ui", "Dirt Town VR UI", 10)) {
             ovrCopyTex(g_ovrUi, (ID3D12Resource *)ov.uiRes);
@@ -1307,6 +1362,7 @@ static void ovrLoadingFrame(double t) {
     if (!g_running || !g_vrc) return;
     vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
     g_vrc->WaitGetPoses(poses, vr::k_unMaxTrackedDeviceCount, nullptr, 0);
+    ovrOvHide(g_ovVig);  // no vignette over the loading screen
     if (!g_loadFn || !g_vro || !ovrOvEnsure(g_ovLoad, "dirttown.vr.loading", "Dirt Town VR Loading", 40)) return;
     static std::vector<uint8_t> pix;
     pix.resize((size_t)LOAD_W * LOAD_H * 4);

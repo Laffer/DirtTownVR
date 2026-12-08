@@ -16,7 +16,7 @@
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v0.9.90"
+#define LAUNCHER_VERSION L"v0.9.91"
 static const float W = 760.0f, H = 1092.0f;  // logical window size (scaled by the system DPI)
 
 // ---------------------------------------------------------------- state
