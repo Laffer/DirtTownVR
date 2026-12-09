@@ -1061,3 +1061,14 @@ No space before `&&`. `SDL3_real.dll` must stay next to `vrprobe.dll`. A wrong p
 - Steady game clock at 90 Hz: comparing only the stretches before the buffer problem, it makes little difference there
   (turn jitter with it on 5.5 / 13.7 / 13.6 %, with it off 5.9 / 12.2 / 12.5 % in the same three vehicles). It helped at
   72 Hz (v0.9.89 test), so it stays on by default.
+
+## v0.9.96
+- Comfort vignette strength now goes from 10 to 300 % (was 10..100). The curve below 100 % is stronger: users found 50 %
+  invisible, because the dark edge only reached the corners of the view. 100 % is unchanged (clear centre radius 0.35 of
+  the half view). Clear radius: 1.05 - 0.7 x strength up to 100 %, 0.6 - 0.25 x strength up to 200 % (0.10), then down to
+  0 at 300 %, where the 0.45 soft edge also narrows to 0.25 (only a small clear spot is left). An existing setting of 50 %
+  now looks clearly stronger than before.
+- New "Vignette turn threshold (dynamic)" in the Comfort tab (ini `vignette_turn_deg`, 0..360 deg/s, default 8; steps of
+  2 up to 20, 5 up to 100, then 10): the game camera turning rate where the dynamic vignette starts. It reaches full
+  strength 52 deg/s above it. The "vignette: on/off" log line now shows the threshold.
+- The vignette is no longer drawn while the VR menu is open (it covered the menu).

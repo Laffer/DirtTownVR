@@ -163,7 +163,7 @@ While the VR menu is open the mouse moves a cursor in the menu: click tabs and r
 | `simhub_tilt_max_deg` | 60 | pitch / roll are soft-limited to this many degrees |
 | `diag_joy` | 1 | 1 = log joystick axes and the game's force feedback calls to vrprobe.log (diagnostics) |
 | `dyn_res`, `dyn_res_min_pct` | 0, 70 | dynamic resolution on/off and its lowest render scale; the Render scale setting is its maximum |
-| `vignette_mode`, `vignette_pct` | 0, 50 | comfort vignette: 0 off, 1 dynamic (follows how fast the game camera turns), 2 always; strength 10..100 |
+| `vignette_mode`, `vignette_pct`, `vignette_turn_deg` | 0, 50, 8 | comfort vignette: 0 off, 1 dynamic (follows how fast the game camera turns), 2 always; strength 10..300 (100 = the old maximum); dynamic mode starts at this camera turning rate (deg/s, 0..360) and is full 52 deg/s above it; hidden while the VR menu is open |
 | `game_clock_steady` | 1 | 1 = the game's clock moves in headset frame steps, so turning vehicles rotate evenly |
 | `recenter_on_vehicle` | 0 | 1 = 1.5 s after getting into a vehicle, turn the cockpit view to face the cab's forward from the seat (your head direction at that moment does not matter) |
 | `simhub_vehicle` | 0 | 0 = automatic, 1..4 = truck, loaders, hauler, dozer |

@@ -67,7 +67,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v0.9.95"
+#define VR_VERSION "v0.9.96"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -408,7 +408,8 @@ static int g_dynCur = 0;                                  // scale chosen by dyn
 static int g_vigMode = 0;                                 // comfort vignette: 0 off, 1 dynamic (follows how fast the game camera turns), 2 always
 static std::vector<uint8_t> g_vigPix;                      // vignette image (RGBA, black with an alpha ramp)
 static int g_vigKey = -1;
-static int g_vigPct = 50;                                 // vignette strength (percent)
+static int g_vigPct = 50;                                 // vignette strength (percent, 10..300; 100 = the old maximum)
+static int g_vigDeg = 8;                                  // dynamic vignette: camera turning rate (deg/s, 0..360) where it starts; full 52 deg/s above that
 static int effScale() { return (g_dynOn && g_dynCur > 0) ? (g_dynCur < g_renderScale ? g_dynCur : g_renderScale) : g_renderScale; }
 // Rig integration (SimHub)
 static int g_simStrength = 100;                           // percent applied to the tilt and accelerations sent to SimHub
@@ -735,6 +736,7 @@ static void saveSettings() {
     iniPutI("dyn_res_min_pct", g_dynMin);
     iniPutI("vignette_mode", g_vigMode);
     iniPutI("vignette_pct", g_vigPct);
+    iniPutI("vignette_turn_deg", g_vigDeg);
     iniPutI("mouse_smooth_ms", g_msSmoothMs);
     iniPutI("couple_head", g_couple ? 1 : 0);
     iniPutI("auto_recenter", g_autoRecenter ? 1 : 0);
@@ -878,7 +880,8 @@ static void loadSettings() {
     g_dynMin = (int)clampf(iniF("dyn_res_min_pct", 70.0f), 50.0f, 95.0f);
     g_dynMin = (g_dynMin / 5) * 5;
     g_vigMode = (int)clampf(iniF("vignette_mode", 0.0f), 0.0f, 2.0f);
-    g_vigPct = (int)clampf(iniF("vignette_pct", 50.0f), 10.0f, 100.0f);
+    g_vigPct = (int)clampf(iniF("vignette_pct", 50.0f), 10.0f, 300.0f);
+    g_vigDeg = (int)clampf(iniF("vignette_turn_deg", 8.0f), 0.0f, 360.0f);
     g_msSmoothMs = (int)clampf(iniF("mouse_smooth_ms", 0.0f), 0.0f, 100.0f);
     g_tpTrack = false;  // third person motion tracking is switched off for good (values are held in third person)
     g_fpFwd = clampf(iniF("fp_forward_m", 0.0f), -2.0f, 2.0f);
@@ -2929,7 +2932,7 @@ static const char *TAB_NAMES[10] = {"View", "1st pers.", "Comfort", "UI/input", 
 static const int TAB_ITEMS[10][11] = {
     {1, 101, 2, 4, 13, 9, 26, 40, 62, -1, -1},         // pitch offset, eye height, world scale, both eyes, mirror, loading screen, render scale, headset projection
     {3, 14, 15, 16, 41, 80, 64, 103, -1, -1, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
-    {17, 27, 19, 70, 71, 72, 73, 104, 102, -1, -1},   // head coupling on, axes, recalibrate, vignette mode / strength, dynamic resolution on / minimum, steady game clock, performance overlay
+    {17, 27, 19, 70, 71, 105, 72, 73, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, dynamic resolution on / minimum, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, -1, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
     {81, 83, 82, 84, 89, 68, 87, 67, 88, -1, -1}, // force feedback on, third person, wheel device / strength, joystick device / strength, test pulse, debug overlay, status
@@ -3044,6 +3047,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         }
         case 79: snprintf(name, ns, "Mouse smoothing"); if (g_msSmoothMs) snprintf(val, vs, "%d ms", g_msSmoothMs); else snprintf(val, vs, "Off"); break;
         case 71: snprintf(name, ns, "Vignette strength"); snprintf(val, vs, "%d %%", g_vigPct); break;
+        case 105: snprintf(name, ns, "Vignette turn threshold (dynamic)"); snprintf(val, vs, "%d deg/s", g_vigDeg); break;
         case 72: snprintf(name, ns, "Dynamic resolution  [5]"); snprintf(val, vs, "%s", g_dynOn ? "On" : "Off"); break;
         case 73:
             snprintf(name, ns, "Dynamic resolution minimum");
@@ -3140,7 +3144,12 @@ static void panelAdjust(int i, int d) {
         case 62: g_matchFov = !g_matchFov; break;
         case 70: g_vigMode = (g_vigMode + 3 + d) % 3; break;
         case 79: g_msSmoothMs = (int)clampf((float)(g_msSmoothMs + 5 * d), 0.0f, 100.0f); break;
-        case 71: g_vigPct = (int)clampf((float)(g_vigPct + 10 * d), 10.0f, 100.0f); break;
+        case 71: g_vigPct = (int)clampf((float)(g_vigPct + 10 * d), 10.0f, 300.0f); break;
+        case 105: {  // 2 deg/s steps up to 20, then 5, then 10 above 100
+            const int st = (d > 0 ? g_vigDeg >= 100 : g_vigDeg > 100) ? 10 : (d > 0 ? g_vigDeg >= 20 : g_vigDeg > 20) ? 5 : 2;
+            g_vigDeg = (int)clampf((float)(g_vigDeg + st * d), 0.0f, 360.0f);
+            break;
+        }
         case 72: g_dynOn = !g_dynOn; if (!g_dynOn) { g_dynCur = 0; applyRenderScale(); } break;
         case 73: g_dynMin = (int)clampf((float)(g_dynMin + 5 * d), 50.0f, 95.0f); break;
         case 74: g_simStrength = (int)clampf((float)(g_simStrength + 10 * d), 0.0f, 200.0f); break;
@@ -5653,7 +5662,7 @@ static void xrFrameEnd(int renderedEye) {
         }
         ov.dbgW = ov.dbgH = N;
     }
-    if (g_vigMode > 0) {
+    if (g_vigMode > 0 && !g_panelOpen) {  // v0.9.96: not while the VR menu is open (it covered the menu)
         static float Rp[9], omegaS = 0.0f, lvl = 0.0f;
         static bool haveR = false, haveT = false;
         static LARGE_INTEGER tp;
@@ -5673,21 +5682,23 @@ static void xrFrameEnd(int renderedEye) {
             }
             memcpy(Rp, g_simVg, sizeof Rp);
             haveR = true;
-            target = clampf((omegaS - 8.0f) / 52.0f, 0.0f, 1.0f);  // starts at 8 deg/s, full at 60 deg/s
+            target = clampf((omegaS - (float)g_vigDeg) / 52.0f, 0.0f, 1.0f);  // starts at the threshold (default 8 deg/s), full 52 deg/s above it
         } else haveR = false;
         if (dt > 0.0f && dt < 0.5f) lvl += (target - lvl) * (1.0f - std::exp(-dt / (target > lvl ? 0.15f : 0.8f)));
         else if (dt >= 0.5f) lvl = target;
         const float amt = lvl * (float)g_vigPct * 0.01f;
         const int key = (int)std::lround(amt * 32.0f);
         static int lastKey = 0;
-        if ((key > 0) != (lastKey > 0)) logf("vignette: %s (mode %d, strength %d %%, turning %.0f deg/s)", key > 0 ? "on" : "off", g_vigMode, g_vigPct, omegaS);
+        if ((key > 0) != (lastKey > 0)) logf("vignette: %s (mode %d, strength %d %%, threshold %d deg/s, turning %.0f deg/s)", key > 0 ? "on" : "off", g_vigMode, g_vigPct, g_vigDeg, omegaS);
         lastKey = key;
         if (key > 0) {
             const int N = 128;
             if (g_vigPix.size() != (size_t)N * N * 4 || key != g_vigKey) {
                 g_vigKey = key;
                 g_vigPix.assign((size_t)N * N * 4, 0);
-                const float a = (float)key / 32.0f, ri = 1.5f - 1.15f * a, ro = ri + 0.45f;
+                const float a = (float)key / 32.0f;  // 1 = 100 %; clear radius 1.05 -> 0.35 up to 100 %, 0.10 at 200 %, 0 at 300 %
+                const float ri = a <= 1.0f ? 1.05f - 0.7f * a : a <= 2.0f ? 0.6f - 0.25f * a : 0.3f - 0.1f * a;
+                const float ro = ri + (a <= 2.0f ? 0.45f : 0.85f - 0.2f * a);  // soft edge 0.45, narrowing to 0.25 at 300 %
                 for (int y = 0; y < N; y++)
                     for (int x = 0; x < N; x++) {
                         const float nx = ((float)x + 0.5f) / (float)N * 2.0f - 1.0f, ny = ((float)y + 0.5f) / (float)N * 2.0f - 1.0f;
