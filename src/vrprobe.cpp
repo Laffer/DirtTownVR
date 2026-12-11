@@ -67,7 +67,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v0.9.96"
+#define VR_VERSION "v0.9.98"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -291,6 +291,10 @@ static void scanUniform(const char *stage, void *cmd, Uint32 slot, const void *d
 static SDL_GPUDevice *g_device = nullptr;
 static SDL_Window *g_window = nullptr;
 static bool g_stereo = true;
+// v0.9.97 flat mode: the game plays on the monitor as without the mod (own camera and FOV, render scale 100 %, vsync, no headset
+// rendering) while the headset shows a "flat mode" panel. F10, the VR menu key or the gamepad menu gesture returns to VR.
+static bool g_flat = false, g_flatReq = false;  // current state; wanted state (applied between frames)
+static int g_gamePresent = 0;                    // present mode the game last asked for (0 = SDL_GPU_PRESENTMODE_VSYNC until it calls)
 static bool g_swapEyes = false;
 static float g_ipd = 0.064f;  // world units (assumed metres)
 static int g_eye = 0;         // eye rendered by the current game frame
@@ -410,7 +414,7 @@ static std::vector<uint8_t> g_vigPix;                      // vignette image (RG
 static int g_vigKey = -1;
 static int g_vigPct = 50;                                 // vignette strength (percent, 10..300; 100 = the old maximum)
 static int g_vigDeg = 8;                                  // dynamic vignette: camera turning rate (deg/s, 0..360) where it starts; full 52 deg/s above that
-static int effScale() { return (g_dynOn && g_dynCur > 0) ? (g_dynCur < g_renderScale ? g_dynCur : g_renderScale) : g_renderScale; }
+static int effScale() { if (g_flat) return 100; return (g_dynOn && g_dynCur > 0) ? (g_dynCur < g_renderScale ? g_dynCur : g_renderScale) : g_renderScale; }
 // Rig integration (SimHub)
 static int g_simStrength = 100;                           // percent applied to the tilt and accelerations sent to SimHub
 static int g_simTiltMax = 60;                             // degrees: pitch / roll are soft-limited to this
@@ -610,11 +614,13 @@ static ULONGLONG g_vehCandT = 0, g_vehEnterT = 0;
 static int g_panelW = 0, g_panelH = 0;
 // button bindings (joysticks, gamepads, wheels, button boxes) and the mouse-motion block
 struct PadBind { char dev[64]; int nb; int btn[3]; float hold; int ax, axDir, axRest; };  // ax = axis index + 1 (0 = buttons only)
-static const int kBindN = 6;
-static PadBind g_bind[kBindN];                               // 0 VR menu, 1 recenter, 2 first person, 3 mouse block, 4 motion output, 5 bucket dump (held, for the FFB)
-static const char *kBindName[kBindN] = {"VR menu", "Recenter", "First person", "Mouse block while driving", "Motion output on/off", "Bucket dump control"};
+static const int kBindN = 7;
+static PadBind g_bind[kBindN];                               // 0 VR menu, 1 recenter, 2 first person, 3 mouse block, 4 motion output, 5 bucket dump (held, for the FFB), 6 VR / flat switch
+static const char *kBindName[kBindN] = {"VR menu", "Recenter", "First person", "Mouse block while driving", "Motion output on/off", "Bucket dump control", "VR / flat switch"};
 static volatile bool g_dumpCtl = false;  // the bucket dump control is held / deflected (bind 5)
 static int g_keyMouseBlk = VK_F1;
+static int g_keyFlat = VK_F10;                                    // v0.9.98: VR / flat switch key (rebindable; was fixed F10)
+static bool g_keyFlatState = false;
 static int g_keyShot = VK_SNAPSHOT;                               // screenshot key (rebindable in the VR menu, Bindings tab)
 static bool g_keyShotState = false, g_shotReq = false;
 static int g_shotDiv = 2;                                   // screenshots are saved at 1/g_shotDiv size (ini screenshot_size_pct: 100 / 50 / 25)
@@ -692,6 +698,7 @@ static void saveSettings() {
     iniPut("fp_key", vkToText(g_keyFp).c_str());
     iniPut("mouse_block_key", vkToText(g_keyMouseBlk).c_str());
     iniPut("screenshot_key", vkToText(g_keyShot).c_str());
+    iniPut("flat_key", vkToText(g_keyFlat).c_str());
     iniPutI("screenshot_size_pct", 100 / g_shotDiv);
     for (int a = 0; a < kBindN; a++) {
         char k[40], v[96];
@@ -794,6 +801,7 @@ static void loadSettings() {
     g_keyFp = iniKey("fp_key", VK_OEM_5);
     g_keyMouseBlk = iniKey("mouse_block_key", VK_F1);
     g_keyShot = iniKey("screenshot_key", VK_SNAPSHOT);
+    g_keyFlat = iniKey("flat_key", VK_F10);
     { const int pct = (int)iniF("screenshot_size_pct", 50.0f); g_shotDiv = pct >= 100 ? 1 : (pct >= 50 ? 2 : 4); }
     for (int a = 0; a < kBindN; a++) {
         bindReset(a);
@@ -2914,7 +2922,7 @@ static std::vector<PanelHit> g_panelHits;
 static float g_mcx = 390.0f, g_mcy = 350.0f;
 static int g_mcClick = 0, g_mcWheel = 0;
 static bool rowAdjustable(int id) {
-    switch (id) { case 10: case 11: case 12: case 19: case 29: case 44: case 45: case 46: case 47: case 48: case 60: case 61: case 77: return false; default: return true; }
+    switch (id) { case 10: case 11: case 12: case 19: case 29: case 44: case 45: case 46: case 47: case 48: case 65: case 69: case 78: case 107: case 108: case 60: case 61: case 77: return false; default: return true; }
 }
 static std::vector<unsigned char> g_panelPix;
 static HDC g_pdc = nullptr;
@@ -2929,19 +2937,23 @@ static const int NTAB = 10;
 static int g_panelSelTab[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 static HFONT g_pfontS = nullptr, g_pfontBig = nullptr;
 static const char *TAB_NAMES[10] = {"View", "1st pers.", "Comfort", "UI/input", "SimHub", "FFB", "FFB fx", "Bindings", "Buttons", "Foveated"};
-static const int TAB_ITEMS[10][11] = {
-    {1, 101, 2, 4, 13, 9, 26, 40, 62, -1, -1},         // pitch offset, eye height, world scale, both eyes, mirror, loading screen, render scale, headset projection
+static const int TAB_MAX = 16;  // v0.9.98: rows per tab (tabs with more rows than fit scroll)
+static int g_panelScroll[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // first row shown, per tab
+static int g_panelVis = 99;        // rows that fit on the current tab (set when the panel is drawn)
+static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
+static const int TAB_ITEMS[10][TAB_MAX] = {
+    {1, 101, 2, 4, 13, 9, 26, 40, 62, 106, -1},         // pitch offset, eye height, world scale, both eyes, mirror, loading screen, render scale, headset projection
     {3, 14, 15, 16, 41, 80, 64, 103, -1, -1, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 72, 73, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, dynamic resolution on / minimum, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, -1, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
     {81, 83, 82, 84, 89, 68, 87, 67, 88, -1, -1}, // force feedback on, third person, wheel device / strength, joystick device / strength, test pulse, debug overlay, status
     {100, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99}, // which device, then its per-effect strengths (wheel: the first 6)
-    {10, 29, 12, 44, 78, -1, -1, -1, -1, -1, -1},     // recenter key, panel key, first person key, mouse block key, screenshot key
-    {45, 49, 46, 50, 47, 51, 48, 52, 65, 66, 69},     // button bindings and their hold times: VR menu, recenter, first person, mouse block, motion output on/off
+    {10, 29, 12, 44, 78, 107, -1, -1, -1, -1, -1},     // recenter key, panel key, first person key, mouse block key, screenshot key, VR / flat switch key
+    {45, 49, 46, 50, 47, 51, 48, 52, 65, 66, 69, 108, 109},  // button bindings and their hold times: VR menu, recenter, first person, mouse block, motion output on/off, bucket dump, VR / flat switch
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
 };
-static int tabCount(int t) { int n = 0; while (n < 11 && TAB_ITEMS[t][n] >= 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects
+static int tabCount(int t) { int n = 0; while (n < TAB_MAX && TAB_ITEMS[t][n] > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
 static int panelCurItem() { return TAB_ITEMS[g_panelTab][g_panelSel]; }
 static bool arActive() { return g_autoRecenter && !g_arDone && g_arStartMs != 0; }
 static bool g_rbHeld[256];
@@ -2987,10 +2999,11 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 20: snprintf(name, ns, "Auto-recenter at start  [5]"); snprintf(val, vs, "%s", g_autoRecenter ? "On" : "Off"); break;
         case 21: snprintf(name, ns, "Auto-recenter countdown"); snprintf(val, vs, "%.0f s", g_arSecs); break;
         case 29: snprintf(name, ns, "VR panel key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyPanel) ? "press a key..." : vkDisplay(g_keyPanel).c_str()); break;
+        case 107: snprintf(name, ns, "VR / flat switch key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyFlat) ? "press a key..." : vkDisplay(g_keyFlat).c_str()); break;
         case 78: snprintf(name, ns, "Screenshot key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyShot) ? "press a key..." : vkDisplay(g_keyShot).c_str()); break;
         case 44: snprintf(name, ns, "Mouse block while driving key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyMouseBlk) ? "press a key..." : vkDisplay(g_keyMouseBlk).c_str()); break;
-        case 45: case 46: case 47: case 48: case 65: case 69: {
-            const int a = i == 69 ? 5 : (i == 65 ? 4 : i - 45);
+        case 45: case 46: case 47: case 48: case 65: case 69: case 108: {
+            const int a = i == 108 ? 6 : (i == 69 ? 5 : (i == 65 ? 4 : i - 45));
             snprintf(name, ns, "%s button  [5 = set, 4 = clear]", kBindName[a]);
             if (g_padCap == a) snprintf(val, vs, a == 5 ? "press it / move the axis..." : "press a button...");
             else if (g_bind[a].ax > 0) {
@@ -3006,8 +3019,8 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             } else snprintf(val, vs, "%s", a == 0 ? "LB+RB (default)" : (a == 1 ? "LB (default)" : (a == 5 ? "None (guessed from the soil)" : "None")));
             break;
         }
-        case 49: case 50: case 51: case 52: case 66: {
-            const int a = i == 66 ? 4 : i - 49;
+        case 49: case 50: case 51: case 52: case 66: case 109: {
+            const int a = i == 109 ? 6 : (i == 66 ? 4 : i - 49);
             snprintf(name, ns, "%s hold time", kBindName[a]);
             if (g_bind[a].hold <= 0.0f) snprintf(val, vs, "Instant");
             else snprintf(val, vs, "%.1f s", g_bind[a].hold);
@@ -3062,6 +3075,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 27: snprintf(name, ns, "Head coupling axes  [5]"); snprintf(val, vs, "%s", g_cplAxes ? "Horizontal only" : "Both"); break;
         case 41: snprintf(name, ns, "Cockpit position lock (sway)"); snprintf(val, vs, "%d %%", g_posLock); break;
         case 80: snprintf(name, ns, "Cockpit rotation lock  [5]"); snprintf(val, vs, "%s", g_rotLock ? (g_rotLockOn ? "On (active)" : "On") : "Off"); break;
+        case 106: snprintf(name, ns, "Play flat on the monitor  [5]"); snprintf(val, vs, "%s = back to VR", vkDisplay(g_keyFlat).c_str()); break;
         case 26: snprintf(name, ns, "Loading screen  [5]"); snprintf(val, vs, "%s", g_loadScr ? "On" : "Off"); break;
         case 90: case 91: case 92: case 93: case 94: case 95: case 96: case 97: case 98: case 99:
             snprintf(name, ns, "%s", kFxName[i - 90]); snprintf(val, vs, "%d %%", g_fx[g_fxDev][i - 90]); break;
@@ -3138,8 +3152,8 @@ static void panelAdjust(int i, int d) {
         case 27: g_cplAxes = 1 - g_cplAxes; break;
         case 41: g_posLock = (int)clampf((float)(g_posLock + 5 * d), 0.0f, 100.0f); break;
         case 80: g_rotLock = !g_rotLock; break;
-        case 45: case 46: case 47: case 48: case 65: case 69: if (d < 0) bindReset(i == 69 ? 5 : (i == 65 ? 4 : i - 45)); break;
-        case 49: case 50: case 51: case 52: case 66: { float &h = g_bind[i == 66 ? 4 : i - 49].hold; h = clampf(std::round((h + 0.5f * d) * 2.0f) / 2.0f, 0.0f, 10.0f); break; }
+        case 45: case 46: case 47: case 48: case 65: case 69: case 108: if (d < 0) bindReset(i == 108 ? 6 : (i == 69 ? 5 : (i == 65 ? 4 : i - 45))); break;
+        case 49: case 50: case 51: case 52: case 66: case 109: { float &h = g_bind[i == 109 ? 6 : (i == 66 ? 4 : i - 49)].hold; h = clampf(std::round((h + 0.5f * d) * 2.0f) / 2.0f, 0.0f, 10.0f); break; }
         case 40: g_renderScale = (int)clampf((float)(g_renderScale + 5 * d), 50.0f, 150.0f); break;
         case 62: g_matchFov = !g_matchFov; break;
         case 70: g_vigMode = (g_vigMode + 3 + d) % 3; break;
@@ -3166,16 +3180,17 @@ static void panelAdjust(int i, int d) {
     g_panelDirty = true;
 }
 static void panelAction(int i) {
-    if ((i >= 45 && i <= 48) || i == 65 || i == 69) {
-        g_padCap = i == 69 ? 5 : (i == 65 ? 4 : i - 45);
+    if ((i >= 45 && i <= 48) || i == 65 || i == 69 || i == 108) {
+        g_padCap = i == 108 ? 6 : (i == 69 ? 5 : (i == 65 ? 4 : i - 45));
         g_padCapT0 = GetTickCount64();
         g_padCapArmed = false;
-    } else if (i == 10 || i == 12 || i == 29 || i == 44 || i == 78) {
-        g_rebindPtr = (i == 10) ? &g_keyRecenter : (i == 12 ? &g_keyFp : (i == 44 ? &g_keyMouseBlk : (i == 78 ? &g_keyShot : &g_keyPanel)));
+    } else if (i == 10 || i == 12 || i == 29 || i == 44 || i == 78 || i == 107) {
+        g_rebindPtr = (i == 10) ? &g_keyRecenter : (i == 12 ? &g_keyFp : (i == 44 ? &g_keyMouseBlk : (i == 78 ? &g_keyShot : (i == 107 ? &g_keyFlat : &g_keyPanel))));
         g_rebind = true;
         for (int k = 1; k < 255; k++) g_rbHeld[k] = (GetAsyncKeyState(k) & 0x8000) != 0;
     } else if (i == 11) g_recenter = true;
     else if (i == 13) g_dualSetting = !g_dualSetting;
+    else if (i == 106) { if (g_xrOk) { g_flatReq = true; logf("flat mode: on requested (VR menu)"); } }
     else if (i == 3) g_fpOn = !g_fpOn;
     else if (i == 17) g_couple = !g_couple;
     else if (i == 19) {  // recalibrate the mouse sensitivity (also forgets the adapted per-mode values)
@@ -3206,7 +3221,7 @@ static void panelAction(int i) {
     else if (i == 54) g_fovMode = (g_fovMode + 1) % 3;
     else if (i == 63) g_fovDebug = 1 - g_fovDebug;
     else if (i == 62) g_matchFov = !g_matchFov;
-    else if (i == 26) { g_loadScr = !g_loadScr; vrxr::setLoadingEnabled(g_loadScr); }
+    else if (i == 26) { g_loadScr = !g_loadScr; vrxr::setLoadingEnabled(g_loadScr || g_flat); }
     g_panelDirty = true;
 }
 
@@ -3292,6 +3307,17 @@ static void loadingRender(double t, uint8_t *rgba, uint32_t W, uint32_t H) {
         g.DrawEllipse(&track, cx - R, cy - R, 2 * R, 2 * R);
         const float a0 = (float)std::fmod(t * 240.0, 360.0);
         g.DrawArc(&arc, cx - R, cy - R, 2 * R, 2 * R, a0 - 90.0f, 100.0f);
+        if (g_flat) {  // v0.9.97: flat mode panel instead of the loading text
+            g.DrawString(L"FLAT MODE", -1, &fBig, PointF(206.0f, 116.0f), &nf, &bInk);
+            Font fTip(&fam, 19.0f, FontStyleBold, UnitPixel);
+            StringFormat wf;
+            const std::string k8 = vkDisplay(g_keyFlat);
+            const std::wstring msg = L"Playing on the monitor. Press " + std::wstring(k8.begin(), k8.end()) + L" or the VR menu key to return to VR.";
+            g.DrawString(msg.c_str(), -1, &fTip,
+                         RectF(206.0f, 208.0f, 372.0f, 64.0f), &wf, &bGrey);
+            goto done;
+        }
+        {
         const int dots = (int)(t * 2.5) % 4;
         std::wstring lt = L"LOADING";
         for (int i = 0; i < dots; i++) lt += L".";
@@ -3305,6 +3331,8 @@ static void loadingRender(double t, uint8_t *rgba, uint32_t W, uint32_t H) {
         Font fTip(&fam, 19.0f, FontStyleBold, UnitPixel);
         StringFormat wf;
         g.DrawString(kLoadTips[tip], -1, &fTip, RectF(206.0f, 208.0f, 372.0f, 64.0f), &wf, &bGrey);
+        }
+    done:;
     }
     GdiFlush();
     const uint8_t *src = (const uint8_t *)bits;
@@ -3516,16 +3544,32 @@ static void drawPanel() {
             }
             Font &fLab = F(false, 24, false), &fLabSel = F(false, 24, true), &fVal = F(true, 22, true), &fHint = F(true, 14, true);
             const int n = tabCount(g_panelTab);
-            for (int row = 0; row < n; row++) {
+            // SimHub tab: tighter rows, the info lines below need the room. Other tabs: 46 px, tighter when more than 8 rows (v0.9.89:
+            // rows past 8 ran into the footer at y 598). v0.9.98: never below 34 px; a tab with more rows than fit scrolls.
+            const float rowH = g_panelTab == 6 ? 34.0f : (g_panelTab == 8 ? 37.0f : ((g_panelTab == 4 || g_panelTab == 5) ? 40.0f : (n > 8 ? std::fmax(386.0f / (float)n, 34.0f) : 46.0f)));
+            const int vis = (std::max)(1, (int)(394.0f / rowH));
+            int &scr = g_panelScroll[g_panelTab];
+            g_panelVis = vis;
+            if (g_panelSel != g_panelSelShown || g_panelTab != g_panelTabShown) {  // the selection moved (keys / gamepad / click): keep it in view
+                if (g_panelSel < scr) scr = g_panelSel;
+                if (g_panelSel >= scr + vis) scr = g_panelSel - vis + 1;
+                g_panelSelShown = g_panelSel;
+                g_panelTabShown = g_panelTab;
+            }
+            if (scr > n - vis) scr = n - vis;
+            if (scr < 0) scr = 0;
+            if (n > vis) {
+                wchar_t sr[96];
+                swprintf(sr, 96, L"%ls ROWS %d-%d OF %d %ls  \x00B7  MOUSE WHEEL SCROLLS", scr > 0 ? L"\x25B2" : L"", scr + 1, scr + vis, n, scr + vis < n ? L"\x25BC" : L"");
+                text(sr, fHint, cRed, 48, 184, 684, StringAlignmentFar);
+            }
+            for (int row = scr; row < n && row < scr + vis; row++) {
                 const int id = TAB_ITEMS[g_panelTab][row];
                 char name[96], val[96];
                 panelItem(id, name, sizeof name, val, sizeof val);
                 char *br = strchr(name, '[');
                 if (br) { *br = 0; for (char *q = br - 1; q >= name && *q == ' '; --q) *q = 0; }
-                // SimHub tab: tighter rows, the info lines below need the room. Other tabs: 46 px, tighter when more than 8 rows (v0.9.89:
-                // rows past 8 ran into the footer at y 598)
-                const float rowH = g_panelTab == 6 ? 34.0f : (g_panelTab == 8 ? 37.0f : ((g_panelTab == 4 || g_panelTab == 5) ? 40.0f : (n > 8 ? 386.0f / (float)n : 46.0f)));
-                const float y = 204.0f + row * rowH;
+                const float y = 204.0f + (row - scr) * rowH;
                 g_panelHits.push_back({58.0f, y - 7.0f, 742.0f, y + std::fmin(35.0f, rowH - 8.0f), 1, row});
                 const bool sel = row == g_panelSel;
                 const std::wstring lab = wide(name);
@@ -3561,7 +3605,7 @@ static void drawPanel() {
                     text(L"PRESS 5", fHint, cPaper, 620, y + 6, 108, StringAlignmentCenter);
                     g_panelHits.push_back({620.0f, y - 1.0f, 728.0f, y + 29.0f, 4, row});
                     valStart = 610;
-                } else if (id == 10 || id == 12 || id == 29 || id == 44) {  // key cap
+                } else if (id == 10 || id == 12 || id == 29 || id == 44 || id == 78 || id == 107) {  // key cap
                     const std::wstring kv = wide(val);
                     const float w = textW(kv, fVal) + 26;
                     GraphicsPath bp;
@@ -3582,6 +3626,7 @@ static void drawPanel() {
                     valStart = rx1 - tw - 4;
                     if (adj) {
                         const float lx = valStart - 30.0f, rx = 698.0f;
+                        g_panelHits.push_back({lx, y - 3.0f, rx + 30.0f, y + 31.0f, 6, row});  // v0.9.98: the value control (wheel changes it here only)
                         auto arrowBtn = [&](float x0, bool left, int kind) {
                             const bool hot = mcIn(x0, y - 3.0f, x0 + 30.0f, y + 31.0f);
                             SolidBrush ab(hot ? cRed : cInk);
@@ -3595,7 +3640,7 @@ static void drawPanel() {
                         arrowBtn(rx, false, 3);
                         valStart = lx - 4;
                     }
-                    if (id == 40 || (id >= 45 && id <= 48)) g_panelHits.push_back({id == 40 ? rx1 - tw - 6.0f : 380.0f, y - 3.0f, id == 40 ? rx1 + 2.0f : 736.0f, y + 31.0f, 4, row});
+                    if (id == 40 || (id >= 45 && id <= 48) || id == 65 || id == 69 || id == 108) g_panelHits.push_back({id == 40 ? rx1 - tw - 6.0f : 380.0f, y - 3.0f, id == 40 ? rx1 + 2.0f : 736.0f, y + 31.0f, 4, row});
                 }
                 Pen dots(cDot, 1.6f);
                 dots.SetDashStyle(DashStyleDot);
@@ -3930,7 +3975,11 @@ static void panelKeys() {
         g_mouseBlock = !g_mouseBlock;
         logf("mouse motion block: %s (key)", g_mouseBlock ? "ON" : "OFF");
     }
-    if (g_keyPanel && keyEdge(g_keyPanel, g_keyPanelState) && !g_rebind) {
+    const bool panelEdge = g_keyPanel && keyEdge(g_keyPanel, g_keyPanelState) && !g_rebind;
+    if (panelEdge && g_flat) {
+        g_flatReq = false;  // flat mode: the VR menu key returns to VR (the menu is only shown in the headset)
+        logf("flat mode: off requested (VR menu key)");
+    } else if (panelEdge) {
         g_panelOpen = !g_panelOpen;
         g_panelDirty = true;
         if (!g_panelOpen) { saveSettings(); logf("settings saved"); }
@@ -3940,7 +3989,7 @@ static void panelKeys() {
             if (k == VK_LBUTTON || k == VK_RBUTTON || k == VK_MBUTTON || k == VK_XBUTTON1 || k == VK_XBUTTON2) continue;
             const bool d = (GetAsyncKeyState(k) & 0x8000) != 0;
             if (d && !g_rbHeld[k]) {
-                if (k != VK_ESCAPE && g_rebindPtr) { *g_rebindPtr = k; logf("key %s -> %s", g_rebindPtr == &g_keyFp ? "first person" : (g_rebindPtr == &g_keyPanel ? "panel" : (g_rebindPtr == &g_keyMouseBlk ? "mouse block" : (g_rebindPtr == &g_keyShot ? "screenshot" : "recenter"))), vkToText(k).c_str()); }
+                if (k != VK_ESCAPE && g_rebindPtr) { *g_rebindPtr = k; logf("key %s -> %s", g_rebindPtr == &g_keyFp ? "first person" : (g_rebindPtr == &g_keyPanel ? "panel" : (g_rebindPtr == &g_keyMouseBlk ? "mouse block" : (g_rebindPtr == &g_keyShot ? "screenshot" : (g_rebindPtr == &g_keyFlat ? "VR / flat switch" : "recenter")))), vkToText(k).c_str()); }
                 g_rebind = false;
                 g_panelDirty = true;
                 break;
@@ -3952,6 +4001,7 @@ static void panelKeys() {
     if (!g_panelOpen) { g_mcClick = 0; g_mcWheel = 0; }
     if (g_panelOpen && (g_mcClick || g_mcWheel)) {
         const int click = g_mcClick, wheel = g_mcWheel;
+        bool wheelUsed = false;
         g_mcClick = 0;
         g_mcWheel = 0;
         const PanelHit *h = nullptr;
@@ -3982,12 +4032,20 @@ static void panelKeys() {
                     }
                 }
                 g_panelDirty = true;
-            } else if (wheel && h->kind != 0) {  // wheel over a row: change its value
+            } else if (wheel && (h->kind == 2 || h->kind == 3 || h->kind == 5 || h->kind == 6)) {  // wheel over a value control: change it
                 const int row = h->a;
                 if (row >= 0 && row < tabCount(g_panelTab)) {
                     const int id = TAB_ITEMS[g_panelTab][row];
-                    if (rowAdjustable(id)) { g_panelSel = row; panelAdjust(id, wheel > 0 ? 1 : -1); g_panelDirty = true; }
+                    if (rowAdjustable(id)) { g_panelSel = row; panelAdjust(id, wheel > 0 ? 1 : -1); g_panelDirty = true; wheelUsed = true; }
                 }
+            }
+        }
+        if (wheel && !wheelUsed) {  // v0.9.98: elsewhere the wheel scrolls the list, if it does not fit on one page
+            const int n = tabCount(g_panelTab), maxScr = n - g_panelVis;
+            if (maxScr > 0) {
+                int &scr = g_panelScroll[g_panelTab];
+                scr = (std::min)((std::max)(scr - wheel, 0), maxScr);
+                g_panelDirty = true;
             }
         }
     }
@@ -4041,6 +4099,7 @@ static void applyRenderScale() {
 }
 
 static void togglePanelFromPad() {
+    if (g_flat) { g_flatReq = false; logf("flat mode: off requested (gamepad)"); return; }  // flat mode: back to VR
     g_panelOpen = !g_panelOpen;
     g_panelDirty = true;
     if (!g_panelOpen) { saveSettings(); logf("settings saved"); }
@@ -4072,6 +4131,7 @@ static void fireBind(int a) {
         case 1: g_recenter = true; g_arDone = true; g_panelDirty = true; logf("recenter (button binding)"); break;
         case 2: g_fpOn = !g_fpOn; g_panelDirty = true; logf("first person on foot: %s (button binding)", g_fpOn ? "ON" : "OFF"); break;
         case 3: g_mouseBlock = !g_mouseBlock; g_panelDirty = true; logf("mouse motion block: %s (button binding)", g_mouseBlock ? "ON" : "OFF"); break;
+        case 6: if (g_xrOk) { g_flatReq = !g_flat; logf("flat mode: %s requested (button binding)", g_flatReq ? "on" : "off"); } break;
         default: g_simOn = !g_simOn; g_panelDirty = true; saveSettings(); logf("SimHub motion output: %s (button binding)", g_simOn ? "ON" : "OFF"); break;
     }
 }
@@ -4493,7 +4553,9 @@ static void endFrame() {
     if (down && !g_f9Down) g_traceNext = true;
     g_f9Down = down;
 
-    if (keyEdge(VK_F10, g_keyF10)) { g_stereo = !g_stereo; logf("stereo %s", g_stereo ? "ON" : "OFF"); }
+    if (g_xrOk) {  // v0.9.97: VR <-> flat on the monitor (v0.9.98: rebindable key, default F10)
+        if (g_keyFlat && !g_rebind && keyEdge(g_keyFlat, g_keyFlatState)) { g_flatReq = !g_flat; logf("flat mode: %s requested (key %s)", g_flatReq ? "on" : "off", vkToText(g_keyFlat).c_str()); }
+    } else if (keyEdge(VK_F10, g_keyF10)) { g_stereo = !g_stereo; logf("stereo %s", g_stereo ? "ON" : "OFF"); }  // no headset: side-by-side preview on/off
     if (keyEdge(VK_F11, g_keyF11)) { g_swapEyes = !g_swapEyes; logf("eyes swapped=%d", (int)g_swapEyes); }
     // Hold PgUp/PgDn: eye separation grows/shrinks about 2x per second (from 64 mm up to several metres).
     // F8: jump between 64 mm / 1 m / 3 m (1 m and 3 m make the left/right difference unmistakable). F12: 64 mm.
@@ -6232,6 +6294,16 @@ static unsigned g_perfFrames = 0;
 static double g_perfWait = 0.0;
 static bool g_presetDone = false;
 
+static void setPresentMode(SDL_GPUPresentMode pm, const char *why) {
+    if (!g_device || !g_window) return;
+    const SDL_GPUTextureFormat f = g_real.SDL_GetGPUSwapchainTextureFormat(g_device, g_window);
+    SDL_GPUSwapchainComposition comp = SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
+    if (f == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB || f == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB) comp = SDL_GPU_SWAPCHAINCOMPOSITION_SDR_LINEAR;
+    else if (f != SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM && f != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM) return;
+    if (!g_real.SDL_WindowSupportsGPUPresentMode(g_device, g_window, pm)) { logf("present mode %d not supported (%s)", (int)pm, why); return; }
+    const bool ok = g_real.SDL_SetGPUSwapchainParameters(g_device, g_window, comp, pm);
+    logf("present mode %d (%s): %s", (int)pm, why, ok ? "ok" : "failed");
+}
 static void forceImmediatePresent() {  // the headset paces the game; a vsynced mirror window would double-wait
     g_presetDone = true;
     if (!g_forceImmediate || !g_device || !g_window) return;
@@ -6256,7 +6328,7 @@ static void forceImmediatePresent() {  // the headset paces the game; a vsynced 
 // Every change resizes the game's render targets, so steps are slow (cooldown) and an up-step that backfires locks further up-steps for a while.
 static void dynResTick() {
     static int late = 0, slack = 0, cool = 0, upLock = 0, sinceUp = 999, warm = 0;
-    if (!g_dynOn || !g_xrOk || g_panelOpen) { late = slack = 0; warm = 0; return; }
+    if (!g_dynOn || !g_xrOk || g_panelOpen || g_flat) { late = slack = 0; warm = 0; return; }
     const double P = vrxr::displayPeriodMs();
     if (P <= 1.0 || g_fps <= 1.0f) return;
     if (++warm < 8) return;  // settle after start / the menu closing
@@ -6409,16 +6481,35 @@ static void perfTick() {    LARGE_INTEGER now, fq;
     }
 }
 
+static void flatApply(bool on) {
+    g_flat = on;
+    g_stereo = !on;
+    g_fpSkip = false;
+    if (on) {
+        g_xrFrameValid = false;
+        if (g_panelOpen) { g_panelOpen = false; g_panelDirty = true; saveSettings(); }
+        g_dual = false;
+    }
+    vrxr::setLoadingEnabled(on || g_loadScr);
+    applyRenderScale();  // flat: 100 %; back in VR: the render scale setting
+    if (on) setPresentMode((SDL_GPUPresentMode)g_gamePresent, "flat mode, as the game asked");
+    else if (g_forceImmediate) setPresentMode(SDL_GPU_PRESENTMODE_IMMEDIATE, "VR mode");
+    logf("flat mode: %s", on ? "ON (playing on the monitor; the VR / flat key or button, the VR menu key or the gamepad menu gesture returns to VR)" : "OFF (back in VR)");
+}
+
 static void onFrameSubmitted() {
     const double tEntry = qpcNow();
     const int rendered = g_eye;
-    if (g_xrOk) { perfTick(); if (!g_presetDone) forceImmediatePresent(); }
-    if (g_xrOk) xrFrameEnd(rendered);
-    if (g_xrOk) { vrxr::gpuMark(1, g_tfN); vrxr::endFrameTimes(g_efLast); }
+    const bool xr = g_xrOk && !g_flat;  // flat mode: the game does not talk to the headset at all (the loading-screen thread does)
+    if (g_xrOk) { perfTick(); if (!g_presetDone && !g_flat) forceImmediatePresent(); }
+    if (xr) xrFrameEnd(rendered);
+    if (xr) { vrxr::gpuMark(1, g_tfN); vrxr::endFrameTimes(g_efLast); }
     g_tfDraws = g_patchedDrawsThisFrame; g_tfOps = g_statOps;
     { Lock l; endFrame(); }
-    if (g_xrOk) { const double P = vrxr::displayPeriodMs(); tfEnd(tEntry, qpcNow(), P); tfPoll(P); }
-    if (g_xrOk) { xrFrameStart(); tfBegin(); }
+    if (xr) { const double P = vrxr::displayPeriodMs(); tfEnd(tEntry, qpcNow(), P); tfPoll(P); }
+    if (g_xrOk && g_flatReq != g_flat) flatApply(g_flatReq);
+    if (g_xrOk && !g_flat) { xrFrameStart(); tfBegin(); }
+    else if (g_xrOk) controllersStep();  // flat: gamepad / joystick bindings and force feedback still run
     vrsUpdate();
     if (g_dumpReq) { g_dumpReq = false; doDump(); }
     if (g_shotReq) { g_shotReq = false; doScreenshot(); }
@@ -6594,7 +6685,7 @@ static SDL_GPURenderPass *SDLCALL H_SDL_BeginGPURenderPass(SDL_GPUCommandBuffer 
         g_recByPass[p] = (int)g_replay.size() - 1;
         cs.recIdx = (int)g_replay.size() - 1;
     }
-    if (p && vrsActive() && !uiRedirect && !rec.swapTarget && rec.hasDepth && passIsSceneSized(rec) && vrxr::vrsImage(g_eye & 1) && g_vrsSet(a, vrxr::vrsImage(g_eye & 1)))
+    if (p && vrsActive() && !g_flat && !uiRedirect && !rec.swapTarget && rec.hasDepth && passIsSceneSized(rec) && vrxr::vrsImage(g_eye & 1) && g_vrsSet(a, vrxr::vrsImage(g_eye & 1)))
         g_vrsPass[p] = a;
     if (traceOn())
         tracef("BEGIN_PASS %d cmd=%p color0=%ux%u fmt=%d%s ncolor=%u load=%d depth=%d", rec.index, (void *)a, rec.w, rec.h,
@@ -7067,7 +7158,7 @@ static void SDLCALL H_SDL_BlitGPUTexture(SDL_GPUCommandBuffer *a, const SDL_GPUB
 static void SDLCALL H_SDL_PushGPUVertexUniformData(SDL_GPUCommandBuffer *a, Uint32 b, const void *c, Uint32 d) {
     float buf[kCamMax / 4];
     const void *use = c;
-    { Lock l; if (c) { if (g_collect) scanUniform("VERT", a, b, c, d); if (g_dual) recPush(a, 0, b, c, d); if (b == 1 && d == 5120) fpOnSkinned(a); use = maybePatch(a, c, d, buf, 0, b); } }
+    { Lock l; if (c) { if (g_collect) scanUniform("VERT", a, b, c, d); if (g_dual) recPush(a, 0, b, c, d); if (b == 1 && d == 5120 && !g_flat) fpOnSkinned(a); use = maybePatch(a, c, d, buf, 0, b); } }
     g_real.SDL_PushGPUVertexUniformData(a, b, use, d);
 }
 static void SDLCALL H_SDL_PushGPUFragmentUniformData(SDL_GPUCommandBuffer *a, Uint32 b, const void *c, Uint32 d) {
@@ -7107,6 +7198,8 @@ static SDL_GPUFence *SDLCALL H_SDL_SubmitGPUCommandBufferAndAcquireFence(SDL_GPU
 
 static bool SDLCALL H_SDL_SetGPUSwapchainParameters(SDL_GPUDevice *a, SDL_Window *b, SDL_GPUSwapchainComposition c,
                                                     SDL_GPUPresentMode d) {
+    g_gamePresent = (int)d;
+    if (g_flat) return g_real.SDL_SetGPUSwapchainParameters(a, b, c, d);  // flat mode: as the game wants it
     if (g_xrOk && g_forceImmediate && d != SDL_GPU_PRESENTMODE_IMMEDIATE &&
         g_real.SDL_WindowSupportsGPUPresentMode(a, b, SDL_GPU_PRESENTMODE_IMMEDIATE)) {
         logf("game set present mode %d -> forcing IMMEDIATE", (int)d);
@@ -7276,7 +7369,7 @@ static bool SDLCALL H_SDL_SetHapticGain(SDL_Haptic *a, int g) {
 }
 
 // The block only acts in the vehicle cockpit view; in third person and on foot the mouse stays active.
-static bool mouseBlockNow() { return g_mouseBlock && g_inVeh && g_cplMode == 2 && !menuCursorNow(); }
+static bool mouseBlockNow() { return !g_flat && g_mouseBlock && g_inVeh && g_cplMode == 2 && !menuCursorNow(); }
 
 static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
     if (a) {  // injected mouse movement for the head-coupled camera
@@ -7313,7 +7406,8 @@ static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
         else if ((a->type == SDL_EVENT_MOUSE_MOTION || a->type == SDL_EVENT_MOUSE_WHEEL) && mouseBlockNow()) drop = true;
         else if ((a->type == SDL_EVENT_KEY_DOWN || a->type == SDL_EVENT_KEY_UP) && a->key.raw &&
                  ((g_keyMouseBlk && (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK) == g_keyMouseBlk) ||
-                  (g_keyShot && g_xrOk && (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK) == g_keyShot))) drop = true;  // the toggle / screenshot keys are not passed on to the game
+                  (g_keyShot && g_xrOk && (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK) == g_keyShot) ||
+                  (g_keyFlat && g_xrOk && (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK) == g_keyFlat))) drop = true;  // the toggle / screenshot keys are not passed on to the game
         if (!drop) break;
         r = g_real.SDL_PollEvent(a);
     }
@@ -7623,7 +7717,7 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     HOOK(SDL_BindGPUFragmentStorageBuffers);
 
     int ver = g_real.SDL_GetVersion ? g_real.SDL_GetVersion() : 0;
-    logf("SDL3_real.dll version %d.%d.%d, %d hooks installed. F9 = trace one frame, F10 = stereo on/off, F11 = swap eyes, recenter and VR menu keys: see vrprobe.ini or the launcher, F5/F6 = UI panel smaller/larger, PgUp/PgDn = IPD preview / headset world scale.", ver / 1000000,
+    logf("SDL3_real.dll version %d.%d.%d, %d hooks installed. F9 = trace one frame, F10 = VR / flat on the monitor, F11 = swap eyes, recenter and VR menu keys: see vrprobe.ini or the launcher, F5/F6 = UI panel smaller/larger, PgUp/PgDn = IPD preview / headset world scale.", ver / 1000000,
          (ver / 1000) % 1000, ver % 1000, hooked);
     return 0;
 }

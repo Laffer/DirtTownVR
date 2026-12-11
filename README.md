@@ -130,14 +130,24 @@ While the VR menu is open the mouse moves a cursor in the menu: click tabs and r
 
 | Tab | Contents |
 |---|---|
-| View | pitch offset, eye height offset, world scale, both eyes every frame, desktop mirror, loading screen, render scale |
+| View | pitch offset, eye height offset, world scale, both eyes every frame, desktop mirror, loading screen, render scale, headset projection, play flat on the monitor |
 | 1st person | first person on foot, eye height / forward / pitch, cockpit position and rotation lock, cockpit mouse lock, face cab forward on entering |
 | Comfort | head-coupled camera, axes, recalibrate mouse sensitivity, comfort vignette, dynamic resolution, steady game clock, performance overlay |
 | UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing |
 | SimHub | motion output on/off, UDP port, motion smoothing, view switch smoothing, vehicle for SimHub profile, live values and status |
-| Bindings | keys: recenter, panel, first person, mouse block, screenshot (press 5, then the new key) |
+| Bindings | keys: recenter, panel, first person, mouse block, screenshot, VR / flat switch (click or press 5, then the new key) |
 | Buttons | controller / joystick button bindings and their hold times |
 | Foveated | fixed foveated rendering (variable rate shading) and eye-tracking status |
+
+
+### Flat mode (VR / monitor switch)
+Press the VR / flat switch key, **F10** by default, in game (or a controller button bound to it, or choose "Play flat on the monitor" in the View tab of the VR menu) to play on the monitor without
+restarting. The game then uses its own camera and field of view, renders at 100 % (the render scale applies again in VR)
+with the present mode the game chose (normally vsync), and the mod does not hide your character or block the mouse.
+The headset shows a "FLAT MODE" panel. The same key or button, the VR menu key or the gamepad VR menu gesture switches back to VR.
+Rebind the key in the launcher (KEYBINDS, VR / FLAT SWITCH) or in the VR menu Bindings tab. A controller, joystick or
+wheel button and its hold time go in the Buttons tab (`flat_key`, `bind6_*` in vrprobe.ini).
+Force feedback, SimHub output and controller bindings keep working in flat mode. Every start begins in VR.
 
 ## 8. Settings file
 
@@ -145,7 +155,7 @@ While the VR menu is open the mouse moves a cursor in the menu: click tabs and r
 
 | Key | Default | Meaning |
 |---|---|---|
-| `recenter_key`, `panel_key`, `fp_key`, `mouse_block_key`, `screenshot_key` | F7, F4, 0xDC, F1, 0x2C (Print Screen) | keys (`F1`..`F24`, letters, digits, `Num0`..`Num9`, or a hex virtual-key code like `0x24`) |
+| `recenter_key`, `panel_key`, `fp_key`, `mouse_block_key`, `screenshot_key`, `flat_key` | F7, F4, 0xDC, F1, 0x2C (Print Screen), F10 | keys (`F1`..`F24`, letters, digits, `Num0`..`Num9`, or a hex virtual-key code like `0x24`) |
 | `world_scale` | 1.0 | world scale |
 | `cab_pos_pct` | 100 | cockpit position lock |
 | `cab_rot_lock` | 1 | cockpit rotation lock (view rotation from the cab) |
@@ -178,7 +188,8 @@ To reset everything, delete `vrprobe.ini`.
 - **GPU load:** both eyes are rendered every frame. If the frame rate is low, lower the game's resolution or the render scale, or switch "Both eyes every frame" off (alternate-eye mode).
 - **Third person:** works for viewing, but SimHub motion is held there. Head coupling and the cab lock apply in the cockpit and on foot.
 - **Game updates** can change the engine's data layout and break the mod. The log (`vrprobe.log`) says what it found and what it did.
-- Debug keys: **F9** traces one frame, **F10** stereo on/off, **F11** swap eyes. `vrprobe_couple_trace.csv` records head-coupling data.
+- **F10** (rebindable) switches between VR and flat play on the monitor (see "Flat mode" below).
+- Debug keys: **F9** traces one frame, **F11** swap eyes. `vrprobe_couple_trace.csv` records head-coupling data.
 
 ## 10. Troubleshooting
 

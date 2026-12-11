@@ -16,18 +16,19 @@
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v0.9.96"
-static const float W = 760.0f, H = 1092.0f;  // logical window size (scaled by the system DPI)
+#define LAUNCHER_VERSION L"v0.9.98"
+static const float W = 760.0f, H = 1124.0f;  // logical window size (scaled by the system DPI)
 
 // ---------------------------------------------------------------- state
 struct KeyRow { const wchar_t *label; const char *ini; int def; int vk; };
-static const int NKEYS = 5;
+static const int NKEYS = 6;
 static KeyRow g_keys[NKEYS] = {
     {L"RECENTER VIEW", "recenter_key", VK_F7, VK_F7},
     {L"VR MENU", "panel_key", VK_F4, VK_F4},
     {L"FIRST PERSON ON FOOT", "fp_key", 0xDC, 0xDC},
     {L"MOUSE BLOCK WHILE DRIVING", "mouse_block_key", VK_F1, VK_F1},
     {L"SCREENSHOT", "screenshot_key", VK_SNAPSHOT, VK_SNAPSHOT},
+    {L"VR / FLAT SWITCH", "flat_key", VK_F10, VK_F10},
 };
 struct Check { std::wstring label, hint; int state; };  // 0 ok, 1 warning, 2 missing
 static std::vector<Check> g_checks;
@@ -867,7 +868,7 @@ static void paint(HDC hdc) {
         text(g, armed ? L"PRESS A KEY..." : keyName(g_keys[i].vk), g_mono, 14.0f, FontStyleBold, armed ? cRed : cInk, kx, ry + 4, kw, StringAlignmentCenter);
     }
     stampButton(g, B_RESET, L"RESET KEYS", W - 52 - 124, ky + 26, 124, 32, false);
-    text(g, L"Controller, joystick and wheel buttons: set them in the VR menu (F4), Buttons tab.", g_fam, 12.0f, FontStyleRegular, cGrey, 52, ky + 26 + NKEYS * 32.0f + 2, W - 104);
+    text(g, L"Controller, joystick and wheel buttons: set them in the VR menu (F4), Buttons tab (VR / flat switch: Bindings tab).", g_fam, 12.0f, FontStyleRegular, cGrey, 52, ky + 26 + NKEYS * 32.0f + 2, W - 104);
 
     // option: match the headset projection (fixes double vision on some drivers)
     {
@@ -1312,6 +1313,13 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
         g_scale = (float)GetDeviceCaps(sdc, LOGPIXELSX) / 96.0f;
         ReleaseDC(nullptr, sdc);
         if (g_scale < 1.0f) g_scale = 1.0f;
+        {   // v0.9.98: shrink to fit the screen's work area (the window is taller than a 1080p screen at 100 %)
+            RECT wa;
+            if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+                const float avail = (float)(wa.bottom - wa.top) - 48.0f;  // room for the title bar and frame
+                if (avail > 400.0f && H * g_scale > avail) g_scale = avail / H;
+            }
+        }
 
         findLibraries();
         g_forceXr = GetPrivateProfileIntW(L"launcher", L"force_steamvr_openxr", 1, launcherIni().c_str()) != 0;

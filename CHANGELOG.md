@@ -1072,3 +1072,33 @@ No space before `&&`. `SDL3_real.dll` must stay next to `vrprobe.dll`. A wrong p
   2 up to 20, 5 up to 100, then 10): the game camera turning rate where the dynamic vignette starts. It reaches full
   strength 52 deg/s above it. The "vignette: on/off" log line now shows the threshold.
 - The vignette is no longer drawn while the VR menu is open (it covered the menu).
+
+## v0.9.97
+- New flat mode: switch between VR and playing on the monitor while the game runs. F10 (it was the debug "stereo on/off",
+  which left the headset on a frozen image) or "Play flat on the monitor" in the View tab switches to flat; F10, the VR menu
+  key or the gamepad VR menu gesture switches back. In flat mode:
+  - the mod stops changing the game's rendering: the game's own camera and FOV, no second eye, no hidden character, no
+    first person / cab lock, no foveation, no comfort vignette, the game UI on the monitor as usual;
+  - the game no longer waits for the headset: render scale 100 % (the setting applies again in VR, through the same
+    resize as the render scale option), dynamic resolution paused, and the present mode the game asked for (normally
+    vsync) instead of the forced IMMEDIATE;
+  - the mouse block / cockpit mouse lock does not apply;
+  - the headset is kept alive by the loading-screen thread, which shows a "FLAT MODE" panel with how to return;
+  - controllers, button bindings, force feedback and SimHub output keep running.
+  Log: "flat mode: ON / OFF", "present mode ...". Without a headset F10 still toggles the side-by-side preview.
+
+## v0.9.98
+- The VR / flat switch (v0.9.97) can be rebound: "VR / flat switch key" in the VR menu Bindings tab and VR / FLAT SWITCH
+  in the launcher KEYBINDS (ini `flat_key`, default F10). The key is no longer passed on to the game.
+- It can also be put on a controller, joystick or wheel button (or a combination): "VR / flat switch button" and its
+  hold time in the Buttons tab; ini `bind6_*`. It works in both directions.
+- VR menu: clicking a binding row with the menu cursor now starts the rebind / button capture for every binding. Before,
+  only the recenter, VR menu, first person and mouse block keys and the first four buttons reacted to a click; the
+  screenshot key, the motion output and bucket dump buttons (and the new rows) only reacted to numpad 5 / gamepad A.
+- VR menu: a tab with more rows than fit (now the Buttons tab, 13 rows) scrolls; "ROWS x-y OF n" shows where you are.
+  Moving the selection (numpad 8 / 2, gamepad) keeps it in view.
+- VR menu mouse wheel: it changes a value only over that row's value control (the value and its arrows, or the tick
+  box), no longer anywhere on the row (the label too). Elsewhere it scrolls the list if the tab does not fit on one page.
+- The "FLAT MODE" panel in the headset names the key that was set.
+- Launcher: the window shrinks to fit the screen when it is taller than the work area (it was taller than a 1080p
+  screen at 100 % scaling).
