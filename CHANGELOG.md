@@ -1102,3 +1102,112 @@ No space before `&&`. `SDL3_real.dll` must stay next to `vrprobe.dll`. A wrong p
 - The "FLAT MODE" panel in the headset names the key that was set.
 - Launcher: the window shrinks to fit the screen when it is taller than the work area (it was taller than a 1080p
   screen at 100 % scaling).
+
+## v0.9.99
+- Music player in the game, for your own music files and internet radio. It uses only what Windows already has: Media
+  Foundation decodes the music and XAudio2 plays it on the default sound device. Nothing extra to install, and the music
+  does not go through the game's volume.
+  - Local music: MP3, FLAC, WAV, M4A / AAC / ALAC, WMA (OGG / Opus if Windows has the codec) from your music folder and its
+    subfolders, in name order or shuffled. Title, artist and album come from the file tags. Previous within the first
+    3 s of a track goes to the track before, later it restarts the track. The last track is remembered.
+  - Internet radio: MP3 and AAC streams (http / https, also .pls / .m3u links) from `radio.txt` next to vrprobe.ini,
+    one `Name | address` per line. An example list with five SomaFM stations is written on first use. The song now
+    playing comes from the stream. Pausing a station disconnects it; playing reconnects. A dropped stream reconnects.
+  - New VR menu tab **Music**: source (local / radio), play / pause with what is playing, next, previous, volume, shuffle,
+    the popup on / off and its time, play when the game starts, rescan the music folder, reload the stations.
+  - Keys (Bindings tab, launcher has none): play / pause, next, previous default to the keyboard media keys; source switch
+    and show / hide player are unbound. Rebind with 5, clear with 4 (or Backspace while rebinding). ini `music_*_key`.
+  - Controller, joystick or wheel buttons for all five (Buttons tab, `bind7_*` .. `bind11_*`).
+  - **Player popup** in the headset, under the view: source and position in the list, title, artist and album (radio:
+    song, artist and station), a progress bar or LIVE, the state and the volume. It shows for a few seconds (popup time,
+    default 5 s) when the track, the song on the radio, the state or the volume change; the show / hide key keeps it up.
+    Hidden while the VR menu is open and in flat mode.
+  - The player starts on first use (or with the game when "Play music when the game starts" is on), so it costs nothing
+    when you do not use it. Windows "N" editions without the Media Feature Pack: the mod still runs, the player says so.
+- Launcher: MUSIC PLAYER row with FOLDER (choose the music folder, ini `music_folder`; default your Windows Music folder)
+  and RADIO STATIONS (opens radio.txt in Notepad, creating the example list if needed).
+- VR menu text shows song titles with non-English letters correctly (UTF-8).
+
+## v0.10.0
+- The music player can sit in the vehicle's cab like a car radio: on the dashboard or wherever you put it, fixed to the cab
+  so it moves and turns with the vehicle.
+  - VR menu, Music tab: **Place player in this cab** (in a vehicle, cockpit view). The menu closes and the card follows
+    your view for 3 s ("PLACING IN THE CAB 3, 2, 1"): look at the spot. Then it stays there. One spot per vehicle (truck,
+    loaders, hauler, dozer, excavator, other), saved in vrprobe.ini (`music_cab_*`). 4 on the row clears this vehicle's spot.
+  - **Player in the cab**: Always (default, shown while the player is on), On changes (like the popup), or Off (the popup
+    as before). **Cab player size** (default 20 cm wide) and **Placing distance** (how far ahead of your eyes it is placed,
+    default 60 cm).
+  - The spot is kept relative to the cab through the cockpit position lock's cab tracking, and the card is placed with the
+    same view the game image was rendered with, so it stays on the dashboard while driving. It needs the cab to be tracked
+    (cockpit position lock on, the default). On foot, in third person, or in a vehicle without a spot, the popup shows
+    under the view as before. Hidden while the VR menu is open and in flat mode.
+
+
+## v0.10.1
+- Music player in the cab: no more shaking. The card used the cab as measured in the previous frame; with head coupling the
+  game camera swings about its pivot as you turn your head, so that one frame old cab was a little off every frame. It now
+  uses the cab of the frame being shown: that frame's own part data when the game has uploaded it, else the cockpit lock's
+  prediction for it, the same cab the view is built from.
+- Placing the player in a cab writes the cab parts nearest the chosen spot to vrprobe.log (size, offset and colour data of
+  each box the cab is made of), to find the vehicles' own radios so the player can be put on them by itself later.
+
+## v0.10.2
+- Music player in the cab: each cab is now recognised by the layout of its own parts instead of the HUD vehicle detection.
+  The detection reported most vehicles as the truck, and the excavator check sometimes switched to "excavator" while you
+  sat in another vehicle, so spots were saved under the wrong vehicle, replaced each other, and the card disappeared when
+  the detection changed. Now a spot belongs to the cab you placed it in (up to 32 cabs, ini `music_cab_1` ...), and the
+  cab is recognised again whenever you get in, wherever the game camera sits in it.
+  Spots placed with v0.10.0 / v0.10.1 are dropped: place the player once more in each vehicle.
+- Not done: putting the player on the vehicles' own radios by itself. The game draws each cab as a few whole models,
+  and none of them starts at the radio (the nearest model was about 40 cm from every spot placed next to a radio), so
+  the mod cannot tell where the radio is. Place the card on it by hand.
+- The cab part list in vrprobe.log skips unused (empty) part rows.
+
+## v0.10.3
+- New: the flat edition, `DirtTown SimHub FFB.exe`, for players without a headset. It installs the same mod files and starts
+  the game without VR: the game looks and plays as normal, and the mod only reads the vehicle for the SimHub motion output
+  and the force feedback. SteamVR is not needed.
+  - The launcher is the settings menu, with every SimHub, force feedback and effect setting of the VR menu on three tabs
+    (SIMHUB, FORCE FEEDBACK, EFFECTS). Click - / +, the mouse wheel or right click to change a value.
+  - Changes apply in the running game within a second (it reloads those settings from `vrprobe.ini`), so the forces can be
+    tuned while driving. The launcher shows what the game is doing (sending motion, the vehicle, the force feedback
+    devices) and has a TEST FORCES button.
+  - Both launchers share `vrprobe.ini`.
+- Fixed: the VR edition's flat mode (F10) did not send SimHub motion, because the vehicle was only read while the VR view
+  was drawn. It now reads the vehicle the same way as the flat edition.
+- Both launchers now find the full game before the demo when both are installed in different Steam libraries.
+
+## v0.10.4
+- Music player in the cab: fit the card exactly over the cab's own radio. New rows in the Music tab, under "Cab player
+  size": Move left / right, down / up, away / nearer (0.5 cm steps) and Turn, Tilt, Roll (1 degree steps), in the card's
+  own directions. Hold 4 / 6 to repeat.
+- "Cab player size" now sizes the card of the cab you sit in (0.5 cm steps, each cab keeps its own size). Outside a placed
+  cab it still sets the size for new spots.
+- While one of these rows is selected, the card stays visible in the cab with the menu open, so you can line it up.
+
+## v0.10.5
+- The VR menu can be moved with the mouse: hold the left button on its title ("VR OPTIONS") and drag. It turns to keep facing
+  you and stays where you left it (also next time). Right click on the title puts it back in the centre.
+- Music player: "Player opacity" in the Music tab (10..100 %, 5 % steps) makes the card see-through, as a popup and in the
+  cab. While the row is selected in a cab, the card stays visible with the menu open.
+
+## v0.10.6
+- Music player: the card was always slightly see-through (its background was drawn at 85 %), even at 100 % opacity. It is
+  now solid at 100 %, and "Player opacity" alone sets how see-through it is.
+
+## v0.10.7
+- Music player: 16 more radio stations in the default `radio.txt`, the simulator stations first: TruckersFM,
+  Simulator Radio, TruckSimFM, BigRig FM (country), TruckStopRadio, 181.FM Highway 181 (country), Smooth Radio London,
+  Smooth Chill, Island FM (dance) and Radio Bloodstream (rock); and synthwave, ambient and deep house: Nightride FM,
+  Chillsynth FM, SomaFM Deep Space One, Ambient Sleeping Pill, SomaFM Beat Blender and laut.fm Deep House. An existing `radio.txt` is not changed: delete it (or
+  add the lines by hand) to get the new list.
+
+## v1.0
+Version 1.0: v0.10.7 released as 1.0. Highlights since v0.9.98:
+- Music player (v0.9.99 - v0.10.7): local music and internet radio with a popup card, keys and controller buttons. In a
+  vehicle the card can sit on the cab's own radio: placed once per cab, recognised again when you get in, fine-adjusted
+  in position, angle and size, with adjustable opacity. 16 more default radio stations, simulator radios first.
+- Flat edition (v0.10.3): `DirtTown SimHub FFB.exe` for players without a headset: the game on the monitor with SimHub
+  motion and force feedback, tuned live from the launcher. Both launchers are in the same package and share the settings.
+- The VR menu can be dragged by its title with the mouse (v0.10.5).
+- The VR edition's flat mode (F10) sends SimHub motion again (v0.10.3).

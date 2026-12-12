@@ -33,6 +33,8 @@
 #include "dynapi/SDL_dynapi_unsupported.h"
 
 #include "vrxr.h"
+#include "music.h"
+#include <shlobj.h>
 
 #include <cmath>
 #include <cstdarg>
@@ -67,7 +69,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v0.9.98"
+#define VR_VERSION "v1.0"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -294,6 +296,11 @@ static bool g_stereo = true;
 // v0.9.97 flat mode: the game plays on the monitor as without the mod (own camera and FOV, render scale 100 %, vsync, no headset
 // rendering) while the headset shows a "flat mode" panel. F10, the VR menu key or the gamepad menu gesture returns to VR.
 static bool g_flat = false, g_flatReq = false;  // current state; wanted state (applied between frames)
+// v0.10.3: flat edition ("Dirt Town SimHub FFB" launcher, env DTVR_FLAT=1): no headset at all. The game draws as it is; the mod
+// only reads the vehicle from the game's camera and part data for SimHub and force feedback, and reloads those settings live.
+static bool g_flatOnly = false;
+static bool g_xrOk = false;
+static bool observeOnly();  // flat edition, or the VR edition's flat mode: read the game, change nothing
 static int g_gamePresent = 0;                    // present mode the game last asked for (0 = SDL_GPU_PRESENTMODE_VSYNC until it calls)
 static bool g_swapEyes = false;
 static float g_ipd = 0.064f;  // world units (assumed metres)
@@ -316,7 +323,8 @@ typedef void *(SDLCALL *PFN_VR_Ptr)(void *);
 static HMODULE g_realMod = nullptr;
 static PFN_VR_Ptr g_vrGetDevice = nullptr, g_vrGetQueue = nullptr, g_vrGetTexRes = nullptr;
 static bool g_isD3D12 = false;
-static bool g_xrTried = false, g_xrOk = false, g_xrFrameValid = false;
+static bool g_xrTried = false, g_xrFrameValid = false;
+static bool observeOnly() { return g_flatOnly || (g_xrOk && g_flat); }
 static float g_xrScale = 1.0f;  // world units per metre of head movement
 static bool g_recenter = true, g_haveRef = false, g_keyF7 = false;
 static float g_qref[4] = {0, 0, 0, 1}, g_pref[3] = {0, 0, 0};
@@ -414,7 +422,7 @@ static std::vector<uint8_t> g_vigPix;                      // vignette image (RG
 static int g_vigKey = -1;
 static int g_vigPct = 50;                                 // vignette strength (percent, 10..300; 100 = the old maximum)
 static int g_vigDeg = 8;                                  // dynamic vignette: camera turning rate (deg/s, 0..360) where it starts; full 52 deg/s above that
-static int effScale() { if (g_flat) return 100; return (g_dynOn && g_dynCur > 0) ? (g_dynCur < g_renderScale ? g_dynCur : g_renderScale) : g_renderScale; }
+static int effScale() { if (g_flat || g_flatOnly) return 100; return (g_dynOn && g_dynCur > 0) ? (g_dynCur < g_renderScale ? g_dynCur : g_renderScale) : g_renderScale; }
 // Rig integration (SimHub)
 static int g_simStrength = 100;                           // percent applied to the tilt and accelerations sent to SimHub
 static int g_simTiltMax = 60;                             // degrees: pitch / roll are soft-limited to this
@@ -523,6 +531,8 @@ static int g_cfN = 0;
 static int g_labBuf = -1, g_labRow = -1;             // part buffer / row of the candidate labSample is given (-1 = not a part row)
 static unsigned long long g_cfHit = 0, g_cfMiss = 0; // frames with / without this frame's cab rows while the lock is on
 static bool cabNowSolve(float R[9], float g[3], int &nUsed);
+static float g_cabNowR[9], g_cabNowG[3];             // v0.10.1: the cab of the frame being rendered (world <- part; part origin from the game camera)
+static unsigned long long g_cabNowF = ~0ull;        // frame it is for
 static int g_cabStillN = 0;                         // frames the vehicle has been standing still
 static float g_cabDR = -1.0f;                      // cab rotation between the last two measured frames (rad), -1 = unknown
 static bool g_blkVeh = false;                       // the vehicle turned during the current sensitivity block                          // frames left after a head-coupling sensitivity change (its turn estimate jumped)
@@ -614,14 +624,87 @@ static ULONGLONG g_vehCandT = 0, g_vehEnterT = 0;
 static int g_panelW = 0, g_panelH = 0;
 // button bindings (joysticks, gamepads, wheels, button boxes) and the mouse-motion block
 struct PadBind { char dev[64]; int nb; int btn[3]; float hold; int ax, axDir, axRest; };  // ax = axis index + 1 (0 = buttons only)
-static const int kBindN = 7;
+static const int kBindN = 12;
 static PadBind g_bind[kBindN];                               // 0 VR menu, 1 recenter, 2 first person, 3 mouse block, 4 motion output, 5 bucket dump (held, for the FFB), 6 VR / flat switch
-static const char *kBindName[kBindN] = {"VR menu", "Recenter", "First person", "Mouse block while driving", "Motion output on/off", "Bucket dump control", "VR / flat switch"};
+static const char *kBindName[kBindN] = {"VR menu", "Recenter", "First person", "Mouse block while driving", "Motion output on/off", "Bucket dump control", "VR / flat switch",
+                                          "Music play / pause", "Music next", "Music previous", "Music source switch", "Music player show / hide"};  // v0.9.99: 7-11 music
 static volatile bool g_dumpCtl = false;  // the bucket dump control is held / deflected (bind 5)
 static int g_keyMouseBlk = VK_F1;
 static int g_keyFlat = VK_F10;                                    // v0.9.98: VR / flat switch key (rebindable; was fixed F10)
 static bool g_keyFlatState = false;
 static int g_keyShot = VK_SNAPSHOT;                               // screenshot key (rebindable in the VR menu, Bindings tab)
+// v0.9.99: music player (local files + internet radio, music.cpp). Keys: play/pause, next, previous, source switch, show player.
+static int g_keyMus[5] = {VK_MEDIA_PLAY_PAUSE, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PREV_TRACK, 0, 0};
+static bool g_keyMusState[5];
+static const char *kMusKeyIni[5] = {"music_play_key", "music_next_key", "music_prev_key", "music_source_key", "music_show_key"};
+static const char *kMusKeyName[5] = {"Music play / pause", "Music next", "Music previous", "Music source switch", "Music player show / hide"};
+static int g_musSource = 0, g_musVol = 60, g_musPopupS = 5, g_musLastFile = -1, g_musLastStation = 0;
+static bool g_musShuffle = false, g_musPopup = true, g_musAutoplay = false;
+static std::wstring g_musFolder;           // vrprobe.ini music_folder (the launcher sets it); empty = the Windows Music folder
+static bool g_musStarted = false, g_musPinned = false;
+static ULONGLONG g_musShowUntil = 0;
+static unsigned long long g_musSeen = 0;
+// v0.10.0: the player in the cab. Per vehicle (truck, loaders, hauler, dozer, excavator, other) a spot you choose by looking at it:
+// position relative to the game camera and card rotation, both in the cab's axes (the game camera sits still in the cab).
+static int g_musCab = 2;                       // 0 off (popup as before), 1 on changes, 2 always while the player is on
+static float g_musCabW = 0.20f;                // card width in the cab (m)
+// v0.10.5: the menu can be dragged by its title with the mouse; offset from straight ahead, in units of its distance (so it keeps
+// its direction when the distance changes). Right click on the title puts it back.
+static float g_menuX = 0.0f, g_menuY = 0.0f;
+static bool g_menuDrag = false;
+static int g_menuReset = 0;
+static int g_musAlpha = 100;                    // v0.10.5: music card opacity, %
+static float g_musPlaceD = 0.60f;              // how far ahead of your eyes the card is placed (m)
+// v0.10.2: a spot per cab, recognised by the layout of the cab's own parts (the HUD vehicle detection called every vehicle a
+// truck, and the swing check called some an excavator half way through, so spots were saved under the wrong vehicle)
+struct MusSpot { float A[3], Q[4], W = 0.2f; std::vector<float> pts; };  // v0.10.4: W = card width in this cab (m)  // spot and card rotation (cab axes, from the game camera); cab part positions (same frame)
+static std::vector<MusSpot> g_musSpots;
+static bool g_musMatchNeed = true;            // recognise the cab (again) on the next frame
+static int g_musSpotCur = -1;                  // the spot of the cab you sit in (-1 = none recognised)
+static ULONGLONG g_musPlaceUntil = 0;          // placing: the card follows your view until then
+static int g_musPlaceSlot = -1;
+static std::atomic<int> g_musPlaceSec{0};      // seconds left, shown on the card while placing
+static const char *kMusCabOldIni[kVehN + 1] = {"music_cab_truck", "music_cab_loaders", "music_cab_hauler", "music_cab_dozer", "music_cab_excavator", "music_cab_other"};
+static void musicLog(const char *s) { logf("%s", s); }
+static std::wstring musicFolder() {
+    if (!g_musFolder.empty()) return g_musFolder;
+    PWSTR p = nullptr;
+    std::wstring r;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Music, 0, nullptr, &p)) && p) r = p;
+    if (p) CoTaskMemFree(p);
+    return r;
+}
+static std::wstring musicStations() {
+    wchar_t w[MAX_PATH];
+    MultiByteToWideChar(CP_ACP, 0, g_dir, -1, w, MAX_PATH);
+    return std::wstring(w) + L"radio.txt";
+}
+static void musicEnsure() {  // the player starts on first use (or at start with autoplay), so an unused player costs nothing
+    if (g_musStarted) return;
+    g_musStarted = true;
+    music::setLogger(musicLog);
+    music::start(musicFolder(), musicStations(), g_musSource, g_musVol, g_musShuffle, g_musLastFile, g_musLastStation, g_musAutoplay);
+}
+static void musicShow() { if (g_musPopup) g_musShowUntil = GetTickCount64() + (ULONGLONG)g_musPopupS * 1000; }
+static void musicCmd(int c) {  // 0 play/pause, 1 next, 2 previous, 3 source switch, 4 show / hide the player
+    if (c == 4) {
+        const bool shown = g_musPinned || GetTickCount64() < g_musShowUntil;
+        if (shown) { g_musPinned = false; g_musShowUntil = 0; }
+        else { musicEnsure(); g_musPinned = true; }
+        logf("music: player %s", shown ? "hidden" : "shown");
+        return;
+    }
+    const bool wasStarted = g_musStarted;
+    musicEnsure();
+    switch (c) {
+        case 0: if (wasStarted || !g_musAutoplay) music::playPause(); break;
+        case 1: music::next(); break;
+        case 2: music::prev(); break;
+        case 3: g_musSource = 1 - g_musSource; music::setSource(g_musSource); break;
+        default: break;
+    }
+    musicShow();
+}
 static bool g_keyShotState = false, g_shotReq = false;
 static int g_shotDiv = 2;                                   // screenshots are saved at 1/g_shotDiv size (ini screenshot_size_pct: 100 / 50 / 25)
 static bool g_keyMouseBlkState = false;
@@ -648,6 +731,7 @@ static std::string iniPath() { return std::string(g_dir) + "vrprobe.ini"; }
 
 static std::string vkToText(int vk) {
     char b[32];
+    if (vk == 0) return "none";
     if (vk >= VK_F1 && vk <= VK_F24) snprintf(b, sizeof b, "F%d", vk - VK_F1 + 1);
     else if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) snprintf(b, sizeof b, "%c", vk);
     else if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) snprintf(b, sizeof b, "Num%d", vk - VK_NUMPAD0);
@@ -655,6 +739,14 @@ static std::string vkToText(int vk) {
     return b;
 }
 static std::string vkDisplay(int vk) {
+    switch (vk) {
+        case 0: return "Not set";
+        case VK_MEDIA_PLAY_PAUSE: return "Media Play/Pause";
+        case VK_MEDIA_NEXT_TRACK: return "Media Next";
+        case VK_MEDIA_PREV_TRACK: return "Media Previous";
+        case VK_MEDIA_STOP: return "Media Stop";
+        default: break;
+    }
     std::string t = vkToText(vk);
     if (t.rfind("0x", 0) == 0) {
         char n[64] = {0};
@@ -666,6 +758,7 @@ static std::string vkDisplay(int vk) {
 static int textToVk(const char *s, int def) {
     while (*s == ' ') s++;
     if (!*s) return def;
+    if (!_strnicmp(s, "none", 4)) return 0;
     if ((s[0] == 'F' || s[0] == 'f') && isdigit((unsigned char)s[1])) {
         const int n = atoi(s + 1);
         if (n >= 1 && n <= 24) return VK_F1 + n - 1;
@@ -700,6 +793,38 @@ static void saveSettings() {
     iniPut("screenshot_key", vkToText(g_keyShot).c_str());
     iniPut("flat_key", vkToText(g_keyFlat).c_str());
     iniPutI("screenshot_size_pct", 100 / g_shotDiv);
+    for (int m = 0; m < 5; m++) iniPut(kMusKeyIni[m], vkToText(g_keyMus[m]).c_str());
+    if (g_musStarted) {
+        const music::Info mi = music::info();
+        if (music::lastFileIndex() >= 0) g_musLastFile = music::lastFileIndex();
+        if (mi.source == music::SRC_RADIO && mi.index >= 0) g_musLastStation = mi.index;
+    }
+    iniPutI("music_source", g_musSource);
+    iniPutI("music_volume", g_musVol);
+    iniPutI("music_shuffle", g_musShuffle ? 1 : 0);
+    iniPutI("music_popup", g_musPopup ? 1 : 0);
+    iniPutI("music_popup_s", g_musPopupS);
+    iniPutI("music_autoplay", g_musAutoplay ? 1 : 0);
+    iniPutI("music_last_file", g_musLastFile);
+    iniPutI("music_last_station", g_musLastStation);
+    iniPutI("music_cab_mode", g_musCab);
+    iniPutI("music_cab_width_cm", (int)std::lround(g_musCabW * 100.0f));
+    iniPutI("music_cab_place_cm", (int)std::lround(g_musPlaceD * 100.0f));
+    for (int v = 0; v <= kVehN; v++) WritePrivateProfileStringA("vr", kMusCabOldIni[v], nullptr, iniPath().c_str());  // v0.10.0 per-vehicle spots
+    {
+        char k[32];
+        for (int i = 0; i < 32; i++) {
+            snprintf(k, sizeof k, "music_cab_%d", i + 1);
+            if (i >= (int)g_musSpots.size()) { WritePrivateProfileStringA("vr", k, nullptr, iniPath().c_str()); continue; }
+            const MusSpot &sp = g_musSpots[i];
+            std::string v;
+            char b[96];
+            snprintf(b, sizeof b, "%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.4f", sp.A[0], sp.A[1], sp.A[2], sp.Q[0], sp.Q[1], sp.Q[2], sp.Q[3], sp.W);
+            v = b;
+            for (size_t j = 0; j < sp.pts.size(); j++) { snprintf(b, sizeof b, "%s%.3f", j % 3 ? "," : ";", sp.pts[j]); v += b; }
+            iniPut(k, v.c_str());
+        }
+    }
     for (int a = 0; a < kBindN; a++) {
         char k[40], v[96];
         snprintf(k, sizeof k, "bind%d_dev", a);
@@ -792,8 +917,37 @@ static void saveSettings() {
     iniPutI("mirror", g_mirror);
     iniPutF("ui_width_m", g_uiWidth);
     iniPutF("ui_distance_m", g_uiDist);
+    iniPutF("menu_offset_x", g_menuX);
+    iniPutF("menu_offset_y", g_menuY);
+    iniPutI("music_opacity_pct", g_musAlpha);
     iniPutF("world_scale", g_xrScale);
     iniPutI("force_immediate", g_forceImmediate ? 1 : 0);
+}
+static void loadSimFfb() {  // v0.10.3: also on a change of vrprobe.ini while the game runs (flat edition: the launcher is the menu)
+    g_simOn = iniF("simhub_on", 0.0f) != 0.0f;
+    g_ffbOn = iniF("ffb_on", 0.0f) != 0.0f;
+    g_ffbGain = (int)clampf(iniF("ffb_strength_pct", 70.0f), 0.0f, 200.0f);
+    g_ffbSpring = (int)clampf(iniF("ffb_spring_pct", 100.0f), 0.0f, 200.0f);
+    g_ffbFx = (int)clampf(iniF("ffb_effects_pct", 100.0f), 0.0f, 200.0f);
+    g_ffbInvert = iniF("ffb_invert", 0.0f) != 0.0f;
+    g_ffbStickPct = (int)clampf(iniF("ffb_stick_strength_pct", g_ffbGain * clampf(iniF("ffb_stick_pct", 100.0f), 0.0f, 300.0f) * 0.01f), 0.0f, 200.0f);  // first time: same feel as before
+    g_ffbToolPct = (int)clampf(iniF("ffb_tool_pct", 100.0f), 0.0f, 300.0f);
+    g_ffbDbgMode = (int)clampf(iniF("ffb_debug_overlay", 0.0f), 0.0f, 3.0f);
+    g_ffbTp = iniF("ffb_third_person", 1.0f) != 0.0f;
+    for (int i = 0; i < FX_N; i++) {  // first time: from the older group settings
+        const float d = i <= FX_DAMPER ? (float)g_ffbSpring : (i <= FX_RUMBLE ? (float)g_ffbFx : (float)g_ffbToolPct);
+        g_fx[0][i] = (int)clampf(iniF(kFxKey[i], d), 0.0f, 300.0f);
+        const std::string k = std::string("ffb_stick_") + (kFxKey[i] + 4);  // ffb_stick_fx_..._pct; first time: same as the shared value before v0.9.70
+        g_fx[1][i] = (int)clampf(iniF(k.c_str(), (float)g_fx[0][i]), 0.0f, 300.0f);
+    }
+    GetPrivateProfileStringA("vr", "ffb_wheel", "", g_ffbWheel, sizeof g_ffbWheel, iniPath().c_str());
+    GetPrivateProfileStringA("vr", "ffb_stick", "", g_ffbStick, sizeof g_ffbStick, iniPath().c_str());
+    g_simPort = (int)clampf(iniF("simhub_port", 30777.0f), 1024.0f, 65535.0f);
+    g_simSmoothMs = clampf(iniF("simhub_smooth_ms", 100.0f), 20.0f, 500.0f);
+    g_simRampS = clampf(iniF("simhub_ramp_s", 0.8f), 0.1f, 3.0f);
+    g_vehSel = (int)clampf(iniF("simhub_vehicle", 0.0f), 0.0f, (float)kVehN);
+    g_simStrength = (int)clampf(iniF("simhub_strength_pct", 100.0f), 0.0f, 200.0f);
+    g_simTiltMax = (int)clampf(iniF("simhub_tilt_max_deg", 60.0f), 10.0f, 90.0f);
 }
 static void loadSettings() {
     g_keyRecenter = iniKey("recenter_key", VK_F7);
@@ -802,6 +956,40 @@ static void loadSettings() {
     g_keyMouseBlk = iniKey("mouse_block_key", VK_F1);
     g_keyShot = iniKey("screenshot_key", VK_SNAPSHOT);
     g_keyFlat = iniKey("flat_key", VK_F10);
+    for (int m = 0; m < 5; m++) g_keyMus[m] = iniKey(kMusKeyIni[m], g_keyMus[m]);
+    g_musSource = iniF("music_source", 0.0f) != 0.0f ? 1 : 0;
+    g_musVol = (int)clampf(iniF("music_volume", 60.0f), 0.0f, 100.0f);
+    g_musShuffle = iniF("music_shuffle", 0.0f) != 0.0f;
+    g_musPopup = iniF("music_popup", 1.0f) != 0.0f;
+    g_musPopupS = (int)clampf(iniF("music_popup_s", 5.0f), 1.0f, 30.0f);
+    g_musAutoplay = iniF("music_autoplay", 0.0f) != 0.0f;
+    g_musLastFile = (int)iniF("music_last_file", -1.0f);
+    g_musLastStation = (int)clampf(iniF("music_last_station", 0.0f), 0.0f, 9999.0f);
+    g_musCab = (int)clampf(iniF("music_cab_mode", 2.0f), 0.0f, 2.0f);
+    g_musCabW = clampf(iniF("music_cab_width_cm", 20.0f), 8.0f, 60.0f) / 100.0f;
+    g_musPlaceD = clampf(iniF("music_cab_place_cm", 60.0f), 25.0f, 150.0f) / 100.0f;
+    g_musSpots.clear();
+    for (int i = 0; i < 32; i++) {  // music_cab_N = spot x,y,z, rotation x,y,z,w[, width m] ; part x,y,z ; part x,y,z ...
+        char k[32];
+        static char b[8192];
+        snprintf(k, sizeof k, "music_cab_%d", i + 1);
+        GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
+        MusSpot sp;
+        const int nv = sscanf(b, "%f,%f,%f,%f,%f,%f,%f,%f", &sp.A[0], &sp.A[1], &sp.A[2], &sp.Q[0], &sp.Q[1], &sp.Q[2], &sp.Q[3], &sp.W);
+        if (nv < 7) continue;
+        if (nv < 8 || !(sp.W >= 0.03f && sp.W <= 0.8f)) sp.W = g_musCabW;
+        for (char *c = strchr(b, ';'); c; c = strchr(c + 1, ';')) {
+            float x, y, z;
+            if (sscanf(c + 1, "%f,%f,%f", &x, &y, &z) == 3) { sp.pts.push_back(x); sp.pts.push_back(y); sp.pts.push_back(z); }
+        }
+        if (sp.pts.size() >= 18) g_musSpots.push_back(sp);
+    }
+    {   // the folder may have letters outside ASCII: read it with the wide API
+        wchar_t ip[MAX_PATH], b[1024];
+        MultiByteToWideChar(CP_ACP, 0, iniPath().c_str(), -1, ip, MAX_PATH);
+        GetPrivateProfileStringW(L"vr", L"music_folder", L"", b, 1024, ip);
+        g_musFolder = b;
+    }
     { const int pct = (int)iniF("screenshot_size_pct", 50.0f); g_shotDiv = pct >= 100 ? 1 : (pct >= 50 ? 2 : 4); }
     for (int a = 0; a < kBindN; a++) {
         bindReset(a);
@@ -857,32 +1045,9 @@ static void loadSettings() {
         g_rotLock = iniF("cab_rot_lock", 1.0f) != 0.0f;
     }
     g_fpUp = clampf(iniF("fp_head_m", 1.8f), -2.0f, 3.0f);
-    g_simOn = iniF("simhub_on", 0.0f) != 0.0f;
-    g_ffbOn = iniF("ffb_on", 0.0f) != 0.0f;
-    g_ffbGain = (int)clampf(iniF("ffb_strength_pct", 70.0f), 0.0f, 200.0f);
-    g_ffbSpring = (int)clampf(iniF("ffb_spring_pct", 100.0f), 0.0f, 200.0f);
-    g_ffbFx = (int)clampf(iniF("ffb_effects_pct", 100.0f), 0.0f, 200.0f);
-    g_ffbInvert = iniF("ffb_invert", 0.0f) != 0.0f;
-    g_ffbStickPct = (int)clampf(iniF("ffb_stick_strength_pct", g_ffbGain * clampf(iniF("ffb_stick_pct", 100.0f), 0.0f, 300.0f) * 0.01f), 0.0f, 200.0f);  // first time: same feel as before
-    g_ffbToolPct = (int)clampf(iniF("ffb_tool_pct", 100.0f), 0.0f, 300.0f);
-    g_ffbDbgMode = (int)clampf(iniF("ffb_debug_overlay", 0.0f), 0.0f, 3.0f);
-    g_ffbTp = iniF("ffb_third_person", 1.0f) != 0.0f;
+    loadSimFfb();
     g_cockpitMouseLock = iniF("cockpit_mouse_lock", 0.0f) != 0.0f;
     if (g_cockpitMouseLock) g_mouseBlock = true;
-    for (int i = 0; i < FX_N; i++) {  // first time: from the older group settings
-        const float d = i <= FX_DAMPER ? (float)g_ffbSpring : (i <= FX_RUMBLE ? (float)g_ffbFx : (float)g_ffbToolPct);
-        g_fx[0][i] = (int)clampf(iniF(kFxKey[i], d), 0.0f, 300.0f);
-        const std::string k = std::string("ffb_stick_") + (kFxKey[i] + 4);  // ffb_stick_fx_..._pct; first time: same as the shared value before v0.9.70
-        g_fx[1][i] = (int)clampf(iniF(k.c_str(), (float)g_fx[0][i]), 0.0f, 300.0f);
-    }
-    GetPrivateProfileStringA("vr", "ffb_wheel", "", g_ffbWheel, sizeof g_ffbWheel, iniPath().c_str());
-    GetPrivateProfileStringA("vr", "ffb_stick", "", g_ffbStick, sizeof g_ffbStick, iniPath().c_str());
-    g_simPort = (int)clampf(iniF("simhub_port", 30777.0f), 1024.0f, 65535.0f);
-    g_simSmoothMs = clampf(iniF("simhub_smooth_ms", 100.0f), 20.0f, 500.0f);
-    g_simRampS = clampf(iniF("simhub_ramp_s", 0.8f), 0.1f, 3.0f);
-    g_vehSel = (int)clampf(iniF("simhub_vehicle", 0.0f), 0.0f, (float)kVehN);
-    g_simStrength = (int)clampf(iniF("simhub_strength_pct", 100.0f), 0.0f, 200.0f);
-    g_simTiltMax = (int)clampf(iniF("simhub_tilt_max_deg", 60.0f), 10.0f, 90.0f);
     g_dynOn = iniF("dyn_res", 0.0f) != 0.0f;
     g_diagJoy = iniF("diag_joy", 1.0f) != 0.0f;
     g_dynMin = (int)clampf(iniF("dyn_res_min_pct", 70.0f), 50.0f, 95.0f);
@@ -909,6 +1074,9 @@ static void loadSettings() {
     g_mirror = (int)clampf(iniF("mirror", 1.0f), 0.0f, 2.0f);
     g_uiWidth = clampf(iniF("ui_width_m", 1.8f), 0.5f, 6.0f);
     g_uiDist = clampf(iniF("ui_distance_m", 1.5f), 0.4f, 6.0f);
+    g_menuX = clampf(iniF("menu_offset_x", 0.0f), -1.2f, 1.2f);
+    g_menuY = clampf(iniF("menu_offset_y", 0.0f), -0.9f, 0.9f);
+    g_musAlpha = (int)clampf(iniF("music_opacity_pct", 100.0f), 10.0f, 100.0f);
     g_xrScale = clampf(iniF("world_scale", 1.0f), 0.1f, 10.0f);
     g_holdS = clampf(iniF("gesture_hold_s", 2.0f), 0.5f, 10.0f);
     g_renderScale = (int)clampf(iniF("render_scale_pct", 100.0f), 50.0f, 150.0f);
@@ -1785,6 +1953,8 @@ static bool patchCameraBlock(float *f, int eye, bool patchCamPos) {
 // from the eye, so the surface landed at the wrong depth and vanished behind the ground. Only for those pipelines the fragment
 // camera block is rebased onto the eye: camWorld += eye offset and viewProj takes positions relative to the eye. Everything
 // else keeps the game camera as its origin (the game draws much of the world relative to it).
+static float g_vwOff[2][3], g_vwVe[2][9], g_vwEyeP[2][3], g_vwEyeQ[2][4];  // v0.10.0: per eye: game camera -> eye (world axes), view rotation, headset pose
+static unsigned long long g_vwFrame[2] = {~0ull, ~0ull};
 static float g_eyeOffW[2][3];                        // world offset of each eye from the game camera (0 where camWorld is already moved)
 static std::vector<float> g_fragCam[2];              // the patched camera block last pushed to fragment slot 0, per eye
 static std::unordered_set<SDL_GPUShader *> g_waterFs;
@@ -2022,6 +2192,7 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
             int nU = 0;
             cfOk = g_refLost == 0 && cabNowSolve(cfR, cfG, nU);
             if (cfOk) g_cfHit++; else g_cfMiss++;
+            if (cfOk) { memcpy(g_cabNowR, cfR, sizeof g_cabNowR); memcpy(g_cabNowG, cfG, sizeof g_cabNowG); g_cabNowF = g_frame; }
             static int nLog = 0;
             if ((g_cfHit + g_cfMiss) % 900 == 0 && nLog < 40) {
                 nLog++;
@@ -2062,6 +2233,11 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
             m3mul(tkR, Rrt, Rt2);  // the game camera this cab implies (head coupling removed)
             tkOk = matAngle(Rt2, Rcb0) < 0.035f;  // within 2 deg of the carried pose, else something is off: keep the carried pose
             if (tkOk) memcpy(Rcb, Rt2, sizeof Rt2);
+            if (tkOk && g_cabNowF != g_frame) {  // v0.10.1: the predicted cab for this frame (its rows are not uploaded yet)
+                memcpy(g_cabNowR, tkR, sizeof g_cabNowR);
+                for (int i = 0; i < 3; i++) g_cabNowG[i] = -(tkR[i * 3] * pos[0] + tkR[i * 3 + 1] * pos[1] + tkR[i * 3 + 2] * pos[2]);
+                g_cabNowF = g_frame;
+            }
             {
                 static int nBad = 0;
                 static unsigned long long lastBad = 0;
@@ -2274,6 +2450,15 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
         }
         if (patchCamPos) f[64 + i] += acc;
         if (!patchCamPos) g_eyeOffW[eye & 1][i] = acc;  // depthless passes (post) move camWorld themselves and draw no water
+        g_vwOff[eye & 1][i] = acc;  // v0.10.0: for placing things in the game world on compositor layers
+    }
+    {   // v0.10.0: this eye's view and the headset pose it was rendered for (world <-> headset for the music player in the cab)
+        const int e = eye & 1;
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) g_vwVe[e][i * 3 + j] = Ve[i][j];
+        const vrxr::Eye &xe = vrxr::eye(e);
+        memcpy(g_vwEyeP[e], xe.p, sizeof g_vwEyeP[e]);
+        memcpy(g_vwEyeQ[e], xe.q, sizeof g_vwEyeQ[e]);
+        g_vwFrame[e] = g_frame;
     }
     memcpy(f, M, sizeof M);                                                         // view-projection
     for (int i = 0; i < 3; i++)
@@ -2518,7 +2703,7 @@ static bool patchPartBlockXR(float *f) {
         }
     }
     if (pb) pb->used = g_frame;
-    if (pb && g_xrOk && g_xrFrameValid && g_eye == 0) partFeed(*pb);
+    if (pb && ((g_xrOk && g_xrFrameValid) || observeOnly()) && g_eye == 0) partFeed(*pb);
     memcpy(f, g_Mnew, 16 * sizeof(float));
     return true;
 }
@@ -2807,6 +2992,27 @@ static void fpCommit() {
 }
 
 static const void *maybePatch(SDL_GPUCommandBuffer *cmd, const void *data, Uint32 len, float *buf, int stage, Uint32 slot = 99) {
+    if (observeOnly()) {  // flat edition / flat mode: read the camera, part and draw blocks as in VR (vehicle, cab parts), hand the game its own data
+        if (!data || stage != 0 && !isCamLen(len)) return data;
+        if (!isCamLen(len) && len != 240 && len != 80) return data;
+        auto it = g_cmd.find(cmd);
+        if (it == g_cmd.end() || it->second.curPass < 0 || it->second.curPass >= (int)g_passes.size()) return data;
+        const PassRec &pass = g_passes[it->second.curPass];
+        if (!passIsSceneSized(pass)) return data;
+        memcpy(buf, data, len);
+        if (len == 240) {
+            if (pass.hasDepth) labSample(buf);
+            if (slot == 0) { g_fpSkip = false; g_fpLast240[0] = buf[28]; g_fpLast240[1] = buf[29]; g_fpLast240[2] = buf[30]; }
+        } else if (len == 80) patchPartBlockXR(buf);
+        else {  // no head coupling on the monitor: read the camera as the game turned it (VR flat mode keeps its coupling state for the way back)
+            const float ia[2] = {g_cplIa[0], g_cplIa[1]};
+            g_cplIa[0] = g_cplIa[1] = 0.0f;
+            camLenSeen(buf, len);
+            patchCameraBlockXR(buf, 0, !pass.hasDepth);
+            g_cplIa[0] = ia[0]; g_cplIa[1] = ia[1];
+        }
+        return data;
+    }
     if (!g_stereo || !data || !g_eyeTex[0] || (!isCamLen(len) && len != 240 && !(len == 80 && stage == 0))) return data;
     auto it = g_cmd.find(cmd);
     if (it == g_cmd.end() || it->second.curPass < 0 || it->second.curPass >= (int)g_passes.size()) return data;
@@ -2921,8 +3127,45 @@ struct PanelHit { float x0, y0, x1, y1; int kind; int a; };  // kind: 0 tab, 1 r
 static std::vector<PanelHit> g_panelHits;
 static float g_mcx = 390.0f, g_mcy = 350.0f;
 static int g_mcClick = 0, g_mcWheel = 0;
+// v0.9.99: which binding / key a row of the Bindings and Buttons tabs is for
+static int btnRowBind(int id) {  // button rows -> g_bind index
+    if (id >= 45 && id <= 48) return id - 45;
+    if (id == 65) return 4;
+    if (id == 69) return 5;
+    if (id == 108) return 6;
+    if (id >= 138 && id <= 142) return id - 131;  // music: 7-11
+    return -1;
+}
+static int holdRowBind(int id) {  // hold time rows -> g_bind index
+    if (id >= 49 && id <= 52) return id - 49;
+    if (id == 66) return 4;
+    if (id == 109) return 6;
+    return -1;
+}
+static int *keyRowPtr(int id) {  // key rows -> the key
+    switch (id) {
+        case 10: return &g_keyRecenter;
+        case 12: return &g_keyFp;
+        case 29: return &g_keyPanel;
+        case 44: return &g_keyMouseBlk;
+        case 78: return &g_keyShot;
+        case 107: return &g_keyFlat;
+        case 133: case 134: case 135: case 136: case 137: return &g_keyMus[id - 133];
+        default: return nullptr;
+    }
+}
+static const char *keyName(const int *k) {
+    if (k == &g_keyFp) return "first person";
+    if (k == &g_keyPanel) return "panel";
+    if (k == &g_keyMouseBlk) return "mouse block";
+    if (k == &g_keyShot) return "screenshot";
+    if (k == &g_keyFlat) return "VR / flat switch";
+    if (k >= g_keyMus && k < g_keyMus + 5) return kMusKeyName[k - g_keyMus];
+    return "recenter";
+}
 static bool rowAdjustable(int id) {
-    switch (id) { case 10: case 11: case 12: case 19: case 29: case 44: case 45: case 46: case 47: case 48: case 65: case 69: case 78: case 107: case 108: case 60: case 61: case 77: return false; default: return true; }
+    if (keyRowPtr(id) || btnRowBind(id) >= 0) return false;
+    switch (id) { case 11: case 19: case 60: case 61: case 77: case 121: case 122: case 123: case 127: case 128: case 132: return false; default: return true; }
 }
 static std::vector<unsigned char> g_panelPix;
 static HDC g_pdc = nullptr;
@@ -2933,15 +3176,15 @@ static bool g_panelDirty = true, g_rebind = false, g_keyPanelState = false;
 static int *g_rebindPtr = nullptr;
 static int g_panelSel = 0;  // row within the current tab
 static int g_panelTab = 0;
-static const int NTAB = 10;
-static int g_panelSelTab[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+static const int NTAB = 11;
+static int g_panelSelTab[NTAB] = {};
 static HFONT g_pfontS = nullptr, g_pfontBig = nullptr;
-static const char *TAB_NAMES[10] = {"View", "1st pers.", "Comfort", "UI/input", "SimHub", "FFB", "FFB fx", "Bindings", "Buttons", "Foveated"};
-static const int TAB_MAX = 16;  // v0.9.98: rows per tab (tabs with more rows than fit scroll)
-static int g_panelScroll[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // first row shown, per tab
+static const char *TAB_NAMES[NTAB] = {"View", "1st pers.", "Comfort", "UI/input", "SimHub", "FFB", "FFB fx", "Bindings", "Buttons", "Foveated", "Music"};
+static const int TAB_MAX = 24;  // v0.9.98: rows per tab (tabs with more rows than fit scroll)
+static int g_panelScroll[NTAB] = {};  // first row shown, per tab
 static int g_panelVis = 99;        // rows that fit on the current tab (set when the panel is drawn)
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
-static const int TAB_ITEMS[10][TAB_MAX] = {
+static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 101, 2, 4, 13, 9, 26, 40, 62, 106, -1},         // pitch offset, eye height, world scale, both eyes, mirror, loading screen, render scale, headset projection
     {3, 14, 15, 16, 41, 80, 64, 103, -1, -1, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 72, 73, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, dynamic resolution on / minimum, steady game clock, performance overlay
@@ -2949,9 +3192,10 @@ static const int TAB_ITEMS[10][TAB_MAX] = {
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
     {81, 83, 82, 84, 89, 68, 87, 67, 88, -1, -1}, // force feedback on, third person, wheel device / strength, joystick device / strength, test pulse, debug overlay, status
     {100, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99}, // which device, then its per-effect strengths (wheel: the first 6)
-    {10, 29, 12, 44, 78, 107, -1, -1, -1, -1, -1},     // recenter key, panel key, first person key, mouse block key, screenshot key, VR / flat switch key
-    {45, 49, 46, 50, 47, 51, 48, 52, 65, 66, 69, 108, 109},  // button bindings and their hold times: VR menu, recenter, first person, mouse block, motion output on/off, bucket dump, VR / flat switch
+    {10, 29, 12, 44, 78, 107, 133, 134, 135, 136, 137, -1},  // recenter key, panel key, first person key, mouse block key, screenshot key, VR / flat switch key, music keys
+    {45, 49, 46, 50, 47, 51, 48, 52, 65, 66, 69, 108, 109, 138, 139, 140, 141, 142, -1},  // button bindings and their hold times: VR menu, recenter, first person, mouse block, motion output on/off, bucket dump, VR / flat switch; music buttons
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
+    {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
 };
 static int tabCount(int t) { int n = 0; while (n < TAB_MAX && TAB_ITEMS[t][n] > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
 static int panelCurItem() { return TAB_ITEMS[g_panelTab][g_panelSel]; }
@@ -2971,6 +3215,9 @@ static void ffbCycle(char *sel, size_t n, int d) {
     snprintf(sel, n, "%s", opt[cur].c_str());
 }
 static void applyRenderScale();
+static int musCabSlot();
+static bool musCabOk();
+static void musicPlaceStart();
 static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
     static const char *cur[] = {"Auto-hide", "Always", "Never"};
     static const char *mir[] = {"Off", "Current eye", "Side by side"};
@@ -2999,11 +3246,73 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 20: snprintf(name, ns, "Auto-recenter at start  [5]"); snprintf(val, vs, "%s", g_autoRecenter ? "On" : "Off"); break;
         case 21: snprintf(name, ns, "Auto-recenter countdown"); snprintf(val, vs, "%.0f s", g_arSecs); break;
         case 29: snprintf(name, ns, "VR panel key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyPanel) ? "press a key..." : vkDisplay(g_keyPanel).c_str()); break;
+        case 133: case 134: case 135: case 136: case 137: {
+            const int m = i - 133;
+            snprintf(name, ns, "%s key  [5 = rebind, 4 = clear]", kMusKeyName[m]);
+            snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyMus[m]) ? "press a key..." : vkDisplay(g_keyMus[m]).c_str());
+            break;
+        }
+        case 120: snprintf(name, ns, "Source"); snprintf(val, vs, "%s", g_musSource ? "Internet radio" : "Local music"); break;
+        case 121: case 127: case 128: {
+            const music::Info mi = g_musStarted ? music::info() : music::Info();
+            auto u8 = [](const std::wstring &w) { char b[200]; const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, b, sizeof b, nullptr, nullptr); if (n <= 0) b[0] = 0; b[sizeof b - 1] = 0; return std::string(b); };
+            if (i == 121) {
+                snprintf(name, ns, "Play / pause  [5]");
+                static const char *st[] = {"Stopped", "Playing", "Paused", "Connecting...", "Error"};
+                std::string what = mi.source == music::SRC_RADIO ? u8(mi.station) : u8(mi.title);
+                if (mi.source == music::SRC_RADIO && !mi.title.empty()) what = u8(mi.title);
+                if (!g_musStarted) what = "press 5 to start";
+                else if (mi.state == music::ST_ERROR) what = u8(mi.error);
+                if (what.size() > 34) { size_t k = 31; while (k > 0 && ((unsigned char)what[k] & 0xC0) == 0x80) k--; what = what.substr(0, k) + "..."; }
+                snprintf(val, vs, "%s%s%s", g_musStarted ? st[mi.state < 0 || mi.state > 4 ? 0 : mi.state] : "Off", what.empty() ? "" : ": ", what.c_str());
+            } else if (i == 127) {
+                snprintf(name, ns, "Music folder  [5 = rescan]");
+                std::wstring f = musicFolder();
+                while (!f.empty() && (f.back() == L'\\' || f.back() == L'/')) f.pop_back();
+                const size_t sl = f.find_last_of(L"\\/");
+                std::string v = u8(sl == std::wstring::npos ? f : f.substr(sl + 1));
+                if (g_musStarted && mi.source == music::SRC_LOCAL) { char c[32]; snprintf(c, sizeof c, " (%d files)", mi.count); v += c; }
+                snprintf(val, vs, "%s", v.c_str());
+            } else {
+                snprintf(name, ns, "Radio stations  [5 = reload]");
+                if (g_musStarted && mi.source == music::SRC_RADIO) snprintf(val, vs, "%d in radio.txt", mi.count); else snprintf(val, vs, "radio.txt");
+            }
+            break;
+        }
+        case 122: snprintf(name, ns, "Next track / station  [5]"); break;
+        case 143: { static const char *m[] = {"Off", "On changes", "Always"}; snprintf(name, ns, "Player in the cab"); snprintf(val, vs, "%s", m[g_musCab < 0 || g_musCab > 2 ? 0 : g_musCab]); break; }
+        case 132: {
+            snprintf(name, ns, "Place player in this cab  [5, 4 = clear]");
+            if (g_musPlaceSlot >= 0) snprintf(val, vs, "look at the spot...");
+            else if (!musCabOk()) snprintf(val, vs, "get in a vehicle first");
+            else if (g_musSpotCur >= 0) snprintf(val, vs, "cab %d of %d: placed", g_musSpotCur + 1, (int)g_musSpots.size());
+            else snprintf(val, vs, "not placed (%d cabs saved)", (int)g_musSpots.size());
+            break;
+        }
+        case 144:
+            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) { snprintf(name, ns, "Cab player size (this cab)"); snprintf(val, vs, "%.1f cm", g_musSpots[g_musSpotCur].W * 100.0f); }
+            else { snprintf(name, ns, "Cab player size (new spots)"); snprintf(val, vs, "%.0f cm", g_musCabW * 100.0f); }
+            break;
+        case 146: case 147: case 148: case 149: case 150: case 151: {  // v0.10.4: fine adjustment of this cab's spot, in the card's own axes
+            static const char *nm[] = {"Move left / right", "Move down / up", "Move away / nearer", "Turn left / right", "Tilt back / forward", "Roll left / right"};
+            snprintf(name, ns, "  %s", nm[i - 146]);
+            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) snprintf(val, vs, i <= 148 ? "4 / 6: 0.5 cm" : "4 / 6: 1 deg");
+            else snprintf(val, vs, "place it first");
+            break;
+        }
+        case 145: snprintf(name, ns, "Placing distance"); snprintf(val, vs, "%.0f cm", g_musPlaceD * 100.0f); break;
+        case 123: snprintf(name, ns, "Previous track / station  [5]"); break;
+        case 125: snprintf(name, ns, "Volume"); snprintf(val, vs, "%d %%", g_musVol); break;
+        case 126: snprintf(name, ns, "Shuffle  [5]"); snprintf(val, vs, "%s", g_musShuffle ? "On" : "Off"); break;
+        case 152: snprintf(name, ns, "Player opacity"); snprintf(val, vs, "%d %%", g_musAlpha); break;
+        case 129: snprintf(name, ns, "Player popup on changes  [5]"); snprintf(val, vs, "%s", g_musPopup ? "On" : "Off"); break;
+        case 130: snprintf(name, ns, "Popup time"); snprintf(val, vs, "%d s", g_musPopupS); break;
+        case 131: snprintf(name, ns, "Play music when the game starts  [5]"); snprintf(val, vs, "%s", g_musAutoplay ? "On" : "Off"); break;
         case 107: snprintf(name, ns, "VR / flat switch key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyFlat) ? "press a key..." : vkDisplay(g_keyFlat).c_str()); break;
         case 78: snprintf(name, ns, "Screenshot key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyShot) ? "press a key..." : vkDisplay(g_keyShot).c_str()); break;
         case 44: snprintf(name, ns, "Mouse block while driving key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyMouseBlk) ? "press a key..." : vkDisplay(g_keyMouseBlk).c_str()); break;
-        case 45: case 46: case 47: case 48: case 65: case 69: case 108: {
-            const int a = i == 108 ? 6 : (i == 69 ? 5 : (i == 65 ? 4 : i - 45));
+        case 45: case 46: case 47: case 48: case 65: case 69: case 108: case 138: case 139: case 140: case 141: case 142: {
+            const int a = btnRowBind(i);
             snprintf(name, ns, "%s button  [5 = set, 4 = clear]", kBindName[a]);
             if (g_padCap == a) snprintf(val, vs, a == 5 ? "press it / move the axis..." : "press a button...");
             else if (g_bind[a].ax > 0) {
@@ -3020,7 +3329,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             break;
         }
         case 49: case 50: case 51: case 52: case 66: case 109: {
-            const int a = i == 109 ? 6 : (i == 66 ? 4 : i - 49);
+            const int a = holdRowBind(i);
             snprintf(name, ns, "%s hold time", kBindName[a]);
             if (g_bind[a].hold <= 0.0f) snprintf(val, vs, "Instant");
             else snprintf(val, vs, "%.1f s", g_bind[a].hold);
@@ -3152,8 +3461,55 @@ static void panelAdjust(int i, int d) {
         case 27: g_cplAxes = 1 - g_cplAxes; break;
         case 41: g_posLock = (int)clampf((float)(g_posLock + 5 * d), 0.0f, 100.0f); break;
         case 80: g_rotLock = !g_rotLock; break;
-        case 45: case 46: case 47: case 48: case 65: case 69: case 108: if (d < 0) bindReset(i == 108 ? 6 : (i == 69 ? 5 : (i == 65 ? 4 : i - 45))); break;
-        case 49: case 50: case 51: case 52: case 66: case 109: { float &h = g_bind[i == 109 ? 6 : (i == 66 ? 4 : i - 49)].hold; h = clampf(std::round((h + 0.5f * d) * 2.0f) / 2.0f, 0.0f, 10.0f); break; }
+        case 45: case 46: case 47: case 48: case 65: case 69: case 108: case 138: case 139: case 140: case 141: case 142: if (d < 0) bindReset(btnRowBind(i)); break;
+        case 49: case 50: case 51: case 52: case 66: case 109: { float &h = g_bind[holdRowBind(i)].hold; h = clampf(std::round((h + 0.5f * d) * 2.0f) / 2.0f, 0.0f, 10.0f); break; }
+        case 133: case 134: case 135: case 136: case 137: if (d < 0) { g_keyMus[i - 133] = 0; logf("key %s cleared", kMusKeyName[i - 133]); } break;
+        case 120: musicCmd(3); break;
+        case 125: g_musVol = (int)clampf((float)(g_musVol + 5 * d), 0.0f, 100.0f); musicEnsure(); music::setVolume(g_musVol); musicShow(); break;
+        case 126: g_musShuffle = !g_musShuffle; if (g_musStarted) music::setShuffle(g_musShuffle); break;
+        case 129: g_musPopup = !g_musPopup; break;
+        case 152: g_musAlpha = (int)clampf((float)(g_musAlpha + 5 * d), 10.0f, 100.0f); break;
+        case 143: g_musCab = (g_musCab + 3 + d) % 3; break;
+        case 144:
+            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) {
+                float &w = g_musSpots[g_musSpotCur].W;
+                w = clampf(std::round(w * 200.0f + d) / 200.0f, 0.04f, 0.60f);
+                saveSettings();
+            } else g_musCabW = clampf(std::round(g_musCabW * 50.0f + d) / 50.0f, 0.08f, 0.60f);
+            break;
+        case 146: case 147: case 148: case 149: case 150: case 151:
+            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) {
+                MusSpot &sp = g_musSpots[g_musSpotCur];
+                float Rl[9];
+                quatToMat(sp.Q, Rl);  // card -> cab axes: card x right, y up, z out of its face (towards you)
+                if (i <= 148) {
+                    const int ax = i - 146;
+                    const float st = 0.005f * g_xrScale * (float)d;  // 0.5 cm in game units
+                    for (int k = 0; k < 3; k++) sp.A[k] += Rl[k * 3 + ax] * st;
+                } else {
+                    const int ax = i == 149 ? 1 : (i == 150 ? 0 : 2);  // turn about the card's up axis, tilt about its right axis, roll about its face normal
+                    const float ang = (i == 149 ? -1.0f : 1.0f) * 0.0174533f * (float)d, s2 = std::sin(ang * 0.5f);
+                    float dq[4] = {0, 0, 0, std::cos(ang * 0.5f)}, nq[4];
+                    dq[ax] = s2;
+                    quatMul(sp.Q, dq, nq);
+                    quatNormalize(nq);
+                    memcpy(sp.Q, nq, sizeof nq);
+                }
+                g_musMatchNeed = true;  // the offset from the cab reference part is worked out again
+                saveSettings();
+            }
+            break;
+        case 145: g_musPlaceD = clampf(std::round(g_musPlaceD * 20.0f + d) / 20.0f, 0.25f, 1.50f); break;
+        case 132:
+            if (d < 0 && g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) {
+                logf("music: cab %d spot cleared", g_musSpotCur + 1);
+                g_musSpots.erase(g_musSpots.begin() + g_musSpotCur);
+                g_musSpotCur = -1;
+                saveSettings();
+            }
+            break;
+        case 130: g_musPopupS = (int)clampf((float)(g_musPopupS + d), 1.0f, 30.0f); break;
+        case 131: g_musAutoplay = !g_musAutoplay; break;
         case 40: g_renderScale = (int)clampf((float)(g_renderScale + 5 * d), 50.0f, 150.0f); break;
         case 62: g_matchFov = !g_matchFov; break;
         case 70: g_vigMode = (g_vigMode + 3 + d) % 3; break;
@@ -3180,16 +3536,27 @@ static void panelAdjust(int i, int d) {
     g_panelDirty = true;
 }
 static void panelAction(int i) {
-    if ((i >= 45 && i <= 48) || i == 65 || i == 69 || i == 108) {
-        g_padCap = i == 108 ? 6 : (i == 69 ? 5 : (i == 65 ? 4 : i - 45));
+    if (btnRowBind(i) >= 0) {
+        g_padCap = btnRowBind(i);
         g_padCapT0 = GetTickCount64();
         g_padCapArmed = false;
-    } else if (i == 10 || i == 12 || i == 29 || i == 44 || i == 78 || i == 107) {
-        g_rebindPtr = (i == 10) ? &g_keyRecenter : (i == 12 ? &g_keyFp : (i == 44 ? &g_keyMouseBlk : (i == 78 ? &g_keyShot : (i == 107 ? &g_keyFlat : &g_keyPanel))));
+    } else if (keyRowPtr(i)) {
+        g_rebindPtr = keyRowPtr(i);
         g_rebind = true;
         for (int k = 1; k < 255; k++) g_rbHeld[k] = (GetAsyncKeyState(k) & 0x8000) != 0;
     } else if (i == 11) g_recenter = true;
     else if (i == 13) g_dualSetting = !g_dualSetting;
+    else if (i == 120) musicCmd(3);
+    else if (i == 121) musicCmd(0);
+    else if (i == 122) musicCmd(1);
+    else if (i == 123) musicCmd(2);
+    else if (i == 126) { g_musShuffle = !g_musShuffle; if (g_musStarted) music::setShuffle(g_musShuffle); }
+    else if (i == 127) { if (g_musStarted) music::rescan(musicFolder()); else musicEnsure(); }
+    else if (i == 128) { if (g_musStarted) music::reloadStations(); else musicEnsure(); }
+    else if (i == 129) g_musPopup = !g_musPopup;
+    else if (i == 132) musicPlaceStart();
+    else if (i == 143) g_musCab = (g_musCab + 1) % 3;
+    else if (i == 131) g_musAutoplay = !g_musAutoplay;
     else if (i == 106) { if (g_xrOk) { g_flatReq = true; logf("flat mode: on requested (VR menu)"); } }
     else if (i == 3) g_fpOn = !g_fpOn;
     else if (i == 17) g_couple = !g_couple;
@@ -3228,7 +3595,13 @@ static void panelAction(int i) {
 // Paper-and-stationery look to match the game's own menus (cream sheets, ink rules, red stamps), drawn with GDI+.
 static ULONG_PTR g_gdipTok = 0;
 static float g_arFrac = 1.0f;
-static std::wstring wide(const char *s) { std::wstring w; while (*s) w.push_back((wchar_t)(unsigned char)*s++); return w; }
+static std::wstring wide(const char *s) {  // v0.9.99: UTF-8 when the text is valid UTF-8 (song titles), else Latin-1
+    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, nullptr, 0);
+    if (n > 1) { std::wstring w((size_t)n, L'\0'); MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, &w[0], n); w.resize((size_t)n - 1); return w; }
+    std::wstring w;
+    while (*s) w.push_back((wchar_t)(unsigned char)*s++);
+    return w;
+}
 
 static void ensureGdip() {
     static std::mutex m;
@@ -3528,9 +3901,10 @@ static void drawPanel() {
                 g.FillPath(&metal, &cp);
                 g.FillRectangle(&slot, 340.0f, 24.0f, 88.0f, 9.0f);
             }
-            Font &fTitle = F(false, 40, true), &fSmall = F(false, 16, true), &fTab = F(false, 12, true);
+            Font &fTitle = F(false, 40, true), &fSmall = F(false, 16, true), &fTab = F(false, NTAB > 10 ? 11 : 12, true);
             text(L"VR OPTIONS", fTitle, cInk, 48, 58, 420, StringAlignmentNear);
             text(L"DIRT TOWN", fSmall, cGrey, 500, 84, 232, StringAlignmentFar);
+            text(g_menuDrag ? L"MOVING..." : L"DRAG TITLE: MOVE   RIGHT CLICK: CENTRE", F(false, 11, true), g_menuDrag ? cRed : cGrey, 300, 62, 432, StringAlignmentFar);
             g.FillRectangle(&ink, 48.0f, 116.0f, 684.0f, 4.0f);
             g_panelHits.clear();
             auto mcIn = [&](float x0, float y0, float x1, float y1) { return g_mcx >= x0 && g_mcx <= x1 && g_mcy >= y0 && g_mcy <= y1; };
@@ -3539,7 +3913,7 @@ static void drawPanel() {
                 for (char &ch : up) ch = (char)toupper((unsigned char)ch);
                 const float w = 684.0f / (float)NTAB, x0 = 48.0f + t * w;
                 g_panelHits.push_back({x0, 134.0f, x0 + w, 182.0f, 0, t});
-                if (t == g_panelTab) stamp(x0 + w / 2, 156, w - 4, 40, -2.0f, wide(up.c_str()), 13);
+                if (t == g_panelTab) stamp(x0 + w / 2, 156, w - 4, 40, -2.0f, wide(up.c_str()), NTAB > 10 ? 12 : 13);
                 else text(wide(up.c_str()), fTab, cGrey, x0, 144, w, StringAlignmentCenter);
             }
             Font &fLab = F(false, 24, false), &fLabSel = F(false, 24, true), &fVal = F(true, 22, true), &fHint = F(true, 14, true);
@@ -3605,7 +3979,7 @@ static void drawPanel() {
                     text(L"PRESS 5", fHint, cPaper, 620, y + 6, 108, StringAlignmentCenter);
                     g_panelHits.push_back({620.0f, y - 1.0f, 728.0f, y + 29.0f, 4, row});
                     valStart = 610;
-                } else if (id == 10 || id == 12 || id == 29 || id == 44 || id == 78 || id == 107) {  // key cap
+                } else if (keyRowPtr(id)) {  // key cap
                     const std::wstring kv = wide(val);
                     const float w = textW(kv, fVal) + 26;
                     GraphicsPath bp;
@@ -3640,7 +4014,7 @@ static void drawPanel() {
                         arrowBtn(rx, false, 3);
                         valStart = lx - 4;
                     }
-                    if (id == 40 || (id >= 45 && id <= 48) || id == 65 || id == 69 || id == 108) g_panelHits.push_back({id == 40 ? rx1 - tw - 6.0f : 380.0f, y - 3.0f, id == 40 ? rx1 + 2.0f : 736.0f, y + 31.0f, 4, row});
+                    if (id == 40 || btnRowBind(id) >= 0 || id == 121 || id == 127 || id == 128 || id == 132) g_panelHits.push_back({id == 40 ? rx1 - tw - 6.0f : 380.0f, y - 3.0f, id == 40 ? rx1 + 2.0f : 736.0f, y + 31.0f, 4, row});
                 }
                 Pen dots(cDot, 1.6f);
                 dots.SetDashStyle(DashStyleDot);
@@ -3959,6 +4333,158 @@ static void drawHud(double P, std::vector<unsigned char> &out) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------
+// Music player popup (v0.9.99): a card under the view with the track / station, progress and volume. Drawn on its own thread
+// like the performance overlay; shown for a few seconds when something changes, or until hidden with the show-player key.
+// ---------------------------------------------------------------------------------------------------------------------------
+static const int MUS_W = 640, MUS_H = 196;
+static std::atomic<bool> g_musVisible{false};
+static bool g_musThreadOn = false;
+static std::mutex g_musMx;
+static std::vector<unsigned char> g_musPix, g_musNext;
+static bool g_musNew = false;
+static std::wstring musTime(double s) {
+    wchar_t b[32];
+    const long t = (long)(s < 0 ? 0 : s);
+    if (t >= 3600) swprintf(b, 32, L"%ld:%02ld:%02ld", t / 3600, (t / 60) % 60, t % 60);
+    else swprintf(b, 32, L"%ld:%02ld", t / 60, t % 60);
+    return b;
+}
+static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
+    using namespace Gdiplus;
+    Bitmap bmp(MUS_W, MUS_H, PixelFormat32bppARGB);
+    {
+        Graphics g(&bmp);
+        g.Clear(Color(0, 0, 0, 0));
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+        FontFamily fh(L"Bahnschrift"), fs(L"Segoe UI");
+        FontFamily *ff = fh.IsAvailable() ? &fh : &fs;
+        Font fTitle(ff, 34.0f, FontStyleBold, UnitPixel), fSub(ff, 22.0f, FontStyleRegular, UnitPixel), fSm(ff, 16.0f, FontStyleBold, UnitPixel);
+        const Color cTxt(255, 240, 234, 216), cDim(255, 160, 154, 138), cGood(255, 96, 200, 104), cBad(255, 232, 76, 60), cWarn(255, 232, 180, 64),
+            cAcc(255, 214, 64, 46);
+        auto text = [&](const std::wstring &t, const Font &f, const Color &c, float x, float y, float w, StringAlignment al) {
+            StringFormat sf(StringFormatFlagsNoWrap);
+            sf.SetAlignment(al);
+            sf.SetTrimming(StringTrimmingEllipsisCharacter);
+            SolidBrush br(c);
+            g.DrawString(t.c_str(), -1, &f, RectF(x, y, w, f.GetHeight(&g) + 6.0f), &sf, &br);
+        };
+        {   // card with a red edge on the left
+            GraphicsPath gp;
+            const float r = 16.0f, w = (float)MUS_W - 2, h = (float)MUS_H - 2;
+            gp.AddArc(1.0f, 1.0f, 2 * r, 2 * r, 180, 90);
+            gp.AddArc(1.0f + w - 2 * r, 1.0f, 2 * r, 2 * r, 270, 90);
+            gp.AddArc(1.0f + w - 2 * r, 1.0f + h - 2 * r, 2 * r, 2 * r, 0, 90);
+            gp.AddArc(1.0f, 1.0f + h - 2 * r, 2 * r, 2 * r, 90, 90);
+            gp.CloseFigure();
+            SolidBrush bg(Color(255, 14, 16, 14));  // v0.10.6: solid; "Player opacity" makes it see-through
+            g.FillPath(&bg, &gp);
+            g.SetClip(&gp);
+            SolidBrush edge(cAcc);
+            g.FillRectangle(&edge, 0.0f, 0.0f, 8.0f, (float)MUS_H);
+            g.ResetClip();
+        }
+        const bool radio = mi.source == music::SRC_RADIO;
+        wchar_t s[160];
+        // line 1: source, position in the list / station, state
+        if (radio) swprintf(s, 160, L"INTERNET RADIO  \x00B7  %d / %d", mi.index + 1, mi.count);
+        else if (mi.count > 0) swprintf(s, 160, L"LOCAL MUSIC  \x00B7  %d / %d%ls", mi.index + 1, mi.count, mi.shuffle ? L"  \x00B7  SHUFFLE" : L"");
+        else swprintf(s, 160, L"LOCAL MUSIC");
+        text(s, fSm, cDim, 26, 14, 420, StringAlignmentNear);
+        static const wchar_t *stName[] = {L"STOPPED", L"\x25B6  PLAYING", L"\x275A\x275A  PAUSED", L"CONNECTING...", L"ERROR"};
+        const int st = mi.state < 0 || mi.state > 4 ? 0 : mi.state;
+        const Color stCol[] = {cDim, cGood, cWarn, cWarn, cBad};
+        if (const int ps = g_musPlaceSec.load()) {  // v0.10.0: placing in the cab
+            swprintf(s, 160, L"PLACING IN THE CAB  %d", ps);
+            text(s, fSm, cWarn, MUS_W - 330.0f, 14, 306, StringAlignmentFar);
+        } else text(stName[st], fSm, stCol[st], MUS_W - 230.0f, 14, 206, StringAlignmentFar);
+        // lines 2-3: title and artist / album, or for radio the song ("Artist - Title" in the stream) and the station
+        std::wstring title = mi.title, sub;
+        if (radio) {
+            const size_t dash = title.find(L" - ");
+            std::wstring artist;
+            if (dash != std::wstring::npos) { artist = title.substr(0, dash); title = title.substr(dash + 3); }
+            if (title.empty()) title = mi.station;
+            sub = artist.empty() ? mi.station : artist + L"  \x00B7  " + mi.station;
+            if (title == mi.station && artist.empty()) sub.clear();
+        } else {
+            sub = mi.artist;
+            if (!mi.album.empty()) sub += (sub.empty() ? L"" : L"  \x00B7  ") + mi.album;
+        }
+        if (title.empty()) title = radio ? L"No station" : L"No track";
+        text(title, fTitle, cTxt, 24, 38, MUS_W - 48.0f, StringAlignmentNear);
+        if (st == music::ST_ERROR && !mi.error.empty()) text(mi.error, fSub, cBad, 26, 86, MUS_W - 52.0f, StringAlignmentNear);
+        else text(sub, fSub, cDim, 26, 86, MUS_W - 52.0f, StringAlignmentNear);
+        // line 4: progress (local) or LIVE and the listening time (radio)
+        const float bx = 26.0f, by = 134.0f, bw = 440.0f;
+        SolidBrush back(Color(255, 58, 58, 52)), fill(cAcc);
+        if (radio && st != music::ST_ERROR) {
+            GraphicsPath lp;
+            const float lx = bx, lw = 58.0f;
+            lp.AddRectangle(RectF(lx, by - 9.0f, lw, 24.0f));
+            SolidBrush live(st == music::ST_PLAYING ? cAcc : Color(255, 90, 88, 80));
+            g.FillPath(&live, &lp);
+            text(L"LIVE", fSm, cTxt, lx, by - 7.0f, lw, StringAlignmentCenter);
+            if (st == music::ST_PLAYING) text(musTime(mi.pos), fSm, cDim, lx + lw + 12.0f, by - 7.0f, 200, StringAlignmentNear);
+        } else if (!radio) {
+            g.FillRectangle(&back, bx, by, bw, 8.0f);
+            const float f = mi.dur > 0.0 ? (float)std::fmin(1.0, mi.pos / mi.dur) : 0.0f;
+            g.FillRectangle(&fill, bx, by, bw * f, 8.0f);
+            const std::wstring tt = musTime(mi.pos) + (mi.dur > 0.0 ? L" / " + musTime(mi.dur) : L"");
+            text(tt, fSm, cDim, bx + bw + 8.0f, by - 7.0f, MUS_W - (bx + bw + 8.0f) - 24.0f, StringAlignmentFar);
+        }
+        // line 5: volume
+        text(L"VOLUME", fSm, cDim, 26, 160, 90, StringAlignmentNear);
+        g.FillRectangle(&back, 108.0f, 167.0f, 180.0f, 6.0f);
+        SolidBrush vf(cTxt);
+        g.FillRectangle(&vf, 108.0f, 167.0f, 1.8f * (float)mi.volume, 6.0f);
+        swprintf(s, 160, L"%d %%", mi.volume);
+        text(s, fSm, cDim, 296, 160, 80, StringAlignmentNear);
+    }
+    out.resize((size_t)MUS_W * MUS_H * 4);
+    BitmapData bd;
+    Rect rc(0, 0, MUS_W, MUS_H);
+    if (bmp.LockBits(&rc, ImageLockModeRead, PixelFormat32bppARGB, &bd) == Ok) {
+        for (int y = 0; y < MUS_H; y++) {
+            const unsigned char *src = (const unsigned char *)bd.Scan0 + (size_t)y * bd.Stride;
+            unsigned char *dst = out.data() + (size_t)y * MUS_W * 4;
+            for (int x = 0; x < MUS_W; x++) {
+                dst[4 * x + 0] = src[4 * x + 2];
+                dst[4 * x + 1] = src[4 * x + 1];
+                dst[4 * x + 2] = src[4 * x + 0];
+                dst[4 * x + 3] = src[4 * x + 3];
+            }
+        }
+        bmp.UnlockBits(&bd);
+    }
+}
+static DWORD WINAPI musThread(void *) {
+    std::vector<unsigned char> img;
+    for (;;) {
+        if (!g_musVisible) { Sleep(50); continue; }
+        drawMusic(music::info(), img);
+        if (g_musAlpha < 100) {  // straight (unpremultiplied) alpha: scale the alpha byte only
+            const unsigned a = (unsigned)(g_musAlpha * 256 / 100);
+            for (size_t i = 3; i < img.size(); i += 4) img[i] = (unsigned char)((img[i] * a) >> 8);
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_musMx);
+            g_musNext.swap(img);
+            g_musNew = true;
+        }
+        Sleep(150);
+    }
+}
+// Game thread, once per headset frame: whether the popup shows (a change in the player shows it for the popup time).
+static bool musicPopupWanted() {
+    if (!g_musStarted) return false;
+    const music::Info mi = music::info();
+    if (mi.source == music::SRC_RADIO && mi.index >= 0) g_musLastStation = mi.index;
+    if (mi.change != g_musSeen) { g_musSeen = mi.change; musicShow(); }
+    return !g_panelOpen && (g_musPinned || GetTickCount64() < g_musShowUntil);
+}
+
 static void panelKeys() {
     {   // Shift + the physical key left of "1" (tilde on US layouts, section sign on Finnish): dump the eye images for the log
         const int vk = (int)MapVirtualKeyW(0x29, MAPVK_VSC_TO_VK_EX);
@@ -3975,6 +4501,12 @@ static void panelKeys() {
         g_mouseBlock = !g_mouseBlock;
         logf("mouse motion block: %s (key)", g_mouseBlock ? "ON" : "OFF");
     }
+    {   // v0.9.99: music player keys (work in VR and flat); autoplay starts the player with the first frame
+        static bool once = false;
+        if (!once) { once = true; if (g_musAutoplay) musicEnsure(); }
+        for (int m = 0; m < 5; m++)
+            if (g_keyMus[m] && !g_rebind && keyEdge(g_keyMus[m], g_keyMusState[m])) { logf("music: key %s", kMusKeyName[m]); musicCmd(m); g_panelDirty = true; }
+    }
     const bool panelEdge = g_keyPanel && keyEdge(g_keyPanel, g_keyPanelState) && !g_rebind;
     if (panelEdge && g_flat) {
         g_flatReq = false;  // flat mode: the VR menu key returns to VR (the menu is only shown in the headset)
@@ -3989,7 +4521,9 @@ static void panelKeys() {
             if (k == VK_LBUTTON || k == VK_RBUTTON || k == VK_MBUTTON || k == VK_XBUTTON1 || k == VK_XBUTTON2) continue;
             const bool d = (GetAsyncKeyState(k) & 0x8000) != 0;
             if (d && !g_rbHeld[k]) {
-                if (k != VK_ESCAPE && g_rebindPtr) { *g_rebindPtr = k; logf("key %s -> %s", g_rebindPtr == &g_keyFp ? "first person" : (g_rebindPtr == &g_keyPanel ? "panel" : (g_rebindPtr == &g_keyMouseBlk ? "mouse block" : (g_rebindPtr == &g_keyShot ? "screenshot" : (g_rebindPtr == &g_keyFlat ? "VR / flat switch" : "recenter")))), vkToText(k).c_str()); }
+                const bool musKey = g_rebindPtr >= g_keyMus && g_rebindPtr < g_keyMus + 5;
+                if (k == VK_BACK && musKey) { *g_rebindPtr = 0; logf("key %s cleared", keyName(g_rebindPtr)); }  // music keys may be left unbound
+                else if (k != VK_ESCAPE && g_rebindPtr) { *g_rebindPtr = k; logf("key %s -> %s", keyName(g_rebindPtr), vkToText(k).c_str()); }
                 g_rebind = false;
                 g_panelDirty = true;
                 break;
@@ -4064,7 +4598,7 @@ static void panelKeys() {
     if (keyRep(VK_NUMPAD4)) panelAdjust(panelCurItem(), -1);
     if (keyRep(VK_NUMPAD6)) panelAdjust(panelCurItem(), +1);
     { static bool k5 = false; if (keyEdge(VK_NUMPAD5, k5)) panelAction(panelCurItem()); }
-    if (g_frame % 45 == 0 || (g_panelOpen && (g_panelTab == 4 || g_panelTab == 5 || g_panelTab == 6) && g_frame % 6 == 0)) g_panelDirty = true;  // live stats
+    if (g_frame % 45 == 0 || (g_panelOpen && (g_panelTab == 4 || g_panelTab == 5 || g_panelTab == 6 || g_panelTab == 10) && g_frame % 6 == 0)) g_panelDirty = true;  // live stats
 }
 
 // ---------------------------------------------------------------------------
@@ -4131,6 +4665,7 @@ static void fireBind(int a) {
         case 1: g_recenter = true; g_arDone = true; g_panelDirty = true; logf("recenter (button binding)"); break;
         case 2: g_fpOn = !g_fpOn; g_panelDirty = true; logf("first person on foot: %s (button binding)", g_fpOn ? "ON" : "OFF"); break;
         case 3: g_mouseBlock = !g_mouseBlock; g_panelDirty = true; logf("mouse motion block: %s (button binding)", g_mouseBlock ? "ON" : "OFF"); break;
+        case 7: case 8: case 9: case 10: case 11: logf("music: %s (button binding)", kBindName[a]); musicCmd(a - 7); g_panelDirty = true; break;
         case 6: if (g_xrOk) { g_flatReq = !g_flat; logf("flat mode: %s requested (button binding)", g_flatReq ? "on" : "off"); } break;
         default: g_simOn = !g_simOn; g_panelDirty = true; saveSettings(); logf("SimHub motion output: %s (button binding)", g_simOn ? "ON" : "OFF"); break;
     }
@@ -4553,10 +5088,11 @@ static void endFrame() {
     if (down && !g_f9Down) g_traceNext = true;
     g_f9Down = down;
 
-    if (g_xrOk) {  // v0.9.97: VR <-> flat on the monitor (v0.9.98: rebindable key, default F10)
+    if (g_flatOnly) {
+    } else if (g_xrOk) {  // v0.9.97: VR <-> flat on the monitor (v0.9.98: rebindable key, default F10)
         if (g_keyFlat && !g_rebind && keyEdge(g_keyFlat, g_keyFlatState)) { g_flatReq = !g_flat; logf("flat mode: %s requested (key %s)", g_flatReq ? "on" : "off", vkToText(g_keyFlat).c_str()); }
     } else if (keyEdge(VK_F10, g_keyF10)) { g_stereo = !g_stereo; logf("stereo %s", g_stereo ? "ON" : "OFF"); }  // no headset: side-by-side preview on/off
-    if (keyEdge(VK_F11, g_keyF11)) { g_swapEyes = !g_swapEyes; logf("eyes swapped=%d", (int)g_swapEyes); }
+    if (!g_flatOnly && keyEdge(VK_F11, g_keyF11)) { g_swapEyes = !g_swapEyes; logf("eyes swapped=%d", (int)g_swapEyes); }
     // Hold PgUp/PgDn: eye separation grows/shrinks about 2x per second (from 64 mm up to several metres).
     // F8: jump between 64 mm / 1 m / 3 m (1 m and 3 m make the left/right difference unmistakable). F12: 64 mm.
     {
@@ -4577,7 +5113,7 @@ static void endFrame() {
         if ((up || dn) && (g_frame % 20 == 0)) logf("ipd=%.1fmm", g_ipd * 1000.0f);
         }
     }
-    g_eye = (int)((g_frame & 1) ^ (g_swapEyes ? 1 : 0));  // eye for the frame that starts now
+    g_eye = observeOnly() ? 0 : (int)((g_frame & 1) ^ (g_swapEyes ? 1 : 0));  // eye for the frame that starts now
     g_collect = g_tracing || (g_frame + 1) <= 60 || (g_diag && (g_frame + 1) % 300 == 0);
 }
 
@@ -5686,6 +6222,281 @@ static void placeInHeadFrame(float x, float y, float z, float out[3]) {  // rece
     for (int i = 0; i < 3; i++) out[i] = g_pref[i] + R[3 * i] * x + R[3 * i + 1] * y + R[3 * i + 2] * z;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------
+// v0.10.0: the music player in the cab. A world point P is drawn by the game for eye e at view-space Ve * (P - camera - off[e]);
+// the game's view axes are OpenXR's (x right, y up, -z ahead) and one game unit is 1 / world scale metres, so the same point in
+// the headset's space is eyeP + rot(eyeQ) * that / scale. Cab points are kept relative to the game camera (cab part offset + cab
+// rotation, both measured by the cockpit lock), so they need no world position and do not lag while the vehicle drives.
+// ---------------------------------------------------------------------------------------------------------------------------
+static int musViewEye() {  // the eye whose view was built most recently (this or the last frame)
+    int best = -1;
+    for (int e = 0; e < 2; e++)
+        if (g_vwFrame[e] != ~0ull && g_frame - g_vwFrame[e] <= 2 && (best < 0 || g_vwFrame[e] > g_vwFrame[best])) best = e;
+    return best;
+}
+static bool musCabOk() { return g_inVeh && g_refTrkOk && g_refLost <= 8 && !g_flat; }
+static int musCabSlot() {  // which saved spot: the vehicle chosen by hand or detected; "other" once detection had 4 s
+    if (!g_inVeh) return -1;
+    const int v = g_vehSel > 0 ? g_vehSel - 1 : g_vehDet;
+    if (v >= 0 && v < kVehN) return v;
+    if (g_vehEnterT && GetTickCount64() - g_vehEnterT > 4000) return kVehN;
+    return -1;
+}
+// The cab for the frame being rendered: this frame's part rows, else the cockpit lock's prediction, else the last measurement
+// (v0.10.0 always used the last measurement: one frame old, and the game camera swings about its pivot as the head turns, so the
+// card shook against the cab).
+static void musCab(float R[9], float G[3]) {
+    if (g_cabNowF != ~0ull && g_frame - g_cabNowF <= 1) { memcpy(R, g_cabNowR, 36); memcpy(G, g_cabNowG, 12); }
+    else { memcpy(R, g_refTrk.R, 36); memcpy(G, g_refTrk.t, 12); }
+}
+static void camRelToXr(int e, const float Pr[3], float X[3]) {  // camera-relative world point -> headset LOCAL
+    float d[3], v[3], Rq[9];
+    for (int i = 0; i < 3; i++) d[i] = Pr[i] - g_vwOff[e][i];
+    for (int i = 0; i < 3; i++) v[i] = (g_vwVe[e][i * 3] * d[0] + g_vwVe[e][i * 3 + 1] * d[1] + g_vwVe[e][i * 3 + 2] * d[2]) / g_xrScale;
+    quatToMat(g_vwEyeQ[e], Rq);
+    for (int i = 0; i < 3; i++) X[i] = g_vwEyeP[e][i] + Rq[i * 3] * v[0] + Rq[i * 3 + 1] * v[1] + Rq[i * 3 + 2] * v[2];
+}
+static void xrToCamRel(int e, const float X[3], float Pr[3]) {  // headset LOCAL -> camera-relative world point
+    float d[3], v[3], Rq[9];
+    quatToMat(g_vwEyeQ[e], Rq);
+    for (int i = 0; i < 3; i++) d[i] = X[i] - g_vwEyeP[e][i];
+    for (int i = 0; i < 3; i++) v[i] = (Rq[i] * d[0] + Rq[3 + i] * d[1] + Rq[6 + i] * d[2]) * g_xrScale;
+    for (int i = 0; i < 3; i++) Pr[i] = g_vwOff[e][i] + g_vwVe[e][i] * v[0] + g_vwVe[e][3 + i] * v[1] + g_vwVe[e][6 + i] * v[2];
+}
+static void worldRotToXr(int e, const float Rw[9], float Rx[9]) {  // Rx = rot(eyeQ) * Ve * Rw
+    float Rq[9], t[9];
+    quatToMat(g_vwEyeQ[e], Rq);
+    m3mul(g_vwVe[e], Rw, t);
+    m3mul(Rq, t, Rx);
+}
+static void xrRotToWorld(int e, const float Rx[9], float Rw[9]) {  // Rw = Ve^T * rot(eyeQ)^T * Rx
+    float Rq[9], Rqt[9], Vt[9], t[9];
+    quatToMat(g_vwEyeQ[e], Rq);
+    m3tr(Rq, Rqt);
+    m3tr(g_vwVe[e], Vt);
+    m3mul(Rqt, Rx, t);
+    m3mul(Vt, t, Rw);
+}
+// v0.10.2: the cab's own parts near the camera (rows turned with the cab, within 2 m), as positions in the cab's axes from the
+// game camera. A cab model always has the same parts in the same places, so this list recognises it.
+static void musCabPoints(const float Rc[9], std::vector<float> &out) {
+    out.clear();
+    struct P { float d, p[3]; };
+    std::vector<P> v;
+    for (int b = 0; b < g_pbN; b++) {
+        const PartBuf &pb = g_pb[b];
+        if (pb.frame + 1 < g_frame) continue;
+        const size_t n = pb.rows.size() / 24;
+        for (size_t i = 0; i < n; i++) {
+            const float *r = &pb.rows[i * 24];
+            const float d = std::sqrt(r[3] * r[3] + r[7] * r[7] + r[11] * r[11]);
+            if (d > 2.0f) continue;
+            float l[3], Rr[9];
+            for (int j = 0; j < 3; j++) l[j] = std::sqrt(r[j] * r[j] + r[4 + j] * r[4 + j] + r[8 + j] * r[8 + j]);
+            if (l[0] < 0.05f || l[1] < 0.05f || l[2] < 0.05f) continue;  // unused row
+            for (int i2 = 0; i2 < 3; i2++) for (int j = 0; j < 3; j++) Rr[i2 * 3 + j] = r[4 * i2 + j] / l[j];
+            if (matAngle(Rr, Rc) > 0.05f) continue;  // turns against the cab (levers, wheels, the excavator's tracks)
+            P q;
+            q.d = d;
+            const float t[3] = {r[3], r[7], r[11]};
+            for (int k = 0; k < 3; k++) q.p[k] = Rc[k] * t[0] + Rc[3 + k] * t[1] + Rc[6 + k] * t[2];
+            bool dup = false;  // the game draws some parts as several rows at one place
+            for (const P &o : v) if (std::fabs(o.p[0] - q.p[0]) + std::fabs(o.p[1] - q.p[1]) + std::fabs(o.p[2] - q.p[2]) < 0.005f) { dup = true; break; }
+            if (!dup) v.push_back(q);
+        }
+    }
+    std::sort(v.begin(), v.end(), [](const P &a, const P &b) { return a.d < b.d; });
+    for (size_t i = 0; i < v.size() && i < 48; i++) for (int k = 0; k < 3; k++) out.push_back(v[i].p[k]);
+}
+// How many saved parts the current ones match (within 2 cm) after the best shift T (the camera's place in the cab varies a little).
+static int musAlign(const std::vector<float> &sv, const std::vector<float> &cu, float T[3]) {
+    const int ns = (int)sv.size() / 3, nc = (int)cu.size() / 3;
+    int best = 0;
+    T[0] = T[1] = T[2] = 0.0f;
+    const float tol2 = 0.02f * 0.02f;
+    auto count = [&](const float t[3], float *sum) {
+        int n = 0;
+        for (int k = 0; k < ns; k++)
+            for (int m = 0; m < nc; m++) {
+                const float dx = sv[k * 3] + t[0] - cu[m * 3], dy = sv[k * 3 + 1] + t[1] - cu[m * 3 + 1], dz = sv[k * 3 + 2] + t[2] - cu[m * 3 + 2];
+                if (dx * dx + dy * dy + dz * dz < tol2) {
+                    n++;
+                    if (sum) { sum[0] += cu[m * 3] - sv[k * 3]; sum[1] += cu[m * 3 + 1] - sv[k * 3 + 1]; sum[2] += cu[m * 3 + 2] - sv[k * 3 + 2]; }
+                    break;
+                }
+            }
+        return n;
+    };
+    for (int a = 0; a < ns && a < 10; a++)
+        for (int b = 0; b < nc; b++) {
+            const float t[3] = {cu[b * 3] - sv[a * 3], cu[b * 3 + 1] - sv[a * 3 + 1], cu[b * 3 + 2] - sv[a * 3 + 2]};
+            if (t[0] * t[0] + t[1] * t[1] + t[2] * t[2] > 0.36f) continue;  // the camera does not move 60 cm in a cab
+            const int n = count(t, nullptr);
+            if (n > best) { best = n; memcpy(T, t, sizeof t); }
+        }
+    if (best > 0) {  // refine: the mean shift of the matched parts
+        float sum[3] = {0, 0, 0};
+        const int n = count(T, sum);
+        if (n > 0) for (int k = 0; k < 3; k++) T[k] = sum[k] / (float)n;
+    }
+    return best;
+}
+// v0.10.1: the cab parts (the game's part rows: stretched boxes with a colour) nearest the placed spot, for finding the vehicles'
+// own radios: offset from the spot and the box axes in the cab's axes (x y z, metres; axis length = box size), and the row's
+// other 12 values (colour and material data).
+static void musLogNearParts(const float Pr[3], const float Rc[9]) {
+    struct NP { float d; int b, r; };
+    std::vector<NP> np;
+    for (int b = 0; b < g_pbN; b++) {
+        const PartBuf &pb = g_pb[b];
+        if (pb.frame + 2 < g_frame) continue;
+        const size_t n = pb.rows.size() / 24;
+        for (size_t i = 0; i < n; i++) {
+            const float *r = &pb.rows[i * 24];
+            const float dx = r[3] - Pr[0], dy = r[7] - Pr[1], dz = r[11] - Pr[2], d = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (d < 0.8f && (r[0] * r[0] + r[4] * r[4] + r[8] * r[8]) > 0.01f) np.push_back({d, b, (int)i});  // unused rows are all zero
+        }
+    }
+    std::sort(np.begin(), np.end(), [](const NP &a, const NP &b) { return a.d < b.d; });
+    logf("music: cab parts near the placed spot (%zu within 0.8 m; offsets and box axes in cab axes, m):", np.size());
+    for (size_t k = 0; k < np.size() && k < 14; k++) {
+        const float *r = &g_pb[np[k].b].rows[(size_t)np[k].r * 24];
+        float o[3], ax[3][3];
+        const float t[3] = {r[3] - Pr[0], r[7] - Pr[1], r[11] - Pr[2]};
+        for (int i = 0; i < 3; i++) o[i] = Rc[i] * t[0] + Rc[3 + i] * t[1] + Rc[6 + i] * t[2];
+        for (int j = 0; j < 3; j++) {  // box axis j (column j of the row's 3x3) in cab axes
+            const float c[3] = {r[j], r[4 + j], r[8 + j]};
+            for (int i = 0; i < 3; i++) ax[j][i] = Rc[i] * c[0] + Rc[3 + i] * c[1] + Rc[6 + i] * c[2];
+        }
+        logf("  part %d/%d at %.3f m: offset %+.3f %+.3f %+.3f | axes (%+.3f %+.3f %+.3f) (%+.3f %+.3f %+.3f) (%+.3f %+.3f %+.3f) | data %.3g %.3g %.3g %.3g %.3g %.3g %.3g %.3g %.3g %.3g %.3g %.3g",
+             np[k].b + 1, np[k].r, np[k].d, o[0], o[1], o[2], ax[0][0], ax[0][1], ax[0][2], ax[1][0], ax[1][1], ax[1][2], ax[2][0], ax[2][1], ax[2][2],
+             r[12], r[13], r[14], r[15], r[16], r[17], r[18], r[19], r[20], r[21], r[22], r[23]);
+    }
+}
+// The card in front of the eyes while placing: g_musPlaceD ahead along the view, upright, facing you.
+static void musHeadCard(float X[3], float Rx[9]) {
+    const vrxr::Eye &a = vrxr::eye(0), &b = vrxr::eye(1);
+    float q[4], R[9];
+    const float dd = a.q[0] * b.q[0] + a.q[1] * b.q[1] + a.q[2] * b.q[2] + a.q[3] * b.q[3];
+    for (int k = 0; k < 4; k++) q[k] = a.q[k] + (dd >= 0 ? b.q[k] : -b.q[k]);
+    quatNormalize(q);
+    quatToMat(q, R);
+    const float fwd[3] = {-R[2], -R[5], -R[8]};
+    for (int i = 0; i < 3; i++) X[i] = 0.5f * (a.p[i] + b.p[i]) + g_musPlaceD * fwd[i];
+    float z[3] = {-fwd[0], -fwd[1], -fwd[2]}, x[3] = {z[2], 0.0f, -z[0]};  // x = up cross z (up = LOCAL y)
+    float l = std::sqrt(x[0] * x[0] + x[2] * x[2]);
+    if (l < 1e-3f) { x[0] = R[0]; x[1] = R[3]; x[2] = R[6]; l = 1.0f; }  // looking straight up / down: keep the head's right
+    for (int i = 0; i < 3; i++) x[i] /= l;
+    const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+    for (int i = 0; i < 3; i++) { Rx[i * 3] = x[i]; Rx[i * 3 + 1] = y[i]; Rx[i * 3 + 2] = z[i]; }
+}
+static void musicPlaceStart() {
+    if (!g_xrOk || g_flat) return;
+    const int slot = 0;
+    if (!musCabOk() || musViewEye() < 0) { logf("music: place in cab: not in a vehicle cab (or the cab is not tracked: cockpit view and position lock on)"); g_panelDirty = true; return; }
+    musicEnsure();
+    g_musPlaceSlot = slot;
+    g_musPlaceUntil = GetTickCount64() + 3000;
+    if (g_panelOpen) { g_panelOpen = false; saveSettings(); }
+    logf("music: placing the player in this cab (%s): look at the spot, 3 s", g_musSpotCur >= 0 ? "moves its saved spot" : "new cab");
+}
+// Where the card goes this frame. Returns 0 = no special place, 1 = placing (follows the view), 2 = in the cab.
+static int musCardPose(float X[3], float q[4], float &w) {
+    static float lastX[3], lastR[9];
+    static bool haveLast = false;
+    const ULONGLONG now = GetTickCount64();
+    if (g_musPlaceSlot >= 0) {
+        if (now < g_musPlaceUntil && musCabOk()) {
+            float Rx[9];
+            musHeadCard(X, Rx);
+            matToQuat(Rx, q);
+            memcpy(lastX, X, sizeof lastX);
+            memcpy(lastR, Rx, sizeof lastR);
+            haveLast = true;
+            g_musPlaceSec = (int)((g_musPlaceUntil - now + 999) / 1000);
+            w = g_musCabW;
+            return 1;
+        }
+        // time is up: keep the spot, in the cab's axes relative to the game camera
+        const int e = musViewEye(), slot = g_musPlaceSlot;
+        g_musPlaceSlot = -1;
+        g_musPlaceSec = 0;
+        if (haveLast && e >= 0 && musCabOk()) {
+            float Pr[3], Rw[9], Rct[9], Rl[9];
+            xrToCamRel(e, lastX, Pr);
+            xrRotToWorld(e, lastR, Rw);
+            float Rc[9], Gc[3];
+            musCab(Rc, Gc);
+            m3tr(Rc, Rct);
+            (void)slot;
+            MusSpot sp;
+            sp.W = g_musCabW;
+            for (int i = 0; i < 3; i++) sp.A[i] = Rct[i * 3] * Pr[0] + Rct[i * 3 + 1] * Pr[1] + Rct[i * 3 + 2] * Pr[2];
+            m3mul(Rct, Rw, Rl);
+            matToQuat(Rl, sp.Q);
+            quatNormalize(sp.Q);
+            musCabPoints(Rc, sp.pts);
+            musLogNearParts(Pr, Rc);
+            if (sp.pts.size() < 18) logf("music: place in cab: only %zu cab parts seen, nothing saved", sp.pts.size() / 3);
+            else {
+                const bool known = g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size();
+                if (known) g_musSpots[g_musSpotCur] = sp;
+                else if (g_musSpots.size() < 32) { g_musSpots.push_back(sp); g_musSpotCur = (int)g_musSpots.size() - 1; }
+                else { g_musSpots.back() = sp; g_musSpotCur = (int)g_musSpots.size() - 1; }
+                g_musMatchNeed = true;
+                logf("music: player placed in cab %d (%s, HUD says %s) at %.2f %.2f %.2f (camera relative, cab axes), recognised by %zu cab parts", g_musSpotCur + 1,
+                     known ? "moved" : "new", musCabSlot() < 0 ? "-" : (musCabSlot() < kVehN ? kVehName[musCabSlot()] : "other"), sp.A[0], sp.A[1], sp.A[2], sp.pts.size() / 3);
+                saveSettings();
+                musicShow();
+            }
+        } else logf("music: place in cab: the cab was lost while placing, nothing saved");
+        haveLast = false;
+        g_panelDirty = true;
+    }
+    if (!g_inVeh) { g_musSpotCur = -1; g_musMatchNeed = true; }  // recognise the cab again on getting in
+    const int e = musViewEye();
+    if (!musCabOk() || e < 0) return 0;
+    float Rc[9], Gc[3];
+    musCab(Rc, Gc);
+    // Which saved cab this is (by its parts), and the spot as an offset from the cab reference part: then it follows the cab
+    // exactly, camera wobble included. Done on getting in, when the reference part changes, and every 2 s while none matches.
+    static unsigned gen = ~0u;
+    static float Apart[3];
+    static ULONGLONG nextTry = 0;
+    if (g_musMatchNeed || gen != g_cabRefGen || (g_musSpotCur < 0 && now >= nextTry)) {
+        g_musMatchNeed = false;
+        gen = g_cabRefGen;
+        nextTry = now + 2000;
+        std::vector<float> cur;
+        musCabPoints(Rc, cur);
+        int best = -1, bestN = 0;
+        float bestT[3] = {0, 0, 0};
+        for (int k = 0; k < (int)g_musSpots.size(); k++) {
+            float T[3];
+            const int n = musAlign(g_musSpots[k].pts, cur, T);
+            const int need = (std::max)(6, (int)(0.4f * (float)(std::min)(g_musSpots[k].pts.size(), cur.size()) / 3.0f));
+            if (n >= need && n > bestN) { best = k; bestN = n; memcpy(bestT, T, sizeof T); }
+        }
+        if (best != g_musSpotCur) logf("music: cab %s (%d of %zu parts match)", best >= 0 ? (std::string("recognised: cab ") + std::to_string(best + 1)).c_str() : "not recognised", bestN, cur.size() / 3);
+        g_musSpotCur = best;
+        if (best >= 0)
+            for (int i = 0; i < 3; i++) Apart[i] = g_musSpots[best].A[i] + bestT[i] - (Rc[i] * Gc[0] + Rc[3 + i] * Gc[1] + Rc[6 + i] * Gc[2]);
+    }
+    if (g_musCab == 0 || g_musSpotCur < 0 || g_musSpotCur >= (int)g_musSpots.size()) return 0;
+    const int slot = g_musSpotCur;
+    float Pr[3], Rl[9], Rw[9], Rx[9];
+    for (int i = 0; i < 3; i++) Pr[i] = Gc[i] + Rc[i * 3] * Apart[0] + Rc[i * 3 + 1] * Apart[1] + Rc[i * 3 + 2] * Apart[2];
+    if (Pr[0] * Pr[0] + Pr[1] * Pr[1] + Pr[2] * Pr[2] > 9.0f * g_xrScale * g_xrScale) return 0;  // over 3 m from the camera: not the cockpit view
+    camRelToXr(e, Pr, X);
+    quatToMat(g_musSpots[slot].Q, Rl);
+    m3mul(Rc, Rl, Rw);
+    worldRotToXr(e, Rw, Rx);
+    matToQuat(Rx, q);
+    quatNormalize(q);
+    w = g_musSpots[slot].W;
+    return 2;
+}
+
 static void xrFrameEnd(int renderedEye) {
     void *res = nullptr;
     float tH = 1.0f, tV = 1.0f;
@@ -5827,8 +6638,23 @@ static void xrFrameEnd(int renderedEye) {
                 ov.panelPix = g_panelPix.data();
                 ov.panelW = PANEL_W;
                 ov.panelH = PANEL_H;
-                for (int k = 0; k < 4; k++) ov.panel.q[k] = g_qref[k];
-                placeInHeadFrame(dbgOv ? 0.32f * pd : 0.0f, dbgOv ? -0.3f * pd : -0.02f, -pd, ov.panel.p);  // overlay: small, low right
+                if (!g_panelOpen) g_menuDrag = false;
+                if (g_menuReset) {
+                    if (g_menuReset == 1) { g_menuX = g_menuY = 0.0f; logf("menu: back to the centre"); }
+                    else logf("menu: moved to %.2f %.2f (of its distance)", g_menuX, g_menuY);
+                    g_menuReset = 0;
+                    saveSettings();
+                }
+                const float mx = dbgOv ? 0.32f : g_menuX, my = dbgOv ? -0.3f : g_menuY - 0.02f / pd;
+                {   // turned to face you where it was dragged (yaw about up, then pitch about its right axis)
+                    const float yaw = -std::atan2(mx, 1.0f), pit = std::atan2(my, std::sqrt(1.0f + mx * mx));
+                    const float qy[4] = {0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)}, qx[4] = {std::sin(pit * 0.5f), 0.0f, 0.0f, std::cos(pit * 0.5f)};
+                    float t[4];
+                    quatMul(g_qref, qy, t);
+                    quatMul(t, qx, ov.panel.q);
+                    quatNormalize(ov.panel.q);
+                }
+                placeInHeadFrame(mx * pd, my * pd, -pd, ov.panel.p);  // overlay: small, low right
                 ov.panel.w = pw;
                 ov.panel.h = pw * (float)PANEL_H / (float)PANEL_W;
             }
@@ -5850,10 +6676,51 @@ static void xrFrameEnd(int renderedEye) {
                 ov.hudW = HUD_W;
                 ov.hudH = HUD_H;
                 for (int k = 0; k < 4; k++) ov.hud.q[k] = g_qref[k];
-                if (g_panelOpen) placeInHeadFrame(0.0f, 0.44f * pd, -pd + 0.01f, ov.hud.p);
+                if (g_panelOpen) placeInHeadFrame(g_menuX * pd, (g_menuY + 0.44f) * pd, -pd + 0.01f, ov.hud.p);
                 else placeInHeadFrame(-0.30f * pd, 0.20f * pd, -pd, ov.hud.p);
                 ov.hud.w = hw;
                 ov.hud.h = hw * (float)HUD_H / (float)HUD_W;
+            }
+        }
+        {   // v0.9.99: music player popup, below the view centre. v0.10.0: or at its spot in the cab
+            const bool timed = musicPopupWanted();
+            float cX[3], cQ[4], cW = 0.2f;
+            const int where = musCardPose(cX, cQ, cW);
+            const int selRow = g_panelOpen ? panelCurItem() : 0;
+            const bool adjusting = selRow == 144 || (selRow >= 146 && selRow <= 152);  // v0.10.4: the card stays up in the cab while its size / place is adjusted
+            if (adjusting && where == 2 && !g_musStarted) musicEnsure();
+            const bool want = where == 1 || (where == 2 ? ((!g_panelOpen || adjusting) && g_musStarted && (g_musCab == 2 || timed || adjusting)) : timed);
+            if (want && !g_musThreadOn) {
+                ensureGdip();
+                g_musThreadOn = true;
+                HANDLE th = CreateThread(nullptr, 0, musThread, nullptr, 0, nullptr);
+                if (th) CloseHandle(th);
+            }
+            if (want != g_musVisible.load()) {
+                g_musVisible = want;
+                if (!want) { std::lock_guard<std::mutex> lk(g_musMx); g_musPix.clear(); g_musNew = false; }  // no stale card when it shows again
+            }
+            if (want) {
+                {
+                    std::lock_guard<std::mutex> lk(g_musMx);
+                    if (g_musNew) { g_musPix.swap(g_musNext); g_musNew = false; }
+                }
+                if (!g_musPix.empty()) {
+                    ov.musPix = g_musPix.data();
+                    ov.musW = MUS_W;
+                    ov.musH = MUS_H;
+                    if (where) {
+                        memcpy(ov.mus.p, cX, sizeof cX);
+                        memcpy(ov.mus.q, cQ, sizeof cQ);
+                        ov.mus.w = cW;
+                    } else {
+                        const float pd = std::fmax(0.6f, g_uiDist - 0.4f);
+                        for (int k = 0; k < 4; k++) ov.mus.q[k] = g_qref[k];
+                        placeInHeadFrame(0.0f, -0.30f * pd, -pd + 0.02f, ov.mus.p);
+                        ov.mus.w = 0.36f * pd;
+                    }
+                    ov.mus.h = ov.mus.w * (float)MUS_H / (float)MUS_W;
+                }
             }
         }
         // Mouse cursor: the OS cursor is not part of the rendered image, so draw it as a small panel on the UI.
@@ -6260,6 +7127,7 @@ static void logElevation(const char *when) {
 
 static void tfBegin();
 static void maybeInitXr() {  // called without the lock, after the eye textures exist
+    if (g_flatOnly) return;
     if (g_xrTried || !g_device || !g_eyeTex[0] || !g_realMod) return;
     g_xrTried = true;
     if (!g_isD3D12) { logf("xr: game is not using Direct3D 12; OpenXR output disabled"); return; }
@@ -6497,6 +7365,43 @@ static void flatApply(bool on) {
     logf("flat mode: %s", on ? "ON (playing on the monitor; the VR / flat key or button, the VR menu key or the gamepad menu gesture returns to VR)" : "OFF (back in VR)");
 }
 
+// v0.10.3 flat edition, once per frame: the parts of the VR frame step that read the game (cab tracking, SimHub, controllers and
+// force feedback), the live settings reload, and a status file the launcher shows.
+static void flatOnlyFrame() {
+    clockFrame();
+    { Lock l; labFrame(); simUpdate(); }
+    memset(g_lockDbg, 0, sizeof g_lockDbg);
+    controllersStep();
+    static ULONGLONG next = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    next = now + 500;
+    static FILETIME seen = {0, 0};
+    WIN32_FILE_ATTRIBUTE_DATA ad;
+    if (GetFileAttributesExA(iniPath().c_str(), GetFileExInfoStandard, &ad)) {
+        if (seen.dwLowDateTime | seen.dwHighDateTime) {
+            if (CompareFileTime(&ad.ftLastWriteTime, &seen) != 0) {
+                const bool s0 = g_simOn, f0 = g_ffbOn;
+                loadSimFfb();
+                logf("settings: SimHub / force feedback settings reloaded (SimHub %s, force feedback %s, wheel %d %%, joystick %d %%)%s", g_simOn ? "on" : "off",
+                     g_ffbOn ? "on" : "off", g_ffbGain, g_ffbStickPct, (s0 != g_simOn || f0 != g_ffbOn) ? " - switched" : "");
+            }
+        }
+        seen = ad.ftLastWriteTime;
+    }
+    const std::string req = std::string(g_dir) + "vrprobe_ffbtest.req";
+    if (GetFileAttributesA(req.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        DeleteFileA(req.c_str());
+        g_ffbTestMs = g_ffbOn ? GetTickCount64() : 0;
+        logf("ffb: test %s (launcher)", g_ffbOn ? "started" : "not started: force feedback is off");
+    }
+    if (FILE *f = fopen((std::string(g_dir) + "vrprobe_status.txt").c_str(), "w")) {
+        const int v = vehEffective();
+        fprintf(f, "simhub=%d\nin_vehicle=%d\nvehicle=%s\nffb=%s\ntest=%d\n", g_simStatus, g_inVeh ? 1 : 0, v >= 0 ? kVehName[v] : "-", g_ffbStatus, g_ffbTestMs ? 1 : 0);
+        fclose(f);
+    }
+}
+
 static void onFrameSubmitted() {
     const double tEntry = qpcNow();
     const int rendered = g_eye;
@@ -6507,9 +7412,14 @@ static void onFrameSubmitted() {
     g_tfDraws = g_patchedDrawsThisFrame; g_tfOps = g_statOps;
     { Lock l; endFrame(); }
     if (xr) { const double P = vrxr::displayPeriodMs(); tfEnd(tEntry, qpcNow(), P); tfPoll(P); }
+    if (g_flatOnly) flatOnlyFrame();
     if (g_xrOk && g_flatReq != g_flat) flatApply(g_flatReq);
     if (g_xrOk && !g_flat) { xrFrameStart(); tfBegin(); }
-    else if (g_xrOk) controllersStep();  // flat: gamepad / joystick bindings and force feedback still run
+    else if (g_xrOk) {  // flat: gamepad / joystick bindings, force feedback and (v0.10.3) the SimHub output still run
+        { Lock l; labFrame(); simUpdate(); }
+        memset(g_lockDbg, 0, sizeof g_lockDbg);
+        controllersStep();
+    }
     vrsUpdate();
     if (g_dumpReq) { g_dumpReq = false; doDump(); }
     if (g_shotReq) { g_shotReq = false; doScreenshot(); }
@@ -6645,6 +7555,9 @@ static SDL_GPURenderPass *SDLCALL H_SDL_BeginGPURenderPass(SDL_GPUCommandBuffer 
     SDL_GPURenderPass *p = g_real.SDL_BeginGPURenderPass(a, use, c, d);
     Lock l;
     if (uiRedirect) { g_uiPassesThisFrame++; g_uiPassPtr = p; g_hudN = 0; g_uiScis = SDL_Rect{0, 0, (int)g_swapW, (int)g_swapH}; }
+    else if (observeOnly() && b && c == 1 && !d && b[0].texture == g_swapTex && b[0].load_op == SDL_GPU_LOADOP_LOAD) {  // flat edition: watch the HUD (vehicle panel), leave it on screen
+        g_uiPassPtr = p; g_hudN = 0; g_uiScis = SDL_Rect{0, 0, (int)g_swapW, (int)g_swapH};
+    }
     PassRec rec;
     rec.cmd = a;
     rec.index = (int)g_passes.size();
@@ -7369,7 +8282,7 @@ static bool SDLCALL H_SDL_SetHapticGain(SDL_Haptic *a, int g) {
 }
 
 // The block only acts in the vehicle cockpit view; in third person and on foot the mouse stays active.
-static bool mouseBlockNow() { return !g_flat && g_mouseBlock && g_inVeh && g_cplMode == 2 && !menuCursorNow(); }
+static bool mouseBlockNow() { return !g_flat && !g_flatOnly && g_mouseBlock && g_inVeh && g_cplMode == 2 && !menuCursorNow(); }
 
 static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
     if (a) {  // injected mouse movement for the head-coupled camera
@@ -7396,18 +8309,32 @@ static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
         bool drop = false;
         if (g_panelOpen && a->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) drop = true;  // menu open: presses stay in the menu
         else if (g_panelOpen && a->type == SDL_EVENT_MOUSE_MOTION) {  // menu open: the mouse moves the menu cursor, not the game
-            g_mcx = clampf(g_mcx + a->motion.xrel * 1.2f, 0.0f, (float)PANEL_W - 1.0f);
-            g_mcy = clampf(g_mcy + a->motion.yrel * 1.2f, 0.0f, (float)PANEL_H - 1.0f);
-            g_panelDirty = true;
+            if (g_menuDrag) {  // dragging by the title: the menu moves, the cursor stays on it (1 panel pixel = 0.8 / PANEL_W of the distance)
+                const float k = 1.2f * 0.8f / (float)PANEL_W;
+                g_menuX = clampf(g_menuX + a->motion.xrel * k, -1.2f, 1.2f);
+                g_menuY = clampf(g_menuY - a->motion.yrel * k, -0.9f, 0.9f);
+            } else {
+                g_mcx = clampf(g_mcx + a->motion.xrel * 1.2f, 0.0f, (float)PANEL_W - 1.0f);
+                g_mcy = clampf(g_mcy + a->motion.yrel * 1.2f, 0.0f, (float)PANEL_H - 1.0f);
+                g_panelDirty = true;
+            }
             drop = true;
-        } else if (g_panelOpen && a->type == SDL_EVENT_MOUSE_BUTTON_DOWN) { if (a->button.button == SDL_BUTTON_LEFT) g_mcClick = 1; drop = true; }
-        else if (g_panelOpen && (a->type == SDL_EVENT_MOUSE_BUTTON_UP)) drop = true;
+        } else if (g_panelOpen && a->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            const bool title = g_mcy < 124.0f;  // the "VR OPTIONS" title bar (the tabs start below it)
+            if (a->button.button == SDL_BUTTON_LEFT) { if (title) { g_menuDrag = true; g_panelDirty = true; } else g_mcClick = 1; }
+            else if (a->button.button == SDL_BUTTON_RIGHT && title) g_menuReset = 1;
+            drop = true;
+        } else if (g_panelOpen && (a->type == SDL_EVENT_MOUSE_BUTTON_UP)) {
+            if (a->button.button == SDL_BUTTON_LEFT && g_menuDrag) { g_menuDrag = false; g_panelDirty = true; g_menuReset = 2; }  // 2 = save the new place
+            drop = true;
+        }
         else if (g_panelOpen && a->type == SDL_EVENT_MOUSE_WHEEL) { g_mcWheel += a->wheel.y > 0 ? 1 : (a->wheel.y < 0 ? -1 : 0); drop = true; }
         else if ((a->type == SDL_EVENT_MOUSE_MOTION || a->type == SDL_EVENT_MOUSE_WHEEL) && mouseBlockNow()) drop = true;
         else if ((a->type == SDL_EVENT_KEY_DOWN || a->type == SDL_EVENT_KEY_UP) && a->key.raw &&
                  ((g_keyMouseBlk && (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK) == g_keyMouseBlk) ||
                   (g_keyShot && g_xrOk && (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK) == g_keyShot) ||
-                  (g_keyFlat && g_xrOk && (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK) == g_keyFlat))) drop = true;  // the toggle / screenshot keys are not passed on to the game
+                  (g_keyFlat && g_xrOk && (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK) == g_keyFlat) ||
+                  [&] { const int vk = (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK); for (int m = 0; m < 5; m++) if (g_keyMus[m] && vk == g_keyMus[m]) return true; return false; }())) drop = true;  // the toggle / screenshot keys are not passed on to the game
         if (!drop) break;
         r = g_real.SDL_PollEvent(a);
     }
@@ -7598,7 +8525,28 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
         logf("steam: SteamAppId %s, steam_appid.txt %s", envId && envId[0] ? envId : "not set", GetFileAttributesA(idPath) != INVALID_FILE_ATTRIBUTES ? "present (the game keeps its saves in out\\home)" : "absent");
     }
 
+    {
+        const char *fo = getenv("DTVR_FLAT");
+        g_flatOnly = fo && fo[0] == '1';
+        SetEnvironmentVariableA("DTVR_FLAT", nullptr);
+    }
     loadSettings();
+    if (g_flatOnly) {
+        g_stereo = false;
+        g_fpOn = false;
+        g_mouseBlock = false;
+        g_cockpitMouseLock = false;
+        if (g_posLock <= 0) g_posLock = 100;  // the cab part tracking feeds the SimHub output
+        for (int i = 0; i < 2; i++) {  // a still "headset" at the game camera: the shared VR code then reads the game as it is
+            XrEyeData &x = g_xe[i];
+            memset(&x, 0, sizeof x);
+            x.Q[0] = x.Q[4] = x.Q[8] = 1.0f;
+            x.tanH = x.tanV = 1.0f;
+            x.tL = -1.0f; x.tR = 1.0f; x.tU = 1.0f; x.tD = -1.0f;
+        }
+        logf("flat edition: no VR. The game draws as it is; the mod reads the vehicle for SimHub (%s) and force feedback (%s). "
+             "Changes to vrprobe.ini (the launcher) apply while the game runs.", g_simOn ? "on" : "off", g_ffbOn ? "on" : "off");
+    }
     logf("settings: diagnostics %s", g_diag ? "on (CSV traces, frame reports)" : "off");
     logf("settings: recenter key=%s panel key=%s pitch_offset=%.0f height=%.2f cursor=%d mirror=%d",
          vkToText(g_keyRecenter).c_str(), vkToText(g_keyPanel).c_str(), g_pitchOff, g_heightOff,

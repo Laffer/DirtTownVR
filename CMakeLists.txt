@@ -114,17 +114,21 @@ set_target_properties(SDL3-shared PROPERTIES OUTPUT_NAME "SDL3_real")
 # Release layout: only "DirtTown vr launcher.exe" and CHANGELOG.md in the root folder; vrprobe.dll, SDL3_real.dll, openvr_api.dll and simhub\ go into mod\
 set_target_properties(SDL3-shared PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>/mod")
 
-add_library(vrprobe SHARED "${VR_SRC_DIR}/vrprobe.cpp" "${VR_SRC_DIR}/vrxr.cpp")
+add_library(vrprobe SHARED "${VR_SRC_DIR}/vrprobe.cpp" "${VR_SRC_DIR}/vrxr.cpp" "${VR_SRC_DIR}/music.cpp")
 target_include_directories(vrprobe PRIVATE
   ${sdl3_SOURCE_DIR}/include
   ${sdl3_SOURCE_DIR}/src
   ${sdl3_SOURCE_DIR}/src/dynapi)
 target_include_directories(vrprobe PRIVATE ${openvr_SOURCE_DIR}/headers)
 target_link_libraries(vrprobe PRIVATE openxr_loader gdiplus ws2_32 pdh "${openvr_SOURCE_DIR}/lib/win64/openvr_api.lib")
+# v0.9.99 music player: Media Foundation (decoding), XAudio2 (output), WinHTTP (radio), property store (tags)
+target_link_libraries(vrprobe PRIVATE mfplat mfreadwrite mfuuid xaudio2 winhttp propsys ole32 shell32 shlwapi)
 if(MSVC)
   # openvr_api.dll is loaded on demand: the mod still starts (OpenXR) when the file is missing
   target_link_libraries(vrprobe PRIVATE delayimp)
   target_link_options(vrprobe PRIVATE /DELAYLOAD:openvr_api.dll)
+  # Windows "N" editions have no Media Foundation without the Media Feature Pack: load it on first use so the mod still starts
+  target_link_options(vrprobe PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll /DELAYLOAD:xaudio2_9.dll /DELAYLOAD:winhttp.dll /DELAYLOAD:propsys.dll)
 endif()
 set_target_properties(vrprobe PROPERTIES PREFIX "" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>/mod")
 # The shim never links SDL; it only borrows headers. Keep both DLLs side by side.
@@ -143,4 +147,9 @@ if(EXISTS "${VR_SRC_DIR}/launcher.cpp")
   # the launcher's UPDATE LOG window reads CHANGELOG.md from its own folder
   add_custom_command(TARGET DirtTownVR POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md" $<TARGET_FILE_DIR:DirtTownVR>)
+  # v0.10.3: the flat edition ("DirtTown SimHub FFB.exe"): the same launcher source for players without a headset (SimHub and force feedback)
+  add_executable(DirtTownFlat WIN32 "${VR_SRC_DIR}/launcher.cpp" "${VR_SRC_DIR}/launcher.rc")
+  set_target_properties(DirtTownFlat PROPERTIES OUTPUT_NAME "DirtTown SimHub FFB")
+  target_compile_definitions(DirtTownFlat PRIVATE DT_FLAT=1)
+  target_link_libraries(DirtTownFlat PRIVATE gdiplus ole32 shell32 shlwapi advapi32 user32 gdi32)
 endif()

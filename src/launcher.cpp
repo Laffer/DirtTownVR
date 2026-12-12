@@ -10,14 +10,24 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <cwchar>
 #include <string>
 #include <vector>
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v0.9.98"
-static const float W = 760.0f, H = 1124.0f;  // logical window size (scaled by the system DPI)
+#define LAUNCHER_VERSION L"v1.0"
+// v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same mod files,
+// started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback and the effects
+// (the game reloads vrprobe.ini while it runs).
+#ifdef DT_FLAT
+#define APP_TITLE L"Dirt Town: Flat Earth Edition"
+static const float W = 760.0f, H = 1000.0f;  // logical window size (scaled by the system DPI)
+#else
+#define APP_TITLE L"Dirt Town VR"
+static const float W = 760.0f, H = 1174.0f;  // logical window size (scaled by the system DPI)
+#endif
 
 // ---------------------------------------------------------------- state
 struct KeyRow { const wchar_t *label; const char *ini; int def; int vk; };
@@ -45,13 +55,20 @@ static int g_ffbStr = 70;           // vrprobe.ini ffb_strength_pct (wheel)
 static int g_ffbStr2 = 70;          // vrprobe.ini ffb_stick_strength_pct (joystick)
 static std::wstring g_ffbWheel, g_ffbStick;  // vrprobe.ini ffb_wheel / ffb_stick: "" auto, "none", or a device name
 static bool g_mouseLock = false;    // vrprobe.ini cockpit_mouse_lock: mouse look blocked in the cockpit from the start
+static std::wstring g_musFolder;    // vrprobe.ini music_folder (v0.9.99 music player); empty = the Windows Music folder
 static bool g_diagOff = false;    // vrprobe.ini diagnostics=0: no CSV traces or periodic frame reports (the log stays)
 static bool g_matchFov = false;     // vrprobe.ini match_headset_fov: render with the headset's own projection (for double vision)
 static bool g_useOvr = false;       // vrprobe.ini backend=openvr: talk to SteamVR through OpenVR instead of OpenXR
 static bool g_forceXr = true;       // start the game with XR_RUNTIME_JSON = SteamVR's OpenXR runtime
 static std::wstring g_steamXr;      // steamxr_win64.json of the SteamVR install
 
-enum { B_BROWSE = 1, B_INSTALL, B_LOG, B_LAUNCH, B_RESET, B_UNINSTALL, B_XRFORCE, B_COLLECT, B_MATCH, B_OVR, B_NEWS, B_SIMDEF, B_DIAG, B_FFB, B_FFBSTR, B_FFBWHEEL, B_FFBSTICK, B_FFBSTR2, B_MLOCK, B_KEY0 = 22 };
+#ifdef DT_FLAT
+static bool g_gameRun = false;
+static std::vector<std::pair<std::string, std::string>> g_live;  // vrprobe_status.txt of the running game (empty: not running the flat edition)
+static int g_tab = 0;                                              // 0 SimHub, 1 force feedback, 2 effects
+static std::string liveVal(const char *k) { for (auto &p : g_live) if (p.first == k) return p.second; return std::string(); }
+#endif
+enum { B_BROWSE = 1, B_INSTALL, B_LOG, B_LAUNCH, B_RESET, B_UNINSTALL, B_XRFORCE, B_COLLECT, B_MATCH, B_OVR, B_NEWS, B_SIMDEF, B_DIAG, B_FFB, B_FFBSTR, B_FFBWHEEL, B_FFBSTICK, B_FFBSTR2, B_MLOCK, B_KEY0 = 22, B_MUSDIR = 40, B_RADIO };
 struct Btn { int id; RectF r; };
 static std::vector<Btn> g_btns;
 
@@ -81,7 +98,11 @@ static std::wstring widen(const std::string &s) {
 static std::wstring lower(std::wstring s) { for (auto &c : s) c = (wchar_t)towlower(c); return s; }
 static float fmaxf2(float a, float b) { return a > b ? a : b; }
 
+#ifdef DT_FLAT
+static std::wstring launcherIni() { return g_exeDir + L"DirtTownSimHubFFB.ini"; }
+#else
 static std::wstring launcherIni() { return g_exeDir + L"DirtTownVR.ini"; }
+#endif
 // Elevation check: -1 unknown, 0 normal, 1 elevated. A process we cannot even open from a normal one is elevated (access denied).
 static int lcElevation(HANDLE proc, bool *denied) {
     if (denied) *denied = false;
@@ -243,8 +264,8 @@ static void findLibraries() {
 }
 static std::wstring findGame() {
     static const wchar_t *names[] = {L"Dirt Town", L"Dirt Town Demo"};  // the full game first
-    for (auto &l : g_libs)
-        for (auto n : names) {
+    for (auto n : names)  // v0.10.3: the full game in any library before the demo (the demo's library was found first)
+        for (auto &l : g_libs) {
             const std::wstring d = l + L"steamapps\\common\\" + n + L"\\";
             if (fileExists(d + L"dirttown.exe")) return d;
         }
@@ -287,6 +308,7 @@ static void refresh() {
         const std::wstring ini = (g_modDir.empty() ? g_pkgDir : g_modDir) + L"vrprobe.ini";
         g_ffbOn = GetPrivateProfileIntW(L"vr", L"ffb_on", 0, ini.c_str()) != 0;
         g_mouseLock = GetPrivateProfileIntW(L"vr", L"cockpit_mouse_lock", 0, ini.c_str()) != 0;
+        { wchar_t mf[1024] = L""; GetPrivateProfileStringW(L"vr", L"music_folder", L"", mf, 1024, ini.c_str()); g_musFolder = mf; }
         g_ffbStr = GetPrivateProfileIntW(L"vr", L"ffb_strength_pct", 70, ini.c_str());
         g_ffbStr2 = GetPrivateProfileIntW(L"vr", L"ffb_stick_strength_pct", g_ffbStr * GetPrivateProfileIntW(L"vr", L"ffb_stick_pct", 100, ini.c_str()) / 100, ini.c_str());
         wchar_t b[128];
@@ -319,6 +341,40 @@ static void refresh() {
         }
     }
 
+#ifdef DT_FLAT
+    {
+        const std::wstring ini = modIni();
+        if (GetPrivateProfileIntW(L"vr", L"simhub_on", 0, ini.c_str())) {
+            const bool sh = processRunning(L"SimHubWPF.exe");
+            g_checks.push_back({L"SIMHUB RUNNING", sh ? L"" : L"Start SimHub and pick Dirt Town (the definition: SIMHUB tab, INSTALL SIMHUB DEFINITION).", sh ? 0 : 1});
+        }
+        if (GetPrivateProfileIntW(L"vr", L"ffb_on", 0, ini.c_str())) {
+            const bool dl = fileExists(workDir() + L"vrprobe_ffb_devices.txt");
+            g_checks.push_back({L"FORCE FEEDBACK DEVICES", dl ? L"" : L"Start the game once: the mod lists your devices, then pick them on the FORCE FEEDBACK tab.", dl ? 0 : 1});
+        }
+        g_gameRun = processRunning(L"dirttown.exe");
+        g_live.clear();
+        WIN32_FILE_ATTRIBUTE_DATA ad;
+        const std::wstring st = workDir() + L"vrprobe_status.txt";
+        if (g_gameRun && GetFileAttributesExW(st.c_str(), GetFileExInfoStandard, &ad)) {
+            FILETIME now;
+            GetSystemTimeAsFileTime(&now);
+            const ULONGLONG a = ((ULONGLONG)ad.ftLastWriteTime.dwHighDateTime << 32) | ad.ftLastWriteTime.dwLowDateTime, n = ((ULONGLONG)now.dwHighDateTime << 32) | now.dwLowDateTime;
+            if (n - a < 50000000ull) {  // written in the last 5 s: the game runs the flat edition
+                if (FILE *f = _wfopen(st.c_str(), L"rb")) {
+                    char line[256];
+                    while (fgets(line, sizeof line, f)) {
+                        std::string l = line;
+                        while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+                        const size_t e = l.find('=');
+                        if (e != std::string::npos) g_live.push_back({l.substr(0, e), l.substr(e + 1)});
+                    }
+                    fclose(f);
+                }
+            }
+        }
+    }
+#else
     bool vrInstalled = false;
     g_steamXr.clear();
     for (auto &l : g_libs) {
@@ -339,6 +395,7 @@ static void refresh() {
 
     const bool run = processRunning(L"vrserver.exe") || processRunning(L"vrmonitor.exe");
     g_checks.push_back({L"STEAMVR RUNNING", run ? L"" : L"Start SteamVR and put the headset on before you launch.", run ? 0 : 1});
+#endif
 }
 
 // ---------------------------------------------------------------- actions
@@ -372,6 +429,68 @@ static int CALLBACK simdefBrowseCb(HWND wnd, UINT msg, LPARAM, LPARAM data) {
 }
 
 // Copies "Dirt Town.simdef" and icon.jpg (from the simhub folder of the package, or of the game folder) to a folder the user picks.
+// v0.9.99 music player: the folder with your music, and the radio station list (radio.txt next to vrprobe.ini)
+static int CALLBACK musBrowseCb(HWND h, UINT m, LPARAM, LPARAM data) {
+    if (m == BFFM_INITIALIZED && data) SendMessageW(h, BFFM_SETSELECTIONW, TRUE, data);
+    return 0;
+}
+static void doMusicFolder() {
+    wchar_t name[MAX_PATH] = L"";
+    BROWSEINFOW bi{};
+    bi.hwndOwner = g_hwnd;
+    bi.pszDisplayName = name;
+    bi.lpszTitle = L"Folder with your music (subfolders are included). Cancel keeps the current one.";
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    bi.lpfn = musBrowseCb;
+    bi.lParam = g_musFolder.empty() ? 0 : (LPARAM)g_musFolder.c_str();
+    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+    if (!pidl) return;
+    wchar_t path[MAX_PATH];
+    if (SHGetPathFromIDListW(pidl, path)) {
+        g_musFolder = path;
+        WritePrivateProfileStringW(L"vr", L"music_folder", g_musFolder.c_str(), modIni().c_str());
+        setStatus(L"Music folder: " + g_musFolder + L" (applies next time the game starts, or VR menu > Music > Music folder to rescan).");
+    }
+    CoTaskMemFree(pidl);
+}
+static void doRadio() {
+    const std::wstring f = workDir() + L"radio.txt";
+    if (!fileExists(f)) {  // same example list the mod writes
+        FILE *o = _wfopen(f.c_str(), L"wb");
+        if (o) {
+            const char *def =
+                "# Dirt Town VR internet radio stations. One station per line: Name | stream address\r\n"
+                "# MP3 or AAC streams (http or https); links to .pls / .m3u playlists work too. Lines starting with # are skipped.\r\n"
+                "# After editing, choose \"Reload stations\" in the VR menu (Music tab) or restart the game.\r\n"
+                "TruckersFM | https://radio.truckers.fm/\r\n"
+                "Simulator Radio | http://radio.simulatorradio.com:8002/stream.mp3\r\n"
+                "TruckSimFM | http://radio.trucksim.fm:8000/stream\r\n"
+                "BigRig FM (country) | https://radio.bigrig.fm/\r\n"
+                "TruckStopRadio | https://oreo.truckstopradio.co.uk/radio/8000/radio.mp3\r\n"
+                "181.FM Highway 181 (country) | http://relay.181.fm:8018\r\n"
+                "Smooth Radio London | http://media-ice.musicradio.com/SmoothLondonMP3\r\n"
+                "Smooth Chill | http://media-sov.musicradio.com/ChillMP3\r\n"
+                "Island FM (dance) | https://sp3.streams.ovh/8014/stream\r\n"
+                "Radio Bloodstream (rock) | http://uk1.internet-radio.com/proxy/bloodstream?mp=/stream\r\n"
+                "Nightride FM (synthwave) | https://stream.nightride.fm/nightride.mp3\r\n"
+                "Chillsynth FM (synthwave) | https://stream.nightride.fm/chillsynth.mp3\r\n"
+                "SomaFM Deep Space One (ambient) | https://ice1.somafm.com/deepspaceone-128-mp3\r\n"
+                "Ambient Sleeping Pill (ambient) | https://radio.stereoscenic.com/asp-h\r\n"
+                "SomaFM Beat Blender (deep house) | https://ice1.somafm.com/beatblender-128-mp3\r\n"
+                "laut.fm Deep House (deep house) | http://stream.laut.fm/deephouse\r\n"
+                "SomaFM Groove Salad | https://ice1.somafm.com/groovesalad-128-mp3\r\n"
+                "SomaFM Indie Pop Rocks | https://ice1.somafm.com/indiepop-128-mp3\r\n"
+                "SomaFM Boot Liquor | https://ice1.somafm.com/bootliquor-128-mp3\r\n"
+                "SomaFM Secret Agent | https://ice1.somafm.com/secretagent-128-mp3\r\n"
+                "SomaFM Drone Zone | https://ice1.somafm.com/dronezone-128-mp3\r\n";
+            fwrite(def, 1, strlen(def), o);
+            fclose(o);
+        }
+    }
+    ShellExecuteW(g_hwnd, L"open", L"notepad.exe", (L"\"" + f + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+    setStatus(L"Editing " + f + L": one station per line, Name | stream address. Save, then VR menu > Music > Radio stations reloads it.");
+}
+
 static void doSimDef() {
     std::wstring src;
     if (dirExists(g_pkgDir + L"simhub")) src = g_pkgDir + L"simhub\\";
@@ -539,7 +658,7 @@ static void doUninstall() {
     if (lower(g_exeDir) == lower(g_gameDir)) { setStatus(L"The launcher runs from the game folder: remove the files by hand.", true); return; }
     if (processRunning(L"dirttown.exe")) { setStatus(L"Close the game first, its files are in use.", true); return; }
     if (MessageBoxW(g_hwnd, (L"Remove the mod from the game folder?\n\n" + g_gameDir + L"\n\nvrprobe.dll, SDL3_real.dll and the simhub folder will be deleted. The game itself is not touched.").c_str(),
-                    L"Uninstall Dirt Town VR", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+                    L"Uninstall the Dirt Town mod (VR and Flat Earth Edition)", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     bool ok = true;
     const wchar_t *files[] = {L"vrprobe.dll", L"SDL3_real.dll", L"openvr_api.dll"};
     for (auto f : files) if (fileExists(g_gameDir + f) && !DeleteFileW((g_gameDir + f).c_str())) ok = false;
@@ -696,9 +815,14 @@ static void doLaunch() {
     if (g_gameDir.empty() || !fileExists(g_gameDir + L"dirttown.exe")) { setStatus(L"Pick the game folder first (BROWSE).", true); return; }
     if (g_modDir.empty()) { setStatus(L"The mod files are missing: press INSTALL AND UPDATE.", true); return; }
     if (processRunning(L"dirttown.exe")) { setStatus(L"The game is already running.", true); return; }
+#ifdef DT_FLAT
+    SetEnvironmentVariableW(L"DTVR_FLAT", L"1");  // the mod starts without VR
+    SetEnvironmentVariableW(L"XR_RUNTIME_JSON", nullptr);
+#else
     if (!(processRunning(L"vrserver.exe") || processRunning(L"vrmonitor.exe"))) {
         if (MessageBoxW(g_hwnd, L"SteamVR is not running. The game would start flat on the monitor.\n\nLaunch anyway?", L"Dirt Town VR", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     }
+#endif
     removeOurAppId(g_gameDir, true);
     {   // as Steam does when it starts a game: the game then stays in this process (with the mod) instead of restarting through Steam
         const std::wstring id = steamAppIdFor(g_gameDir);
@@ -706,7 +830,9 @@ static void doLaunch() {
         SetEnvironmentVariableW(L"SteamGameId", id.c_str());
     }
     SetEnvironmentVariableW(L"SDL3_DYNAMIC_API", (g_modDir + L"vrprobe.dll").c_str());
+#ifndef DT_FLAT
     if (g_forceXr && !g_steamXr.empty()) SetEnvironmentVariableW(L"XR_RUNTIME_JSON", g_steamXr.c_str());
+#endif
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
@@ -715,7 +841,11 @@ static void doLaunch() {
     if (CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, g_gameDir.c_str(), &si, &pi)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
+#ifdef DT_FLAT
+        setStatus(L"Game started (flat, SimHub and force feedback). Settings here apply while it runs. Log: " + g_modDir + L"vrprobe.log");
+#else
         setStatus(L"Game started" + std::wstring(g_forceXr && !g_steamXr.empty() ? L" with SteamVR as the OpenXR runtime" : L"") + L". Log: " + g_modDir + L"vrprobe.log");
+#endif
     } else {
         setStatus(L"Could not start dirttown.exe (error " + std::to_wstring(GetLastError()) + L").", true);
     }
@@ -776,6 +906,221 @@ static void stampButton(Graphics &g, int id, const wchar_t *label, float x, floa
 
 static void label(Graphics &g, const wchar_t *s, float x, float y) { text(g, s, g_fam, 13.0f, FontStyleBold, cRed, x, y, 300); }
 
+#ifdef DT_FLAT
+// ---------------------------------------------------------------- flat edition: options (vrprobe.ini keys of the VR menu's SimHub and FFB tabs)
+enum { K_TOG, K_INT, K_F1, K_WHEEL, K_STICK, K_VEH };
+struct FOpt { const wchar_t *label, *hint; const char *key; int kind; float def, lo, hi, step; const wchar_t *unit; };
+static const FOpt kSimOpts[] = {
+    {L"SIMHUB MOTION OUTPUT", L"Sends the vehicle's motion (tilt, acceleration, bumps) to SimHub.", "simhub_on", K_TOG, 0, 0, 1, 1, L""},
+    {L"UDP PORT", L"The port of the Dirt Town game in SimHub (default 30777).", "simhub_port", K_INT, 30777, 1024, 65535, 1, L""},
+    {L"MOTION STRENGTH", L"Scales all motion sent to SimHub.", "simhub_strength_pct", K_INT, 100, 0, 200, 10, L" %"},
+    {L"TILT LIMIT", L"The largest pitch / roll sent; steeper slopes are clipped.", "simhub_tilt_max_deg", K_INT, 60, 10, 90, 5, L" deg"},
+    {L"MOTION SMOOTHING", L"Smooths the motion; more is softer but later.", "simhub_smooth_ms", K_INT, 100, 20, 500, 10, L" ms"},
+    {L"VIEW SWITCH SMOOTHING", L"Easing when the view changes (cockpit / third person).", "simhub_ramp_s", K_F1, 0.8f, 0.1f, 3.0f, 0.1f, L" s"},
+    {L"VEHICLE FOR SIMHUB PROFILE", L"Auto follows the game; pick one if the wrong profile is used.", "simhub_vehicle", K_VEH, 0, 0, 5, 1, L""},
+};
+static const FOpt kFfbOpts[] = {
+    {L"FORCE FEEDBACK", L"Close other FFB software first (Pit House, SimHub wheel FFB).", "ffb_on", K_TOG, 0, 0, 1, 1, L""},
+    {L"WHEEL", L"Click to cycle; the list comes from the last game start.", "ffb_wheel", K_WHEEL, 0, 0, 0, 0, L""},
+    {L"WHEEL STRENGTH", L"Overall wheel force.", "ffb_strength_pct", K_INT, 70, 0, 200, 5, L" %"},
+    {L"JOYSTICK (2 AXES)", L"The FFB joystick for the excavator's and loaders' tools.", "ffb_stick", K_STICK, 0, 0, 0, 0, L""},
+    {L"JOYSTICK STRENGTH", L"Overall joystick force.", "ffb_stick_strength_pct", K_INT, 70, 0, 200, 5, L" %"},
+    {L"INVERT DIRECTION", L"Turn on if the wheel pulls the wrong way.", "ffb_invert", K_TOG, 0, 0, 1, 1, L""},
+    {L"FORCE FEEDBACK IN THIRD PERSON", L"On: tool effects in third person too. Off: light centring.", "ffb_third_person", K_TOG, 1, 0, 1, 1, L""},
+};
+static const wchar_t *kFxLabel[10] = {L"CENTRING SPRING", L"DAMPER", L"SLOPE PULL", L"SIDEWAYS / BRAKING LOAD", L"JOLTS (BUMPS, HITS)", L"RUMBLE (ENGINE, ROAD, TRACKS)",
+                                      L"TOOL: STIFFNESS IN THE SOIL", L"TOOL: GRINDING", L"TOOL: THUD ON CONTACT", L"BUCKET EMPTYING"};
+static const char *kFxIni[10] = {"ffb_fx_centring_pct", "ffb_fx_damper_pct", "ffb_fx_slope_pct", "ffb_fx_load_pct", "ffb_fx_jolts_pct", "ffb_fx_rumble_pct",
+                                 "ffb_fx_tool_stiffness_pct", "ffb_fx_tool_grind_pct", "ffb_fx_tool_thud_pct", "ffb_fx_bucket_empty_pct"};
+static const wchar_t *kVehLabel[6] = {L"AUTO", L"TRUCK", L"LOADERS", L"HAULER", L"DOZER", L"EXCAVATOR"};
+enum { B_TAB0 = 60, B_FFBTEST = 64, B_OPT0 = 100, B_FX0 = 300 };  // option controls: B_OPT0 + tab * 40 + row * 4 + part; effects: B_FX0 + fx * 8 + column * 4 + part
+
+static std::wstring iniGetW(const char *key, const wchar_t *def = L"") {
+    wchar_t b[256];
+    GetPrivateProfileStringW(L"vr", widen(key).c_str(), def, b, 256, modIni().c_str());
+    return b;
+}
+static float iniGetF(const char *key, float def) {
+    const std::wstring v = iniGetW(key);
+    if (v.empty()) return def;
+    return (float)_wtof(v.c_str());
+}
+static void iniSetF(const char *key, float v, bool oneDecimal) {
+    wchar_t b[32];
+    if (oneDecimal) swprintf(b, 32, L"%.1f", v); else swprintf(b, 32, L"%d", (int)(v + (v >= 0 ? 0.5f : -0.5f)));
+    WritePrivateProfileStringW(L"vr", widen(key).c_str(), b, modIni().c_str());
+}
+static float fxDefault(int i, int col) {  // as the mod: first time from the older group settings; the joystick starts as the wheel
+    if (col == 1) return iniGetF(kFxIni[i], fxDefault(i, 0));
+    const char *grp = i <= 1 ? "ffb_spring_pct" : (i <= 5 ? "ffb_effects_pct" : "ffb_tool_pct");
+    return iniGetF(grp, 100.0f);
+}
+static std::string fxKey(int i, int col) { return col == 0 ? std::string(kFxIni[i]) : std::string("ffb_stick_") + (kFxIni[i] + 4); }
+static float fxGet(int i, int col) { return iniGetF(fxKey(i, col).c_str(), fxDefault(i, col)); }
+
+static void cycleDevice(bool wheel, int dir) {
+    // choices: auto, every device the mod found last time (vrprobe_ffb_devices.txt), none
+    std::vector<std::wstring> opt{L""};
+    if (FILE *f = _wfopen((workDir() + L"vrprobe_ffb_devices.txt").c_str(), L"rb")) {
+        char line[256];
+        while (fgets(line, sizeof line, f)) {
+            std::string l = line;
+            while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+            if (!l.empty()) opt.push_back(widen(l));
+        }
+        fclose(f);
+    }
+    opt.push_back(L"none");
+    const std::wstring cur = iniGetW(wheel ? "ffb_wheel" : "ffb_stick");
+    size_t k = 0;
+    for (size_t i = 0; i < opt.size(); i++) if (opt[i] == cur) { k = i; break; }
+    const std::wstring nv = opt[(k + opt.size() + (dir < 0 ? opt.size() - 1 : 1)) % opt.size()];
+    WritePrivateProfileStringW(L"vr", wheel ? L"ffb_wheel" : L"ffb_stick", nv.c_str(), modIni().c_str());
+    setStatus(std::wstring(wheel ? L"Wheel: " : L"Joystick: ") + (nv.empty() ? L"auto" : nv) +
+              (opt.size() <= 2 ? L"  (no device list yet: start the game once with force feedback ON)" : L""));
+}
+
+static const FOpt *tabOpts(int tab, int &n) {
+    if (tab == 0) { n = (int)(sizeof kSimOpts / sizeof kSimOpts[0]); return kSimOpts; }
+    n = (int)(sizeof kFfbOpts / sizeof kFfbOpts[0]);
+    return kFfbOpts;
+}
+static std::wstring optText(const FOpt &o) {
+    const float v = iniGetF(o.key, o.def);
+    wchar_t b[64];
+    if (o.kind == K_F1) swprintf(b, 64, L"%.1f%s", v, o.unit);
+    else if (o.kind == K_VEH) { int k = (int)v; if (k < 0 || k > 5) k = 0; return kVehLabel[k]; }
+    else swprintf(b, 64, L"%d%s", (int)(v + 0.5f), o.unit);
+    return b;
+}
+// One step of an option: dir +1 / -1 (toggles and device lists ignore the sign of a click on their button).
+static void optStep(const FOpt &o, int dir) {
+    if (o.kind == K_WHEEL || o.kind == K_STICK) { cycleDevice(o.kind == K_WHEEL, dir); return; }
+    float v = iniGetF(o.key, o.def);
+    if (o.kind == K_TOG) v = v != 0.0f ? 0.0f : 1.0f;
+    else if (o.kind == K_VEH) v = (float)(((int)v + 6 + dir) % 6);
+    else {
+        v += dir * o.step;
+        if (o.kind == K_F1) v = std::round(v * 10.0f) / 10.0f; else v = std::round(v / o.step) * o.step;
+        if (v < o.lo) v = o.lo;
+        if (v > o.hi) v = o.hi;
+    }
+    iniSetF(o.key, v, o.kind == K_F1);
+    std::wstring t = std::wstring(o.label) + L": " + (o.kind == K_TOG ? (v != 0.0f ? L"ON" : L"OFF") : optText(o));
+    t += g_live.empty() ? L"  (applies when the game starts)" : L"  (applied in game)";
+    setStatus(t);
+}
+static void fxStep(int i, int col, int dir) {
+    float v = fxGet(i, col) + dir * 10.0f;
+    v = std::round(v / 10.0f) * 10.0f;
+    if (v < 0) v = 0;
+    if (v > 300) v = 300;
+    iniSetF(fxKey(i, col).c_str(), v, false);
+    setStatus(std::wstring(kFxLabel[i]) + (col ? L", joystick: " : L", wheel: ") + std::to_wstring((int)v) + L" %" + (g_live.empty() ? L"  (applies when the game starts)" : L"  (applied in game)"));
+}
+// a value with - and + buttons; the value box takes the mouse wheel
+static void stepper(Graphics &g, int idBase, const std::wstring &val, float x, float y, float w) {
+    stampButton(g, idBase + 1, L"\x2212", x, y, 28, 26, false);
+    g_btns.push_back({idBase, RectF(x + 32, y, w - 64, 26)});
+    GraphicsPath p;
+    roundRect(p, x + 32, y, w - 64, 26, 5);
+    SolidBrush fb(g_hover == idBase ? Color(255, 250, 244, 226) : Color(255, 246, 240, 222));
+    g.FillPath(&fb, &p);
+    Pen kp(cInk, 1.6f);
+    g.DrawPath(&kp, &p);
+    text(g, val, g_mono, 14.0f, FontStyleBold, cInk, x + 32, y + 4, w - 64, StringAlignmentCenter);
+    stampButton(g, idBase + 2, L"+", x + w - 28, y, 28, 26, false);
+}
+static void paintFlatTabs(Graphics &g, float y0) {
+    static const wchar_t *tabs[3] = {L"SIMHUB", L"FORCE FEEDBACK", L"EFFECTS"};
+    const float tw = (W - 104) / 3.0f;
+    for (int t = 0; t < 3; t++) stampButton(g, B_TAB0 + t, tabs[t], 52 + t * tw + (t ? 4 : 0), y0, tw - 4, 32, g_tab == t);
+    float y = y0 + 44;
+    {   // live status line
+        std::wstring st;
+        Color c = cGrey;
+        if (!g_gameRun) st = L"Game not running: changes apply when it starts.";
+        else if (g_live.empty()) st = L"Game running, but not the Flat Earth Edition (started from the VR launcher or Steam?): changes apply on the next start.";
+        else if (g_tab == 0) {
+            const std::string sh = liveVal("simhub"), veh = liveVal("vehicle");
+            st = L"In game: " + std::wstring(sh == "2" ? L"sending motion" : (sh == "1" ? L"idle, not in a vehicle" : L"SimHub output off")) + (veh != "-" && !veh.empty() ? L" (" + widen(veh) + L")" : L"");
+            c = sh == "2" ? cGreen : cGrey;
+        } else {
+            const std::string f = liveVal("ffb");
+            const bool dev = f.find("wheel: ") == 0 || f.find("stick: ") == 0;
+            st = L"In game: " + (dev ? L"force feedback on " + widen(f) : L"force feedback " + widen(f));
+            c = dev ? cGreen : (f == "Off" ? cGrey : cAmber);
+        }
+        text(g, st, g_fam, 12.5f, FontStyleBold, c, 52, y, W - 104 - (g_tab == 1 ? 130 : 0));
+        if (g_tab == 1) stampButton(g, B_FFBTEST, liveVal("test") == "1" ? L"TESTING..." : L"TEST FORCES", W - 52 - 124, y - 4, 124, 24, false);
+        y += 28;
+    }
+    Pen dots(cDot, 1.4f);
+    dots.SetDashStyle(DashStyleDot);
+    if (g_tab < 2) {
+        int n = 0;
+        const FOpt *o = tabOpts(g_tab, n);
+        for (int r = 0; r < n; r++) {
+            const int id = B_OPT0 + g_tab * 40 + r * 4;
+            text(g, o[r].label, g_fam, 15.0f, FontStyleBold, cInk, 52, y + 2, 420);
+            hint(g, o[r].hint, cGrey, 52, y + 21, 430);
+            const float cx = W - 52 - 214;
+            if (o[r].kind == K_TOG) {
+                const bool on = iniGetF(o[r].key, o[r].def) != 0.0f;
+                stampButton(g, id, on ? L"ON" : L"OFF", W - 52 - 90, y + 4, 90, 28, on);
+            } else if (o[r].kind == K_WHEEL || o[r].kind == K_STICK) {
+                std::wstring v = iniGetW(o[r].key);
+                v = v.empty() ? L"AUTO" : (v == L"none" ? L"NONE" : v);
+                if (v.size() > 24) v = v.substr(0, 23) + L"\x2026";
+                stampButton(g, id, v.c_str(), cx, y + 4, 214, 28, false);
+            } else stepper(g, id, optText(o[r]), cx, y + 5, 214);
+            y += 52;
+            g.DrawLine(&dots, 52.0f, y - 6, W - 52.0f, y - 6);
+        }
+        if (g_tab == 0) {
+            stampButton(g, B_SIMDEF, L"INSTALL", W - 52 - 90, y + 4, 90, 28, false);
+            text(g, L"INSTALL SIMHUB DEFINITION", g_fam, 15.0f, FontStyleBold, cInk, 52, y + 2, 420);
+            hint(g, L"Copies the definition and icon to SimHub's ExternalSims folder.", cGrey, 52, y + 21, 430);
+        }
+        return;
+    }
+    text(g, L"WHEEL", g_fam, 13.0f, FontStyleBold, cRed, W - 52 - 290, y, 140, StringAlignmentCenter);
+    text(g, L"JOYSTICK", g_fam, 13.0f, FontStyleBold, cRed, W - 52 - 140, y, 140, StringAlignmentCenter);
+    hint(g, L"Each effect's share, 0..300 %.", cGrey, 52, y, 260);
+    y += 24;
+    for (int i = 0; i < 10; i++) {
+        text(g, kFxLabel[i], g_fam, 14.0f, FontStyleBold, cInk, 52, y + 5, W - 104 - 300);
+        for (int col = 0; col < 2; col++) stepper(g, B_FX0 + i * 8 + col * 4, std::to_wstring((int)(fxGet(i, col) + 0.5f)) + L" %", W - 52 - 290 + col * 150, y + 2, 140);
+        y += 36;
+        g.DrawLine(&dots, 52.0f, y - 4, W - 52.0f, y - 4);
+    }
+}
+// a click (dir +1, right click -1) or a wheel notch on a flat edition control; false: not one of them
+static bool flatClick(int id, int dir) {
+    if (id >= B_TAB0 && id < B_TAB0 + 3) { g_tab = id - B_TAB0; return true; }
+    if (id == B_FFBTEST) {
+        if (g_live.empty()) { setStatus(L"Start the game from this launcher first: the test runs in the game.", true); return true; }
+        if (FILE *f = _wfopen((workDir() + L"vrprobe_ffbtest.req").c_str(), L"wb")) fclose(f);
+        setStatus(iniGetF("ffb_on", 0) != 0.0f ? L"Force test: push right, push left, rumble." : L"Force feedback is OFF: turn it on first.", iniGetF("ffb_on", 0) == 0.0f);
+        return true;
+    }
+    if (id >= B_FX0 && id < B_FX0 + 80) {
+        const int k = id - B_FX0, i = k / 8, col = (k % 8) / 4, part = k % 4;
+        fxStep(i, col, part == 1 ? -1 : (part == 2 ? 1 : dir));
+        return true;
+    }
+    if (id >= B_OPT0 && id < B_OPT0 + 80) {
+        const int k = id - B_OPT0, tab = k / 40, r = (k % 40) / 4, part = k % 4;
+        int n = 0;
+        const FOpt *o = tabOpts(tab, n);
+        if (r >= n) return false;
+        optStep(o[r], part == 1 ? -1 : (part == 2 ? 1 : dir));
+        return true;
+    }
+    return false;
+}
+#endif
+
 static void paint(HDC hdc) {
     const int pw = (int)(W * g_scale), ph = (int)(H * g_scale);
     Bitmap bmp(pw, ph, PixelFormat32bppPARGB);
@@ -800,17 +1145,33 @@ static void paint(HDC hdc) {
     g.FillRectangle(&clipD, W / 2 - 40, 26.0f, 80.0f, 8.0f);
 
     // title
+#ifdef DT_FLAT
+    text(g, L"DIRT TOWN", g_fam, 40.0f, FontStyleBold, cInk, 52, 62, 480);
+    text(g, std::wstring(L"SIMHUB & FORCE FEEDBACK  \x00B7  ") + LAUNCHER_VERSION + L"  \x00B7  MOD BY LAFFER", g_mono, 12.0f, FontStyleRegular, cGrey, 54, 112, 560);
+#else
     text(g, L"DIRT TOWN VR", g_fam, 40.0f, FontStyleBold, cInk, 52, 62, 480);
     text(g, std::wstring(L"LAUNCHER & SETUP  \x00B7  ") + LAUNCHER_VERSION + L"  \x00B7  MOD BY LAFFER", g_mono, 12.0f, FontStyleRegular, cGrey, 54, 112, 560);
+#endif
     {   // red stamp, a little crooked
         GraphicsState st = g.Save();
+#ifdef DT_FLAT
+        g.TranslateTransform(W - 178, 106);  // the bigger stamp clears the UPDATE LOG button
+#else
         g.TranslateTransform(W - 150, 96);
+#endif
         g.RotateTransform(-6.0f);
         Pen sp(cRed, 3.0f);
         GraphicsPath p;
+#ifdef DT_FLAT
+        roundRect(p, -78, -25, 156, 50, 5);
+        g.DrawPath(&sp, &p);
+        text(g, L"FLAT EARTH", g_fam, 21.0f, FontStyleBold, cRed, -78, -23, 156, StringAlignmentCenter);
+        text(g, L"EDITION", g_fam, 14.0f, FontStyleBold, cRed, -78, 2, 156, StringAlignmentCenter);
+#else
         roundRect(p, -62, -22, 124, 44, 5);
         g.DrawPath(&sp, &p);
         text(g, L"VR READY", g_fam, 22.0f, FontStyleBold, cRed, -62, -15, 124, StringAlignmentCenter);
+#endif
         g.Restore(st);
     }
     Pen rule1(cInk, 2.5f), rule2(cInk, 1.0f);
@@ -847,6 +1208,9 @@ static void paint(HDC hdc) {
         g.DrawLine(&dots, 52.0f, y - 3, W - 52.0f, y - 3);
     }
 
+#ifdef DT_FLAT
+    paintFlatTabs(g, y + 12.0f);
+#else
     // keybinds
     const float ky = y + 10.0f;  // worst case (every check with a hint) still ends above the buttons
     label(g, L"KEYBINDS", 52, ky);
@@ -908,7 +1272,13 @@ static void paint(HDC hdc) {
         stampButton(g, B_MLOCK, g_mouseLock ? L"ON" : L"OFF", 52, oy6, 70, 28, g_mouseLock);
         text(g, L"LOCK MOUSE LOOK IN THE COCKPIT", g_fam, 15.0f, FontStyleBold, cInk, 136, oy6 + 1, 500);
         hint(g, L"The mouse does not turn the view while driving in the cockpit (from the start; the mouse block key still toggles it).", cGrey, 136, oy6 + 20, W - 136 - 52);
+        const float oy7 = oy6 + 50.0f;  // v0.9.99 music player
+        stampButton(g, B_MUSDIR, L"FOLDER", 52, oy7, 70, 28, false);
+        text(g, L"MUSIC PLAYER", g_fam, 15.0f, FontStyleBold, cInk, 136, oy7 + 1, 300);
+        stampButton(g, B_RADIO, L"RADIO STATIONS", W - 52 - 150, oy7, 150, 28, false);
+        hint(g, (g_musFolder.empty() ? std::wstring(L"Music: your Windows Music folder") : L"Music: " + g_musFolder) + L". Media keys play / skip; more in the VR menu, Music tab.", cGrey, 136, oy7 + 20, W - 136 - 52);
     }
+#endif
 
     // buttons
     const float by = H - 14 - 24 - 56;
@@ -1196,6 +1566,9 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_LBUTTONDOWN: {
             const int id = hit((short)LOWORD(l), (short)HIWORD(l));
             if (id < 0) { if (g_capture >= 0) { g_capture = -1; InvalidateRect(h, nullptr, FALSE); } return 0; }
+#ifdef DT_FLAT
+            if (flatClick(id, 1)) { InvalidateRect(h, nullptr, FALSE); return 0; }
+#endif
             if (id >= B_KEY0 && id < B_KEY0 + NKEYS) { g_capture = id - B_KEY0; setStatus(L"Press the new key for " + std::wstring(g_keys[g_capture].label) + L". Esc cancels."); SetFocus(h); return 0; }
             g_capture = -1;
             if (id == B_BROWSE) doBrowse();
@@ -1207,6 +1580,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             else if (id == B_RESET) doReset();
             else if (id == B_NEWS) showNews();
             else if (id == B_SIMDEF) doSimDef();
+            else if (id == B_MUSDIR) doMusicFolder();
+            else if (id == B_RADIO) doRadio();
             else if (id == B_MATCH) {
                 g_matchFov = !g_matchFov;
                 WritePrivateProfileStringW(L"vr", L"match_headset_fov", g_matchFov ? L"1" : L"0", modIni().c_str());
@@ -1269,6 +1644,27 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             InvalidateRect(h, nullptr, FALSE);
             return 0;
         }
+#ifdef DT_FLAT
+        case WM_RBUTTONDOWN: {  // one step down
+            const int id = hit((short)LOWORD(l), (short)HIWORD(l));
+            if (id >= 0 && flatClick(id, -1)) InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
+        case WM_MOUSEWHEEL: {
+            POINT pt = {(short)LOWORD(l), (short)HIWORD(l)};
+            ScreenToClient(h, &pt);
+            const int id = hit(pt.x, pt.y);
+            bool ok = id >= B_FX0 && id < B_FX0 + 80;
+            if (id >= B_OPT0 && id < B_OPT0 + 80) {  // value boxes only (not toggles or device lists)
+                int n = 0;
+                const FOpt *o = tabOpts((id - B_OPT0) / 40, n);
+                const int r = ((id - B_OPT0) % 40) / 4;
+                ok = r < n && o[r].kind != K_TOG && o[r].kind != K_WHEEL && o[r].kind != K_STICK;
+            }
+            if (ok && flatClick(id, GET_WHEEL_DELTA_WPARAM(w) > 0 ? 1 : -1)) InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
+#endif
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {
             if (g_capture < 0) break;
@@ -1340,16 +1736,24 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
         wc.lpfnWndProc = proc;
         wc.hInstance = inst;
         wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+#ifdef DT_FLAT
+        wc.lpszClassName = L"DirtTownSimHubFFB";
+#else
         wc.lpszClassName = L"DirtTownVRLauncher";
+#endif
         wc.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));  // launcher.ico (launcher.rc)
         if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
         RegisterClassW(&wc);
         RECT r = {0, 0, (LONG)(W * g_scale), (LONG)(H * g_scale)};
         const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         AdjustWindowRect(&r, style, FALSE);
-        g_hwnd = CreateWindowW(wc.lpszClassName, L"Dirt Town VR", style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+        g_hwnd = CreateWindowW(wc.lpszClassName, APP_TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
         ShowWindow(g_hwnd, show);
+#ifdef DT_FLAT
+        SetTimer(g_hwnd, 1, 1000, nullptr);  // the game's status line
+#else
         SetTimer(g_hwnd, 1, 2000, nullptr);
+#endif
         if (g_gameDir.empty()) setStatus(L"Dirt Town was not found automatically: press BROWSE.", true);
         else if (g_modDir.empty()) setStatus(L"Press INSTALL, then LAUNCH.");
         else setStatus(L"Ready.");

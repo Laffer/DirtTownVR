@@ -50,6 +50,9 @@ struct Overlay {
     const uint8_t *hudPix = nullptr;  // optional performance HUD: RGBA8, straight alpha; its own layer above the panel
     uint32_t hudW = 0, hudH = 0;
     Quad hud{};
+    const uint8_t *musPix = nullptr;  // optional music player popup: RGBA8, straight alpha; its own layer above the HUD
+    uint32_t musW = 0, musH = 0;
+    Quad mus{};
     // Foveation debug: one RGBA8 (straight alpha) image per eye covering that eye's whole image; drawn as a quad layer at 1 m that
     // maps 1:1 onto the eye image, visible to that eye only.
     const uint8_t *dbgPix[2] = {nullptr, nullptr};

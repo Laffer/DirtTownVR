@@ -12,6 +12,9 @@ Tested headsets:
 
 Other OpenXR headsets and runtimes should work but are untested. With VDXR, set FORCE in the launcher to OFF so the game uses VDXR instead of SteamVR.
 
+**No headset?** The Flat Earth Edition (`DirtTown SimHub FFB.exe`) runs the game on the monitor with only the SimHub motion output and
+force feedback. See "Flat Earth Edition" below.
+
 ---
 
 ## 1. Requirements
@@ -27,6 +30,10 @@ Other OpenXR headsets and runtimes should work but are untested. With VDXR, set 
 2. Close the game and run **`DirtTown vr launcher.exe`**. It finds Dirt Town through Steam (or use BROWSE).
 3. Press **INSTALL AND UPDATE**. This copies the mod into the game folder; your settings (`vrprobe.ini`) are kept.
 4. Start SteamVR and press **LAUNCH**.
+
+The zip has two launchers that use the same mod files and settings; start the one you want:
+- **`DirtTown vr launcher.exe`**: the VR mod (headset).
+- **`DirtTown SimHub FFB.exe`**: no headset, the game on the monitor with SimHub motion and force feedback (the Flat Earth Edition, see below).
 
 To update, download the new zip and press INSTALL AND UPDATE again: the MOD FILES line tells you when the game folder has an older version. See section 3 for everything the launcher does.
 
@@ -96,6 +103,8 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 
 ### Mouse in the menu
 While the VR menu is open the mouse moves a cursor in the menu: click tabs and rows, click the arrows beside a value to change it, click buttons and checkboxes, or use the wheel over a row.
+To move the menu, hold the left button on its title ("VR OPTIONS") and drag; it turns to keep facing you and stays there next
+time. Right click on the title puts it back in the centre.
 
 ### Foveated rendering (Foveated tab)
 
@@ -110,6 +119,15 @@ While the VR menu is open the mouse moves a cursor in the menu: click tabs and r
 - Select the row, press 5, then press the button (hold several for a chord, Esc cancels, 4 clears). Buttons that are already held when you start are ignored, so latching switches do not get in the way. Up to 128 buttons per device.
 - Each binding has its own **hold time** (Instant to 10 s, default Instant).
 - Built-in gamepad defaults when nothing is bound: hold **LB + RB** 2 s = VR menu, hold **LB** 2 s = recenter. With the menu open: D-pad / left stick navigate and change values, A = action, B = close and save, LB / RB = previous / next tab. Menu presses do not reach the game.
+
+### Music player (Music tab)
+- Plays **your own music** (MP3, FLAC, WAV, M4A / AAC / ALAC, WMA; OGG / Opus if Windows has the codec) or **internet radio** (MP3 / AAC streams) inside the game, with Windows' own decoders. Nothing extra to install.
+- **Music folder**: your Windows Music folder, or choose one with FOLDER in the launcher (MUSIC PLAYER row). Subfolders are included. "Music folder [5 = rescan]" in the Music tab reads it again.
+- **Radio stations**: `radio.txt` next to `vrprobe.ini`, one station per line as `Name | stream address` (http or https; .pls / .m3u links work). RADIO STATIONS in the launcher opens it in Notepad; an example list is created on first use: English simulator radios first (TruckersFM, Simulator Radio, TruckSimFM, BigRig FM, TruckStopRadio), then country, easy listening, dance, rock, synthwave, ambient, deep house and five more SomaFM stations. "Radio stations [5 = reload]" reads it again.
+- **Controls**: the keyboard media keys (play / pause, next, previous) work by default. Source switch and show / hide player keys can be set in the Bindings tab, and all five on controller / joystick / wheel buttons in the Buttons tab. The Music tab has play / pause, next, previous, source, volume, shuffle and the popup settings.
+- **Popup**: a card under your view shows the track or station, artist and album (radio: the song now playing), progress, state and volume for a few seconds whenever something changes (popup time, default 5 s). The show / hide player key keeps it up until pressed again. It is hidden while the VR menu is open and in flat mode. "Player opacity" (Music tab, 10..100 %) makes the card see-through, in the cab too.
+- **In the cab**: in a vehicle (cockpit view), choose "Place player in this cab" in the Music tab. The menu closes and the card follows your view for 3 seconds: look at the dashboard spot you want, and it stays there, moving with the vehicle like a car radio. Each cab gets its own spot and is recognised by its parts when you get in again (4 on the row clears it). "Player in the cab" sets when it shows there: Always (default), On changes, or Off. "Placing distance" sets how far ahead it is put. To fit it over the cab's own radio, use the rows under it: "Cab player size" (this cab's card, 0.5 cm steps) and Move left / right, down / up, away / nearer (0.5 cm) and Turn, Tilt, Roll (1 degree), in the card's own directions; hold 4 / 6 to repeat. While one of these rows is selected the card stays visible with the menu open. It needs the cockpit position lock (on by default); elsewhere the popup shows under your view.
+- The player starts the first time you use it, or with the game if "Play music when the game starts" is on. Your last track or station is remembered.
 
 ### SimHub motion output
 - Sends the vehicle's motion to SimHub as an external sim (UDP, `127.0.0.1:30777`, about 100 Hz): speed, yaw / pitch / roll, surge / sway / heave, plus the **vehicle name and id**.
@@ -126,6 +144,22 @@ While the VR menu is open the mouse moves a cursor in the menu: click tabs and r
    Note: the SimHub profiles are placeholders, and vehicle detection only knows the truck, loaders, hauler and dozer so far.
 4. For automatic profile switching, use the game's vehicle id (`truck`, `loaders`, `hauler`, `dozer`) in SimHub's profile / car filter.
 
+### Flat Earth Edition: SimHub and force feedback without VR
+`DirtTown SimHub FFB.exe` is a second launcher for players without a headset. It installs the same mod files and starts the
+game with no VR at all: the game looks and plays exactly as normal, and the mod only reads the vehicle for the SimHub motion
+output and the force feedback (wheel and FFB joystick).
+- SteamVR is not needed and is never started.
+- The launcher is the settings menu. Three tabs hold every SimHub, force feedback and effect setting of the VR menu:
+  - **SIMHUB:** motion output on / off, UDP port, motion strength, tilt limit, motion smoothing, view switch smoothing, vehicle for the SimHub profile, and INSTALL SIMHUB DEFINITION.
+  - **FORCE FEEDBACK:** on / off, wheel and joystick device and strength, invert direction, force feedback in third person, and TEST FORCES (runs in the game).
+  - **EFFECTS:** each effect's share for the wheel and the joystick (0..300 %).
+- Click **-** / **+**, or turn the mouse wheel over a value (right click also steps down). Changes are saved to `vrprobe.ini` at once,
+  and a game started from this launcher picks them up within a second, so you can tune the forces while driving.
+  The line under the tabs shows what the game is doing (sending motion, which vehicle, the force feedback devices).
+- The settings are the same `vrprobe.ini` as the VR edition, so both launchers share them.
+- Wheel and joystick device lists come from the last game start (start once with force feedback ON).
+- Button bindings (motion output toggle, bucket dump) are set in the VR menu's Buttons tab; without a headset add them to `vrprobe.ini` by hand (`bind4_*`, `bind5_*`).
+
 ## 7. The options panel
 
 | Tab | Contents |
@@ -135,9 +169,10 @@ While the VR menu is open the mouse moves a cursor in the menu: click tabs and r
 | Comfort | head-coupled camera, axes, recalibrate mouse sensitivity, comfort vignette, dynamic resolution, steady game clock, performance overlay |
 | UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing |
 | SimHub | motion output on/off, UDP port, motion smoothing, view switch smoothing, vehicle for SimHub profile, live values and status |
-| Bindings | keys: recenter, panel, first person, mouse block, screenshot, VR / flat switch (click or press 5, then the new key) |
-| Buttons | controller / joystick button bindings and their hold times |
+| Bindings | keys: recenter, panel, first person, mouse block, screenshot, VR / flat switch, music play / pause, next, previous, source switch, show player (click or press 5, then the new key) |
+| Buttons | controller / joystick button bindings and their hold times (scrolls) |
 | Foveated | fixed foveated rendering (variable rate shading) and eye-tracking status |
+| Music | music player: source, play / pause, next, previous, volume, shuffle, popup, autoplay, player in the cab (place, size, distance), music folder, radio stations |
 
 
 ### Flat mode (VR / monitor switch)
@@ -178,7 +213,15 @@ Force feedback, SimHub output and controller bindings keep working in flat mode.
 | `recenter_on_vehicle` | 0 | 1 = 1.5 s after getting into a vehicle, turn the cockpit view to face the cab's forward from the seat (your head direction at that moment does not matter) |
 | `simhub_vehicle` | 0 | 0 = automatic, 1..4 = truck, loaders, hauler, dozer |
 | `screenshot_size_pct` | 50 | screenshot size: 100, 50 or 25 % |
-| `bindN_dev`, `bindN_btn`, `bindN_hold_s` | empty | button bindings (N = 0 menu, 1 recenter, 2 first person, 3 mouse block) |
+| `bindN_dev`, `bindN_btn`, `bindN_hold_s` | empty | button bindings (N = 0 menu, 1 recenter, 2 first person, 3 mouse block, 4 motion output, 5 bucket dump, 6 VR / flat switch, 7-11 music play / pause, next, previous, source switch, show player) |
+| `music_folder` | empty | music folder (empty = your Windows Music folder) |
+| `music_play_key`, `music_next_key`, `music_prev_key`, `music_source_key`, `music_show_key` | 0xB3, 0xB0, 0xB1, none, none | music player keys (media keys by default; `none` = unbound) |
+| `music_source`, `music_volume`, `music_shuffle` | 0, 60, 0 | 0 local music, 1 internet radio; volume 0..100; shuffle |
+| `music_popup`, `music_popup_s`, `music_autoplay` | 1, 5, 0 | player popup on changes and its time in seconds; start playing with the game |
+| `music_opacity_pct` | 100 | music card opacity (10..100 %) |
+| `menu_offset_x`, `menu_offset_y` | 0, 0 | where the VR menu was dragged, as a share of its distance (right, up) |
+| `music_cab_mode`, `music_cab_width_cm`, `music_cab_place_cm` | 2, 20, 60 | player in the cab: 0 off, 1 on changes, 2 always; card width; placing distance |
+| `music_cab_1` .. `music_cab_32` | empty | the spot, rotation and size of the card in each cab, and the cab's part layout it is recognised by (written by "Place player in this cab" and the adjust rows) |
 
 To reset everything, delete `vrprobe.ini`.
 
@@ -211,9 +254,12 @@ Report problems in the [Discord channel](https://discord.com/channels/7479671028
 |---|---|
 | `vrprobe.dll`, `SDL3_real.dll` | the mod and the real SDL (keep together) |
 | `DirtTown vr launcher.exe`, `DirtTownVR.ini` | the launcher and its saved game folder |
+| `DirtTown SimHub FFB.exe`, `DirtTownSimHubFFB.ini` | the Flat Earth Edition launcher (no VR: SimHub and force feedback) and its saved game folder |
+| `vrprobe_status.txt`, `vrprobe_ffbtest.req` | Flat Earth Edition: the running game's status for its launcher, and the launcher's force test request |
 | `vrprobe.ini` | your settings (created at first run) |
 | `vrprobe.log`, `vrprobe_couple_trace.csv`, `vrprobe_perf.csv` | logs, rewritten every run (`vrprobe_perf.csv`: CPU and GPU time of every frame; the log's `timing:` lines summarise it) |
 | `simhub\Dirt Town.simdef`, `simhub\icon.jpg` | SimHub definition and icon |
+| `radio.txt` | internet radio stations for the music player (`Name \| address` per line) |
 | `CHANGELOG.md` | history of every version and what changed |
 
 ## Building from source (developers)
