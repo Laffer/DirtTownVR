@@ -11,40 +11,53 @@ struct Case {
 };
 
 inline std::vector<Case> &cases() {
-    static std::vector<Case> c;
-    return c;
+    static std::vector<Case> all;
+    return all;
 }
 
 inline int &failures() {
-    static int f = 0;
-    return f;
+    static int count = 0;
+    return count;
 }
 
 struct Register {
-    Register(const char *n, void (*f)()) {
-        cases().push_back({n, f});
+    Register(const char *name, void (*body)()) {
+        cases().push_back({name, body});
     }
 };
+
+// The checks are functions rather than branches in the macros, so the lint measures a test's own complexity, not the
+// harness's.
+inline void check(bool passed, const char *file, int line, const char *condition) {
+    if (!passed) {
+        std::printf("  %s:%d: CHECK(%s) failed\n", file, line, condition);
+        ++failures();
+    }
+}
+
+inline void checkNear(double actual, double expected, double tolerance, const char *file, int line,
+                      const char *actualText, const char *expectedText) {
+    if (!(std::fabs(actual - expected) <= tolerance)) {
+        std::printf("  %s:%d: CHECK_NEAR(%s, %s) failed: %g vs %g\n", file, line, actualText, expectedText, actual,
+                    expected);
+        ++failures();
+    }
+}
 }  // namespace test
 
 #define TEST(name)                                                                                                     \
     static void name();                                                                                                \
-    static test::Register name##_register(#name, name);                                                                \
+    static const test::Register name##_register(#name, name);                                                          \
     static void name()
 
-#define CHECK(cond)                                                                                                    \
-    do {                                                                                                               \
-        if (!(cond)) {                                                                                                 \
-            std::printf("  %s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond);                                     \
-            ++test::failures();                                                                                        \
-        }                                                                                                              \
-    } while (0)
+#define CHECK(cond) test::check(static_cast<bool>(cond), __FILE__, __LINE__, #cond)
 
-#define CHECK_NEAR(a, b, eps)                                                                                          \
+// The values go through constants: the expected values are the test's data, which readability-magic-numbers accepts in
+// a constant's initialiser.
+#define CHECK_NEAR(actual, expected, tolerance)                                                                        \
     do {                                                                                                               \
-        const double a_ = (a), b_ = (b);                                                                               \
-        if (!(std::fabs(a_ - b_) <= (eps))) {                                                                          \
-            std::printf("  %s:%d: CHECK_NEAR(%s, %s) failed: %g vs %g\n", __FILE__, __LINE__, #a, #b, a_, b_);         \
-            ++test::failures();                                                                                        \
-        }                                                                                                              \
-    } while (0)
+        const double actualValue = (actual);                                                                           \
+        const double expectedValue = (expected);                                                                       \
+        const double toleranceValue = (tolerance);                                                                     \
+        test::checkNear(actualValue, expectedValue, toleranceValue, __FILE__, __LINE__, #actual, #expected);           \
+    } while (false)
