@@ -88,41 +88,31 @@ else()
   message(STATUS "dirttown-vr: SDL_gpu_d3d12.c already patched")
 endif()
 
-# Find the shim sources wherever they are under this folder (src/, source/, flat, ...), ignoring build output.
-file(GLOB_RECURSE _vrxr_hits "${CMAKE_CURRENT_SOURCE_DIR}/vrxr.cpp")
-list(FILTER _vrxr_hits EXCLUDE REGEX "/(build|_deps|out)/")
-if(NOT _vrxr_hits)
-  file(GLOB _top RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/*")
-  file(GLOB _sub RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/*/*")
-  list(FILTER _sub EXCLUDE REGEX "^(build|out)/")
-  message(FATAL_ERROR
-    "vrxr.cpp not found under: ${CMAKE_CURRENT_SOURCE_DIR}\n"
-    "Top level: ${_top}\n"
-    "One level down: ${_sub}\n"
-    "(file names must be exactly vrprobe.cpp, vrxr.cpp, vrxr.h - Windows may hide a .txt extension)")
-endif()
-list(GET _vrxr_hits 0 _vrxr_path)
-get_filename_component(VR_SRC_DIR "${_vrxr_path}" DIRECTORY)
-foreach(_f vrprobe.cpp vrxr.h)
-  if(NOT EXISTS "${VR_SRC_DIR}/${_f}")
-    message(FATAL_ERROR "${_f} is missing next to vrxr.cpp (${VR_SRC_DIR}). Copy all three files into the same folder.")
-  endif()
-endforeach()
-message(STATUS "dirttown-vr: sources in ${VR_SRC_DIR}")
+set(SRC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 set_target_properties(SDL3-shared PROPERTIES OUTPUT_NAME "SDL3_real")
 # Release layout: only "DirtTown vr launcher.exe" and CHANGELOG.md in the root folder; vrprobe.dll, SDL3_real.dll, openvr_api.dll and simhub\ go into mod\
 set_target_properties(SDL3-shared PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>/mod")
 
-add_library(vrprobe SHARED "${VR_SRC_DIR}/vrprobe.cpp" "${VR_SRC_DIR}/vrxr.cpp" "${VR_SRC_DIR}/music.cpp")
+# Headset backend (src/xr): OpenXR, plus OpenVR as the optional second backend
+add_library(dtvr_xr STATIC "${SRC}/xr/vrxr.cpp")
+target_include_directories(dtvr_xr PUBLIC "${SRC}/xr" PRIVATE ${openvr_SOURCE_DIR}/headers)
+target_link_libraries(dtvr_xr PUBLIC openxr_loader "${openvr_SOURCE_DIR}/lib/win64/openvr_api.lib")
+
+# v0.9.99 music player (src/music): Media Foundation (decoding), XAudio2 (output), WinHTTP (radio), property store (tags)
+add_library(dtvr_music STATIC "${SRC}/music/music.cpp")
+target_include_directories(dtvr_music PUBLIC "${SRC}/music")
+target_link_libraries(dtvr_music PUBLIC mfplat mfreadwrite mfuuid xaudio2 winhttp propsys ole32 shell32 shlwapi)
+# static libraries stay out of the release layout in $<CONFIG>
+set_target_properties(dtvr_xr dtvr_music PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+
+# The mod (src/mod): vrprobe.dll, loaded by the game in place of SDL
+add_library(vrprobe SHARED "${SRC}/mod/vrprobe.cpp")
 target_include_directories(vrprobe PRIVATE
   ${sdl3_SOURCE_DIR}/include
   ${sdl3_SOURCE_DIR}/src
   ${sdl3_SOURCE_DIR}/src/dynapi)
-target_include_directories(vrprobe PRIVATE ${openvr_SOURCE_DIR}/headers)
-target_link_libraries(vrprobe PRIVATE openxr_loader gdiplus ws2_32 pdh "${openvr_SOURCE_DIR}/lib/win64/openvr_api.lib")
-# v0.9.99 music player: Media Foundation (decoding), XAudio2 (output), WinHTTP (radio), property store (tags)
-target_link_libraries(vrprobe PRIVATE mfplat mfreadwrite mfuuid xaudio2 winhttp propsys ole32 shell32 shlwapi)
+target_link_libraries(vrprobe PRIVATE dtvr_xr dtvr_music gdiplus ws2_32 pdh)
 if(MSVC)
   # openvr_api.dll is loaded on demand: the mod still starts (OpenXR) when the file is missing
   target_link_libraries(vrprobe PRIVATE delayimp)
@@ -139,17 +129,17 @@ add_custom_command(TARGET vrprobe POST_BUILD
 add_custom_command(TARGET vrprobe POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/simhub" "$<TARGET_FILE_DIR:vrprobe>/simhub")
 
-# Launcher / setup program ("DirtTown vr launcher.exe"): finds the game, installs the mod files, edits key bindings, starts the game.
-if(EXISTS "${VR_SRC_DIR}/launcher.cpp")
-  add_executable(DirtTownVR WIN32 "${VR_SRC_DIR}/launcher.cpp" "${VR_SRC_DIR}/launcher.rc")  # launcher.rc: the exe / window icon (launcher.ico)
-  set_target_properties(DirtTownVR PROPERTIES OUTPUT_NAME "DirtTown vr launcher")
-  target_link_libraries(DirtTownVR PRIVATE gdiplus ole32 shell32 shlwapi advapi32 user32 gdi32)
-  # the launcher's UPDATE LOG window reads CHANGELOG.md from its own folder
-  add_custom_command(TARGET DirtTownVR POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md" $<TARGET_FILE_DIR:DirtTownVR>)
-  # v0.10.3: the flat edition ("DirtTown SimHub FFB.exe"): the same launcher source for players without a headset (SimHub and force feedback)
-  add_executable(DirtTownFlat WIN32 "${VR_SRC_DIR}/launcher.cpp" "${VR_SRC_DIR}/launcher.rc")
-  set_target_properties(DirtTownFlat PROPERTIES OUTPUT_NAME "DirtTown SimHub FFB")
-  target_compile_definitions(DirtTownFlat PRIVATE DT_FLAT=1)
-  target_link_libraries(DirtTownFlat PRIVATE gdiplus ole32 shell32 shlwapi advapi32 user32 gdi32)
-endif()
+# Launcher / setup program (src/launcher, "DirtTown vr launcher.exe"): finds the game, installs the mod files, edits key bindings, starts the game.
+set(LAUNCHER_SOURCES "${SRC}/launcher/launcher.cpp" "${SRC}/launcher/launcher.rc")  # launcher.rc: the exe / window icon (launcher.ico)
+set(LAUNCHER_LIBS gdiplus ole32 shell32 shlwapi advapi32 user32 gdi32)
+add_executable(DirtTownVR WIN32 ${LAUNCHER_SOURCES})
+set_target_properties(DirtTownVR PROPERTIES OUTPUT_NAME "DirtTown vr launcher")
+target_link_libraries(DirtTownVR PRIVATE ${LAUNCHER_LIBS})
+# the launcher's UPDATE LOG window reads CHANGELOG.md from its own folder
+add_custom_command(TARGET DirtTownVR POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md" $<TARGET_FILE_DIR:DirtTownVR>)
+# v0.10.3: the flat edition ("DirtTown SimHub FFB.exe"): the same launcher source for players without a headset (SimHub and force feedback)
+add_executable(DirtTownFlat WIN32 ${LAUNCHER_SOURCES})
+set_target_properties(DirtTownFlat PROPERTIES OUTPUT_NAME "DirtTown SimHub FFB")
+target_compile_definitions(DirtTownFlat PRIVATE DT_FLAT=1)
+target_link_libraries(DirtTownFlat PRIVATE ${LAUNCHER_LIBS})

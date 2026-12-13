@@ -5,14 +5,15 @@ is in `CHANGELOG.md`.
 
 ## The pieces
 
-The repository builds four things:
+The repository builds four things. Each part has its own folder under `src`, and `src/xr` and `src/music` are static
+libraries linked into the mod:
 
 | Output | Source | What it is |
 |---|---|---|
-| `mod\vrprobe.dll` | `src/vrprobe.cpp`, `src/vrxr.cpp`, `src/music.cpp` | The mod. The game loads it in place of SDL. |
+| `mod\vrprobe.dll` | `src/mod`, `src/xr`, `src/music` | The mod. The game loads it in place of SDL. |
 | `mod\SDL3_real.dll` | SDL 3.4.0 (fetched), plus a small patch from `CMakeLists.txt` | The real SDL, which the mod forwards to. |
-| `DirtTown vr launcher.exe` | `src/launcher.cpp`, `src/launcher.rc` | The installer and launcher for VR. |
-| `DirtTown SimHub FFB.exe` | the same `src/launcher.cpp`, built with `DT_FLAT=1` | The launcher and settings window for the flat (no headset) edition. |
+| `DirtTown vr launcher.exe` | `src/launcher` | The installer and launcher for VR. |
+| `DirtTown SimHub FFB.exe` | the same `src/launcher`, built with `DT_FLAT=1` | The launcher and settings window for the flat (no headset) edition. |
 
 `mod\openvr_api.dll` (copied from the OpenVR SDK) and the `simhub\` folder (SimHub game definition) ship next to
 `vrprobe.dll`.
@@ -23,7 +24,7 @@ The repository builds four things:
 `SDL3_DYNAMIC_API` names a DLL, SDL calls that DLL's `SDL_DYNAPI_entry` to fill the game's table of SDL functions. The
 launcher sets the variable and starts the game. Nothing is injected and no game file is changed.
 
-`SDL_DYNAPI_entry` (end of `vrprobe.cpp`):
+`SDL_DYNAPI_entry` (end of `src/mod/vrprobe.cpp`):
 
 1. Loads `SDL3_real.dll` from the mod's folder and lets it fill the table.
 2. Keeps a copy of the real function pointers in `g_real`, a struct generated from SDL's own `SDL_dynapi_procs.h`
@@ -95,7 +96,7 @@ up axis, so the view still tilts with the vehicle.
 
 ## Source map
 
-### `src/vrprobe.cpp` (8,673 lines)
+### `src/mod/vrprobe.cpp` (8,673 lines)
 
 One translation unit with about 560 file-level `g_*` variables. The sections, in file order:
 
@@ -122,7 +123,7 @@ One translation unit with about 560 file-level `g_*` variables. The sections, in
 | 8225–8480 | Force-feedback diagnostics hooks, input hooks (`H_SDL_PollEvent`, mouse), rendering-path diagnostics |
 | 8480–8673 | `SDL_DYNAPI_entry`, hook installation, thread start |
 
-### `src/vrxr.cpp` / `vrxr.h` (1,754 + 111 lines)
+### `src/xr/vrxr.cpp` / `vrxr.h` (1,754 + 111 lines)
 
 The headset backend behind a small C-style interface (`namespace vrxr`):
 - OpenXR with D3D12: instance, session, swapchains, quad layers (UI, cursor, panel, performance overlay, music card,
@@ -131,13 +132,13 @@ The headset backend behind a small C-style interface (`namespace vrxr`):
 - Eye gaze (`XR_EXT_eye_gaze_interaction`), variable-rate-shading images, GPU timestamps, and the loading-screen
   watchdog.
 
-### `src/music.cpp` / `music.h` (1,254 + 46 lines)
+### `src/music/music.cpp` / `music.h` (1,254 + 46 lines)
 
 The music player: library scan, Media Foundation decoding, XAudio2 output, and internet radio (WinHTTP, playlists,
 ICY titles, MP3 / ADTS framing). Commands go through a queue to the player thread. `music::info()` returns a copy of
 the state.
 
-### `src/launcher.cpp` (1,767 lines)
+### `src/launcher/launcher.cpp` (1,767 lines)
 
 A Win32 + GDI+ window, built twice: VR, and flat with `DT_FLAT`. It finds the game through Steam's registry and
 `libraryfolders.vdf`, installs and uninstalls the mod files, and shows the checklist (SteamVR, OpenXR runtime). It also

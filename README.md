@@ -269,4 +269,4 @@ Not needed to play: the release zip is ready to use. Needs Visual Studio 2022 (C
     cmake -S . -B build -A x64
     cmake --build build --config Release
 
-The first run downloads SDL 3.4.0, the OpenXR loader and OpenVR, and patches SDL a little. The result in `build\Release` has the same layout as the release zip. If the game's own SDL is newer than 3.4.0, raise `GIT_TAG` in `CMakeLists.txt`. Source: `srcrprobe.cpp` (the mod), `srcrxr.cpp` / `vrxr.h` (OpenXR / OpenVR), `src\launcher.cpp` (the launcher). `launch.bat` is an old helper for starting without the launcher.
+The first run downloads SDL 3.4.0, the OpenXR loader and OpenVR, and patches SDL a little. The result in `build\Release` has the same layout as the release zip. If the game's own SDL is newer than 3.4.0, raise `GIT_TAG` in `CMakeLists.txt`. Source: `src\mod` (the mod, `vrprobe.dll`), `src\xr` (OpenXR / OpenVR), `src\music` (the music player), `src\launcher` (both launchers). See `docs/architecture.md` for how the code fits together.
