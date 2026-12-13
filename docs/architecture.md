@@ -177,8 +177,30 @@ The first configure downloads SDL 3.4.0, the OpenXR SDK 1.1.63 and OpenVR 2.15.6
 | F5 / F6 | UI panel smaller / larger |
 | Shift + key left of 1 | Image dump |
 
+## Shared and pure code
+
+Code without game, headset or Windows-window state lives in headers that the unit tests include directly:
+
+| Header | Contents |
+|---|---|
+| `src/common/keys.h` | key names as written in `vrprobe.ini` (mod and launchers) |
+| `src/mod/mathutil.h` | quaternion and 3x3 matrix helpers, angles, soft limit |
+| `src/mod/history.h` | per-frame value histories (head coupling) |
+| `src/mod/camera_block.h` | recognising the game's camera block, with its field layout |
+| `src/mod/projection.h` | each eye's symmetric and asymmetric frustum, projection scale and shift |
+| `src/mod/simhub_packet.h` | the SimHub UDP packet layout |
+| `src/music/frames.h` | MP3 / ADTS frame parsing for internet radio |
+| `src/launcher/steam_paths.h` | Steam library folders from `libraryfolders.vdf` |
+
 ## Tests
 
-There are no automated tests yet. Changes are checked by building and by playing in a headset. `vrprobe.log` reports
-what the mod found (camera-block layout, cab lock, coupling calibration) and is the first thing to read when something
-breaks.
+`tests/` holds unit tests for those headers, with a small built-in harness (`tests/test.h`, no dependencies). They
+build with the rest (`DTVR_BUILD_TESTS`, on by default) and run with:
+
+```
+ctest --test-dir build -C Release --output-on-failure
+```
+
+CI (`.github/workflows/build.yml`) builds everything, runs the tests and uploads the release layout on every push and
+pull request. What needs the game or a headset is checked by playing. `vrprobe.log` reports what the mod found
+(camera-block layout, cab lock, coupling calibration) and is the first thing to read when something breaks.

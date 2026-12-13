@@ -14,6 +14,10 @@
 #include <cwchar>
 #include <string>
 #include <vector>
+#include "../common/keys.h"
+#include "steam_paths.h"
+using dtvr::textToVk;
+using dtvr::vkToText;
 
 using namespace Gdiplus;
 
@@ -172,29 +176,8 @@ static std::wstring workDir() { return g_modDir.empty() ? g_pkgDir : g_modDir; }
 static std::wstring modIni() { return workDir() + L"vrprobe.ini"; }
 
 // ---------------------------------------------------------------- key names (same text as vrprobe.ini)
-static std::string vkToText(int vk) {
-    char b[32];
-    if (vk >= VK_F1 && vk <= VK_F24) snprintf(b, sizeof b, "F%d", vk - VK_F1 + 1);
-    else if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) snprintf(b, sizeof b, "%c", vk);
-    else if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) snprintf(b, sizeof b, "Num%d", vk - VK_NUMPAD0);
-    else snprintf(b, sizeof b, "0x%02X", vk);
-    return b;
-}
-static int textToVk(const char *s, int def) {
-    while (*s == ' ') s++;
-    if (!*s) return def;
-    if ((s[0] == 'F' || s[0] == 'f') && isdigit((unsigned char)s[1])) {
-        const int n = atoi(s + 1);
-        if (n >= 1 && n <= 24) return VK_F1 + n - 1;
-    }
-    if (!_strnicmp(s, "Num", 3) && isdigit((unsigned char)s[3])) return VK_NUMPAD0 + (s[3] - '0');
-    if (s[1] == 0 && isalnum((unsigned char)s[0])) return toupper((unsigned char)s[0]);
-    char *e = nullptr;
-    const long v = strtol(s, &e, 0);
-    if (e != s && v > 0 && v < 255) return (int)v;
-    return def;
-}
 static std::wstring keyName(int vk) {
+    if (vk == 0) return L"NOT SET";  // "none" in vrprobe.ini
     if (vk >= VK_F1 && vk <= VK_F24) { wchar_t b[8]; swprintf(b, 8, L"F%d", vk - VK_F1 + 1); return b; }
     if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) { wchar_t b[12]; swprintf(b, 12, L"NUM %d", vk - VK_NUMPAD0); return b; }
     UINT sc = MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC);
@@ -246,20 +229,11 @@ static void findLibraries() {
     size_t n;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) txt.append(buf, n);
     fclose(f);
-    size_t pos = 0;
-    while ((pos = txt.find("\"path\"", pos)) != std::string::npos) {
-        pos += 6;
-        const size_t a = txt.find('"', pos);
-        if (a == std::string::npos) break;
-        const size_t b = txt.find('"', a + 1);
-        if (b == std::string::npos) break;
-        std::string p = txt.substr(a + 1, b - a - 1), q;
-        for (size_t i = 0; i < p.size(); i++) { q += p[i]; if (p[i] == '\\' && i + 1 < p.size() && p[i + 1] == '\\') i++; }
+    for (const std::string &q : dtvr::vdfLibraryPaths(txt)) {
         std::wstring w = slash(widen(q));
         bool dup = false;
         for (auto &l : g_libs) if (lower(l) == lower(w)) dup = true;
         if (!dup) g_libs.push_back(w);
-        pos = b + 1;
     }
 }
 static std::wstring findGame() {

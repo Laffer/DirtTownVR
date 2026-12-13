@@ -34,6 +34,12 @@
 
 #include "vrxr.h"
 #include "music.h"
+#include "../common/keys.h"
+#include "mathutil.h"
+#include "history.h"
+#include "camera_block.h"
+#include "projection.h"
+#include "simhub_packet.h"
 #include <shlobj.h>
 
 #include <cmath>
@@ -53,6 +59,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+using namespace dtvr;
 
 // ---------------------------------------------------------------------------
 // Jump table layout, generated from SDL's own X-macro list (same as SDL_dynapi.c)
@@ -163,14 +171,7 @@ static bool traceOn() { return g_tracing && g_trace; }
 // ---------------------------------------------------------------------------
 // Matrix heuristics. m[] is the raw memory order of 16 floats.
 // ---------------------------------------------------------------------------
-static bool nearf(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps; }
 
-static uint64_t hash64(const void *p, size_t n) {
-    uint64_t h = 1469598103934665603ull;
-    const unsigned char *b = (const unsigned char *)p;
-    for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; }
-    return h;
-}
 
 // Returns a description, or nullptr if m does not look like a camera matrix.
 static const char *classify(const float *m, char *extra, size_t extraSize) {
@@ -399,15 +400,7 @@ static bool vrsActive() { return g_vrsBuilt && g_vrsSet; }
 // x_clip = a * x + sx * w, y_clip = c * y + sy * w for this eye (symmetric unless "match headset projection" is on)
 static void frustumParams(int eye, float &a, float &c, float &sx, float &sy) {
     const XrEyeData &xe = g_xe[eye];
-    a = 1.0f / xe.tanH;
-    c = 1.0f / xe.tanV;
-    sx = sy = 0.0f;
-    if (g_matchFov) {
-        a = 2.0f / (xe.tR - xe.tL);
-        c = 2.0f / (xe.tU - xe.tD);
-        sx = -(xe.tR + xe.tL) / (xe.tR - xe.tL);
-        sy = -(xe.tU + xe.tD) / (xe.tU - xe.tD);
-    }
+    projectionParams(EyeFrustum{xe.tanH, xe.tanV, xe.tL, xe.tR, xe.tU, xe.tD}, g_matchFov, a, c, sx, sy);
 }
 static int g_renderScale = 100;                           // saved render scale (percent)
 static int g_scaleApplied = 100;                          // render scale in effect: the size reported to the game
@@ -463,19 +456,8 @@ static float g_kY = 0.0f, g_kP = 0.0f;             // game view rotation (rad) p
 static float g_cplI[2] = {0, 0};                   // rotation (yaw, pitch) the injection has added to the game camera
 static float g_cplIa[2] = {0, 0};                  // rotation as the game has actually applied it by the time of this frame's camera block (delayed)
 static float g_cplLag = 2.0f;                      // frames between the mouse movement injected in a frame and the game's camera showing it (measured ~2.0)
-static const int HN = 10;
 static float g_cplHist[2][HN];                     // injected rotation history, [0] = this frame, [1] = previous frame, ...
 static float g_pxHist[2][HN];                      // mouse pixels (injected last frame + real) history for the sensitivity regression
-static float histAt(const float *h, float d) {     // value d frames ago, linear interpolation
-    if (d < 0.0f) d = 0.0f;
-    if (d > HN - 1.001f) d = HN - 1.001f;
-    const int i = (int)d;
-    const float f = d - (float)i;
-    return (1.0f - f) * h[i] + f * h[i + 1];
-}
-static void histPush(float *h, float v) { for (int i = HN - 1; i > 0; i--) h[i] = h[i - 1]; h[0] = v; }
-static void histScale(float *h, float k) { for (int i = 0; i < HN; i++) h[i] *= k; }
-static void histFill(float *h, float v) { for (int i = 0; i < HN; i++) h[i] = v; }
 static int g_cplAxes = 1;                          // head coupling axes: 0 = yaw + pitch, 1 = horizontal only
 struct BlkRec { float f5, f27, head, elev; };
 static BlkRec g_blkRec[6];                         // camera blocks seen (eye 0) in the last complete game frame, for the trace
@@ -543,7 +525,6 @@ static double g_regSxy[3] = {0, 0, 0}, g_regSxx[3] = {0, 0, 0};  // per camera m
 static float g_regPos[3] = {0, 0, 0}, g_regFwd[2] = {0, 1}, g_regIaPrev = 0.0f, g_pivR = 0.0f;
 static int g_regMode = -1;
 static bool g_regHave = false;
-static float wrapPi(float a) { while (a > 3.14159265f) a -= 6.2831853f; while (a < -3.14159265f) a += 6.2831853f; return a; }
 static bool g_loadScr = true;                      // loading-screen watchdog (keeps the headset alive while the game is not rendering)
 static int g_msSmoothMs = 0;                      // mouse smoothing time constant (ms, 0 = off): mouse counts arrive in whole steps that do not line up with the frames
 static float g_msAcc[2] = {0, 0}, g_msOut[2] = {0, 0};  // counts waiting to be released / released and waiting to go to the game
@@ -729,15 +710,6 @@ static unsigned g_inPoll = 0, g_inMotion = 0, g_inRelCalls = 0, g_inRelNonzero =
 
 static std::string iniPath() { return std::string(g_dir) + "vrprobe.ini"; }
 
-static std::string vkToText(int vk) {
-    char b[32];
-    if (vk == 0) return "none";
-    if (vk >= VK_F1 && vk <= VK_F24) snprintf(b, sizeof b, "F%d", vk - VK_F1 + 1);
-    else if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) snprintf(b, sizeof b, "%c", vk);
-    else if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) snprintf(b, sizeof b, "Num%d", vk - VK_NUMPAD0);
-    else snprintf(b, sizeof b, "0x%02X", vk);
-    return b;
-}
 static std::string vkDisplay(int vk) {
     switch (vk) {
         case 0: return "Not set";
@@ -755,22 +727,6 @@ static std::string vkDisplay(int vk) {
     }
     return t;
 }
-static int textToVk(const char *s, int def) {
-    while (*s == ' ') s++;
-    if (!*s) return def;
-    if (!_strnicmp(s, "none", 4)) return 0;
-    if ((s[0] == 'F' || s[0] == 'f') && isdigit((unsigned char)s[1])) {
-        const int n = atoi(s + 1);
-        if (n >= 1 && n <= 24) return VK_F1 + n - 1;
-    }
-    if (!_strnicmp(s, "Num", 3) && isdigit((unsigned char)s[3])) return VK_NUMPAD0 + (s[3] - '0');
-    if (s[1] == 0 && isalnum((unsigned char)s[0])) return toupper((unsigned char)s[0]);
-    char *e = nullptr;
-    const long v = strtol(s, &e, 0);
-    if (e != s && v > 0 && v < 255) return (int)v;
-    return def;
-}
-static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 static float iniF(const char *k, float d) {
     char b[64];
     GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
@@ -1107,58 +1063,7 @@ static void loadSettings() {
     saveSettings();  // writes defaults for anything missing, so every key is visible in the file
 }
 
-static void quatToMat(const float q[4], float m[9]) {
-    const float x = q[0], y = q[1], z = q[2], w = q[3];
-    m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y - z * w);     m[2] = 2 * (x * z + y * w);
-    m[3] = 2 * (x * y + z * w);     m[4] = 1 - 2 * (x * x + z * z); m[5] = 2 * (y * z - x * w);
-    m[6] = 2 * (x * z - y * w);     m[7] = 2 * (y * z + x * w);     m[8] = 1 - 2 * (x * x + y * y);
-}
-static void quatMul(const float a[4], const float b[4], float o[4]) {
-    o[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
-    o[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
-    o[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
-    o[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
-}
-static void quatNormalize(float q[4]) {
-    const float l = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-    if (l > 1e-6f) for (int i = 0; i < 4; i++) q[i] /= l; else { q[0] = q[1] = q[2] = 0; q[3] = 1; }
-}
 
-// ---- cockpit camera lock helpers (3x3 row-major matrices)
-static void m3mul(const float *a, const float *b, float *o) {
-    float t[9];
-    for (int i = 0; i < 3; i++)
-        for (int j = 0; j < 3; j++) t[i * 3 + j] = a[i * 3 + 0] * b[0 * 3 + j] + a[i * 3 + 1] * b[1 * 3 + j] + a[i * 3 + 2] * b[2 * 3 + j];
-    memcpy(o, t, sizeof t);
-}
-static void m3tr(const float *a, float *o) {
-    float t[9];
-    for (int i = 0; i < 3; i++)
-        for (int j = 0; j < 3; j++) t[i * 3 + j] = a[j * 3 + i];
-    memcpy(o, t, sizeof t);
-}
-static void matToQuat(const float m[9], float q[4]) {
-    const float tr = m[0] + m[4] + m[8];
-    if (tr > 0.0f) {
-        const float s = std::sqrt(tr + 1.0f) * 2.0f;
-        q[3] = 0.25f * s; q[0] = (m[7] - m[5]) / s; q[1] = (m[2] - m[6]) / s; q[2] = (m[3] - m[1]) / s;
-    } else if (m[0] > m[4] && m[0] > m[8]) {
-        const float s = std::sqrt(1.0f + m[0] - m[4] - m[8]) * 2.0f;
-        q[3] = (m[7] - m[5]) / s; q[0] = 0.25f * s; q[1] = (m[1] + m[3]) / s; q[2] = (m[2] + m[6]) / s;
-    } else if (m[4] > m[8]) {
-        const float s = std::sqrt(1.0f + m[4] - m[0] - m[8]) * 2.0f;
-        q[3] = (m[2] - m[6]) / s; q[0] = (m[1] + m[3]) / s; q[1] = 0.25f * s; q[2] = (m[5] + m[7]) / s;
-    } else {
-        const float s = std::sqrt(1.0f + m[8] - m[0] - m[4]) * 2.0f;
-        q[3] = (m[3] - m[1]) / s; q[0] = (m[2] + m[6]) / s; q[1] = (m[5] + m[7]) / s; q[2] = 0.25f * s;
-    }
-    quatNormalize(q);
-}
-static float matAngle(const float *a, const float *b) {  // angle of the rotation between two orientations
-    float tr = 0.0f;
-    for (int i = 0; i < 9; i++) tr += a[i] * b[i];
-    return std::acos(clampf((tr - 1.0f) * 0.5f, -1.0f, 1.0f));
-}
 // Eye-0 scene draw (240-byte block): keep it as a lock reference candidate when its Model looks like a rigid, uniformly scaled part near the camera.
 static unsigned g_labAniso = 0;  // candidates with per-axis scale (this frame)
 static void labSample(const float *f) {
@@ -1903,9 +1808,6 @@ static bool passIsSceneSized(const PassRec &p) {
 
 // The scene-constants block: 1744 bytes in the demo, 2128 in the full game (v0.1.0). The fields the mod uses sit at the same
 // place in both (the full game appended data); isCameraBlock checks that before anything is patched.
-static const Uint32 kCamMax = 2128;
-static bool isCamLen(Uint32 n) { return n == 1744 || n == 2128; }
-static bool isCameraBlock(const float *f);
 static void camLenSeen(const float *f, Uint32 n) {  // log once per size whether the block has the expected layout
     static Uint32 seen[4] = {0, 0, 0, 0};
     for (int i = 0; i < 4; i++) { if (seen[i] == n) return; if (!seen[i]) { seen[i] = n; break; } }
@@ -1915,16 +1817,6 @@ static void camLenSeen(const float *f, Uint32 n) {  // log once per size whether
     if (!ok)
         for (Uint32 i = 0; i < n / 4; i += 8)
             logf("  [%3u] %10.4f %10.4f %10.4f %10.4f %10.4f %10.4f %10.4f %10.4f", i, f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4], f[i + 5], f[i + 6], f[i + 7]);
-}
-static bool isCameraBlock(const float *f) {
-    if (!nearf(f[63], 1.0f, 1e-3f) || std::fabs(f[51]) > 1e-3f || std::fabs(f[55]) > 1e-3f || std::fabs(f[59]) > 1e-3f)
-        return false;
-    for (int c = 0; c < 3; c++) {
-        const float *v = f + 48 + 4 * c;
-        if (std::fabs(std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) - 1.0f) > 0.02f) return false;
-    }
-    // M's w row must equal the camera forward direction (= -row 2 of the view rotation)
-    return nearf(f[3], -f[50], 2e-3f) && nearf(f[7], -f[54], 2e-3f) && nearf(f[11], -f[58], 2e-3f);
 }
 
 // Preview mode: fixed IPD, no head tracking. f = the scene-constants block (436 or 532 floats), patched in place.
@@ -5123,24 +5015,6 @@ static void endFrame() {
 // Motion values come from the game's own camera pose (without our VR changes) while the player is in a vehicle; on foot the packets
 // keep flowing but carry zero motion and "user not in control".
 // ---------------------------------------------------------------------------
-#pragma pack(push, 1)
-struct SimHubPacket {
-    uint32_t GameSignature, TelemetrySignature;
-    uint16_t LayoutMajorVersion, LayoutMinorVersion;
-    uint64_t EmitterInstanceId;
-    uint8_t PacketId;
-    uint64_t PacketsCounter;
-    uint8_t IsSessionRunning, IsSessionPaused;
-    uint64_t SessionId;
-    uint8_t IsReplay, IsUserInControl, IsAIInControl, IsSpectator;
-    double SessionTimeSeconds;
-    uint32_t PhysicsDiscontinuityCounter;
-    float SpeedKmh, YawDegrees, PitchDegrees, RollDegrees, LocalSurgeMs2, LocalSwayMs2, LocalHeaveMs2;
-    char VehicleName[256];  // UTF-8, zero padded
-    char VehicleId[128];
-};
-#pragma pack(pop)
-static_assert(sizeof(SimHubPacket) == 467, "SimHub packet layout mismatch");
 
 struct SimShared {
     float speed, yaw, pitch, roll, surge, sway, heave;
@@ -5324,12 +5198,6 @@ static void simUpdate() {
         logf("simhub%s: speed %.1f km/h yaw %.0f pitch %.1f roll %.1f accel surge %.2f sway %.2f heave %.2f m/s2", mode == 3 ? " (third person)" : "", sh.speed, sh.yaw, sh.pitch, sh.roll, sh.surge, sh.sway, sh.heave);
 }
 
-static float softLimit(float x, float L) {  // linear up to 70 % of L, then eases toward L
-    const float k = 0.7f * L, a = std::fabs(x);
-    if (a <= k) return x;
-    const float r = L - k;
-    return (x < 0.0f ? -1.0f : 1.0f) * (k + r * std::tanh((a - k) / r));
-}
 
 static DWORD WINAPI simThread(LPVOID) {
     WSADATA w;
@@ -6164,14 +6032,9 @@ static void updateXrEyeData() {
                      std::atan(e.tanU) * 57.29578f, std::atan(-e.tanD) * 57.29578f, (std::atan(-e.tanL) + std::atan(e.tanR)) * 57.29578f, (std::atan(e.tanU) + std::atan(-e.tanD)) * 57.29578f);
             }
         }
-        g_xe[i].tanH = std::fmax(std::fabs(e.tanL), std::fabs(e.tanR));
-        g_xe[i].tanV = std::fmax(std::fabs(e.tanU), std::fabs(e.tanD));
-        if (!(g_xe[i].tanH > 0.1f)) g_xe[i].tanH = 1.0f;
-        if (!(g_xe[i].tanV > 0.1f)) g_xe[i].tanV = 1.0f;
-        g_xe[i].tL = e.tanL; g_xe[i].tR = e.tanR; g_xe[i].tU = e.tanU; g_xe[i].tD = e.tanD;
-        if (!(g_xe[i].tR - g_xe[i].tL > 0.2f) || !(g_xe[i].tU - g_xe[i].tD > 0.2f)) {  // unusable values: fall back to the symmetric frustum
-            g_xe[i].tL = -g_xe[i].tanH; g_xe[i].tR = g_xe[i].tanH; g_xe[i].tU = g_xe[i].tanV; g_xe[i].tD = -g_xe[i].tanV;
-        }
+        const EyeFrustum fr = eyeFrustum(e.tanL, e.tanR, e.tanU, e.tanD);
+        g_xe[i].tanH = fr.tanH; g_xe[i].tanV = fr.tanV;
+        g_xe[i].tL = fr.tL; g_xe[i].tR = fr.tR; g_xe[i].tU = fr.tU; g_xe[i].tD = fr.tD;
     }
     {   // eye geometry for diagnosing double vision: separation, cant (angle between the eyes' view directions), per-eye pose
         static float lastIpd = -1.0f, lastCant = -1.0f;
