@@ -60,7 +60,7 @@ static float iniGetF(const char *key, float def) {
     if (v.empty()) {
         return def;
     }
-    return (float)_wtof(v.c_str());
+    return static_cast<float>(_wtof(v.c_str()));
 }
 
 static void iniSetF(const char *key, float v, bool oneDecimal) {
@@ -68,7 +68,7 @@ static void iniSetF(const char *key, float v, bool oneDecimal) {
     if (oneDecimal) {
         swprintf(b, 32, L"%.1f", v);
     } else {
-        swprintf(b, 32, L"%d", (int)(v + (v >= 0 ? 0.5f : -0.5f)));
+        swprintf(b, 32, L"%d", static_cast<int>(v + (v >= 0 ? 0.5f : -0.5f)));
     }
     WritePrivateProfileStringW(L"vr", widen(key).c_str(), b, modIni().c_str());
 }
@@ -123,10 +123,10 @@ static void cycleDevice(bool wheel, int dir) {
 
 const FOpt *tabOpts(int tab, int &n) {
     if (tab == 0) {
-        n = (int)(sizeof kSimOpts / sizeof kSimOpts[0]);
+        n = static_cast<int>(sizeof kSimOpts / sizeof kSimOpts[0]);
         return kSimOpts;
     }
-    n = (int)(sizeof kFfbOpts / sizeof kFfbOpts[0]);
+    n = static_cast<int>(sizeof kFfbOpts / sizeof kFfbOpts[0]);
     return kFfbOpts;
 }
 
@@ -136,13 +136,13 @@ static std::wstring optText(const FOpt &o) {
     if (o.kind == K_F1) {
         swprintf(b, 64, L"%.1f%s", v, o.unit);
     } else if (o.kind == K_VEH) {
-        int k = (int)v;
+        int k = static_cast<int>(v);
         if (k < 0 || k > 5) {
             k = 0;
         }
         return kVehLabel[k];
     } else {
-        swprintf(b, 64, L"%d%s", (int)std::lround(v), o.unit);
+        swprintf(b, 64, L"%d%s", static_cast<int>(std::lround(v)), o.unit);
     }
     return b;
 }
@@ -157,9 +157,9 @@ static void optStep(const FOpt &o, int dir) {
     if (o.kind == K_TOG) {
         v = v != 0.0f ? 0.0f : 1.0f;
     } else if (o.kind == K_VEH) {
-        v = (float)(((int)v + 6 + dir) % 6);
+        v = static_cast<float>((static_cast<int>(v) + 6 + dir) % 6);
     } else {
-        v += dir * o.step;
+        v += static_cast<float>(dir) * o.step;
         if (o.kind == K_F1) {
             v = std::round(v * 10.0f) / 10.0f;
         } else {
@@ -179,7 +179,7 @@ static void optStep(const FOpt &o, int dir) {
 }
 
 static void fxStep(int i, int col, int dir) {
-    float v = fxGet(i, col) + dir * 10.0f;
+    float v = fxGet(i, col) + static_cast<float>(dir) * 10.0f;
     v = std::round(v / 10.0f) * 10.0f;
     if (v < 0) {
         v = 0;
@@ -188,7 +188,8 @@ static void fxStep(int i, int col, int dir) {
         v = 300;
     }
     iniSetF(fxKey(i, col).c_str(), v, false);
-    setStatus(std::wstring(kFxLabel[i]) + (col ? L", joystick: " : L", wheel: ") + std::to_wstring((int)v) + L" %" +
+    setStatus(std::wstring(kFxLabel[i]) + ((col != 0) ? L", joystick: " : L", wheel: ") +
+              std::to_wstring(static_cast<int>(v)) + L" %" +
               (g_live.empty() ? L"  (applies when the game starts)" : L"  (applied in game)"));
 }
 
@@ -200,7 +201,7 @@ static void stepper(Graphics &g, int idBase, const std::wstring &val, float x, f
     roundRect(p, x + 32, y, w - 64, 26, 5);
     SolidBrush fb(g_hover == idBase ? Color(255, 250, 244, 226) : Color(255, 246, 240, 222));
     g.FillPath(&fb, &p);
-    Pen kp(cInk, 1.6f);
+    Pen const kp(cInk, 1.6f);
     g.DrawPath(&kp, &p);
     text(g, val, g_mono, 14.0f, FontStyleBold, cInk, x + 32, y + 4, w - 64, StringAlignmentCenter);
     stampButton(g, idBase + 2, L"+", x + w - 28, y, 28, 26, false);
@@ -210,7 +211,8 @@ void paintFlatTabs(Graphics &g, float y0) {
     static const wchar_t *tabs[3] = {L"SIMHUB", L"FORCE FEEDBACK", L"EFFECTS"};
     const float tw = (W - 104) / 3.0f;
     for (int t = 0; t < 3; t++) {
-        stampButton(g, B_TAB0 + t, tabs[t], 52 + t * tw + (t ? 4 : 0), y0, tw - 4, 32, g_tab == t);
+        stampButton(g, B_TAB0 + t, tabs[t], 52.0f + static_cast<float>(t) * tw + ((t != 0) ? 4.0f : 0.0f), y0,
+                    tw - 4.0f, 32, g_tab == t);
     }
     float y = y0 + 44;
     {  // live status line
@@ -222,7 +224,8 @@ void paintFlatTabs(Graphics &g, float y0) {
             st =
                 L"Game running, but not the Flat Earth Edition (started from the VR launcher or Steam?): changes apply on the next start.";
         } else if (g_tab == 0) {
-            const std::string sh = liveVal("simhub"), veh = liveVal("vehicle");
+            const std::string sh = liveVal("simhub");
+            const std::string veh = liveVal("vehicle");
             st = L"In game: " +
                  std::wstring(sh == "2" ? L"sending motion"
                                         : (sh == "1" ? L"idle, not in a vehicle" : L"SimHub output off")) +
@@ -234,7 +237,7 @@ void paintFlatTabs(Graphics &g, float y0) {
             st = L"In game: " + (dev ? L"force feedback on " + widen(f) : L"force feedback " + widen(f));
             c = dev ? cGreen : (f == "Off" ? cGrey : cAmber);
         }
-        text(g, st, g_fam, 12.5f, FontStyleBold, c, 52, y, W - 104 - (g_tab == 1 ? 130 : 0));
+        text(g, st, g_fam, 12.5f, FontStyleBold, c, 52, y, W - 104 - (g_tab == 1 ? 130.0f : 0.0f));
         if (g_tab == 1) {
             stampButton(g, B_FFBTEST, liveVal("test") == "1" ? L"TESTING..." : L"TEST FORCES", W - 52 - 124, y - 4, 124,
                         24, false);
@@ -281,8 +284,8 @@ void paintFlatTabs(Graphics &g, float y0) {
     for (int i = 0; i < 10; i++) {
         text(g, kFxLabel[i], g_fam, 14.0f, FontStyleBold, cInk, 52, y + 5, W - 104 - 300);
         for (int col = 0; col < 2; col++) {
-            stepper(g, B_FX0 + i * 8 + col * 4, std::to_wstring((int)std::lround(fxGet(i, col))) + L" %",
-                    W - 52 - 290 + col * 150, y + 2, 140);
+            stepper(g, B_FX0 + i * 8 + col * 4, std::to_wstring(static_cast<int>(std::lround(fxGet(i, col)))) + L" %",
+                    W - 52 - 290 + static_cast<float>(col) * 150.0f, y + 2, 140);
         }
         y += 36;
         g.DrawLine(&dots, 52.0f, y - 4, W - 52.0f, y - 4);
@@ -309,12 +312,18 @@ bool flatClick(int id, int dir) {
         return true;
     }
     if (id >= B_FX0 && id < B_FX0 + 80) {
-        const int k = id - B_FX0, i = k / 8, col = (k % 8) / 4, part = k % 4;
+        const int k = id - B_FX0;
+        const int i = k / 8;
+        const int col = (k % 8) / 4;
+        const int part = k % 4;
         fxStep(i, col, part == 1 ? -1 : (part == 2 ? 1 : dir));
         return true;
     }
     if (id >= B_OPT0 && id < B_OPT0 + 80) {
-        const int k = id - B_OPT0, tab = k / 40, r = (k % 40) / 4, part = k % 4;
+        const int k = id - B_OPT0;
+        const int tab = k / 40;
+        const int r = (k % 40) / 4;
+        const int part = k % 4;
         int n = 0;
         const FOpt *o = tabOpts(tab, n);
         if (r >= n) {

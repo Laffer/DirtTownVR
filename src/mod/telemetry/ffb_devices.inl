@@ -15,7 +15,7 @@ struct FfbDev {
     Uint32 feat = 0;
     bool steer = false;  // effects use the single steering axis
     SDL_HapticEffectID eSpr = -1, eDmp = -1, eCon = -1, eSin = -1;
-    SDL_HapticEffect spr, dmp, con, sin;
+    SDL_HapticEffect spr{}, dmp{}, con{}, sin{};
     float lSpr = -1, lDmp = -1, lCx = 9, lCy = 9, lSm = -1, lSp = -1;
     double tCon = 0, tSin = 0, tCnd = 0;
 };
@@ -23,7 +23,7 @@ struct FfbDev {
 static std::string lowerStr(const std::string &s) {
     std::string o = s;
     for (char &c : o) {
-        c = (char)tolower((unsigned char)c);
+        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
     }
     return o;
 }
@@ -57,8 +57,8 @@ static void ffbDir(SDL_HapticDirection &d, const FfbDev &v, float x, float y) {
             d.dir[0] = 10000;
             return;
         }
-        d.dir[0] = (Sint32)(10000.0f * x / l);
-        d.dir[1] = (Sint32)(10000.0f * y / l);
+        d.dir[0] = static_cast<Sint32>(10000.0f * x / l);
+        d.dir[1] = static_cast<Sint32>(10000.0f * y / l);
     } else {
         d.dir[0] = 10000;
     }
@@ -69,7 +69,7 @@ static void ffbCond(SDL_HapticEffect &e, const FfbDev &v, Uint16 type, float k) 
     e.condition.type = type;
     ffbDir(e.condition.direction, v, 1.0f, 0.0f);
     e.condition.length = SDL_HAPTIC_INFINITY;
-    const Sint16 c = (Sint16)(clampf(k, 0.0f, 1.0f) * 32767.0f);
+    const Sint16 c = static_cast<Sint16>(clampf(k, 0.0f, 1.0f) * 32767.0f);
     for (int a = 0; a < 3; a++) {
         if (a > 0 && !(v.role == 2 && v.axes >= 2 && a == 1)) {
             continue;
@@ -85,10 +85,10 @@ static void ffbConst(SDL_HapticEffect &e, const FfbDev &v, float x, float y) {
     e.constant.length = SDL_HAPTIC_INFINITY;
     if (v.role == 2 && v.axes >= 2 && !v.steer) {
         ffbDir(e.constant.direction, v, x, y);
-        e.constant.level = (Sint16)(clampf(std::sqrt(x * x + y * y), 0.0f, 1.0f) * 32767.0f);
+        e.constant.level = static_cast<Sint16>(clampf(std::sqrt(x * x + y * y), 0.0f, 1.0f) * 32767.0f);
     } else {
         ffbDir(e.constant.direction, v, 1.0f, 0.0f);
-        e.constant.level = (Sint16)(clampf(x, -1.0f, 1.0f) * 32767.0f);
+        e.constant.level = static_cast<Sint16>(clampf(x, -1.0f, 1.0f) * 32767.0f);
     }
 }
 
@@ -97,8 +97,8 @@ static void ffbSine(SDL_HapticEffect &e, const FfbDev &v, float mag, float perio
     e.periodic.type = SDL_HAPTIC_SINE;
     ffbDir(e.periodic.direction, v, 1.0f, 0.0f);
     e.periodic.length = SDL_HAPTIC_INFINITY;
-    e.periodic.period = (Uint16)clampf(periodMs, 10.0f, 1000.0f);
-    e.periodic.magnitude = (Sint16)(clampf(mag, 0.0f, 1.0f) * 32767.0f);
+    e.periodic.period = static_cast<Uint16>(clampf(periodMs, 10.0f, 1000.0f));
+    e.periodic.magnitude = static_cast<Sint16>(clampf(mag, 0.0f, 1.0f) * 32767.0f);
 }
 
 static void ffbClose(FfbDev &v) {
@@ -106,7 +106,7 @@ static void ffbClose(FfbDev &v) {
         return;
     }
     g_real.SDL_StopHapticEffects(v.h);
-    for (SDL_HapticEffectID e : {v.eSpr, v.eDmp, v.eCon, v.eSin}) {
+    for (SDL_HapticEffectID const e : {v.eSpr, v.eDmp, v.eCon, v.eSin}) {
         if (e >= 0) {
             g_real.SDL_DestroyHapticEffect(v.h, e);
         }
@@ -116,7 +116,7 @@ static void ffbClose(FfbDev &v) {
     v = FfbDev();
 }
 
-static SDL_HapticEffectID ffbMake(FfbDev &v, SDL_HapticEffect &e, const char *what) {
+static SDL_HapticEffectID ffbMake(FfbDev const &v, SDL_HapticEffect const &e, const char *what) {
     const SDL_HapticEffectID id = g_real.SDL_CreateHapticEffect(v.h, &e);
     if (id < 0) {
         logf("ffb: %s: %s effect not created: %s", v.name.c_str(), what, g_real.SDL_GetError());
@@ -141,13 +141,13 @@ static bool ffbOpen(FfbDev &v, SDL_HapticID id, const std::string &name, int rol
     v.feat = g_real.SDL_GetHapticFeatures(v.h);
     v.axes = g_real.SDL_GetNumHapticAxes(v.h);
     v.steer = (role == 1);
-    if (v.feat & SDL_HAPTIC_GAIN) {
+    if ((v.feat & SDL_HAPTIC_GAIN) != 0u) {
         g_real.SDL_SetHapticGain(v.h, 100);
     }
-    if (v.feat & SDL_HAPTIC_AUTOCENTER) {
+    if ((v.feat & SDL_HAPTIC_AUTOCENTER) != 0u) {
         g_real.SDL_SetHapticAutocenter(v.h, 0);
     }
-    if (v.feat & SDL_HAPTIC_CONSTANT) {
+    if ((v.feat & SDL_HAPTIC_CONSTANT) != 0u) {
         ffbConst(v.con, v, 0.0f, 0.0f);
         v.eCon = ffbMake(v, v.con, "constant");
         if (v.eCon < 0 && v.steer) {  // driver refuses the single steering axis: address the first axis instead
@@ -156,20 +156,20 @@ static bool ffbOpen(FfbDev &v, SDL_HapticID id, const std::string &name, int rol
             v.eCon = ffbMake(v, v.con, "constant (axis 1)");
         }
     }
-    if (v.feat & SDL_HAPTIC_SPRING) {
+    if ((v.feat & SDL_HAPTIC_SPRING) != 0u) {
         ffbCond(v.spr, v, SDL_HAPTIC_SPRING, 0.0f);
         v.eSpr = ffbMake(v, v.spr, "spring");
     }
-    if (v.feat & SDL_HAPTIC_DAMPER) {
+    if ((v.feat & SDL_HAPTIC_DAMPER) != 0u) {
         ffbCond(v.dmp, v, SDL_HAPTIC_DAMPER, 0.0f);
         v.eDmp = ffbMake(v, v.dmp, "damper");
     }
-    if (v.feat & SDL_HAPTIC_SINE) {
+    if ((v.feat & SDL_HAPTIC_SINE) != 0u) {
         ffbSine(v.sin, v, 0.0f, 50.0f);
         v.eSin = ffbMake(v, v.sin, "sine");
     }
     logf("ffb: %s opened as the %s: %d axes, features 0x%x, %s, effects: spring %s, damper %s, constant %s, sine %s",
-         name.c_str(), role == 1 ? "wheel" : "joystick", v.axes, (unsigned)v.feat,
+         name.c_str(), role == 1 ? "wheel" : "joystick", v.axes, static_cast<unsigned>(v.feat),
          v.steer ? "steering axis" : "cartesian axes", v.eSpr >= 0 ? "ok" : "-", v.eDmp >= 0 ? "ok" : "-",
          v.eCon >= 0 ? "ok" : "-", v.eSin >= 0 ? "ok" : "-");
     return true;

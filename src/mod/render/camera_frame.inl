@@ -10,7 +10,9 @@ static void recordCameraBlock(const float *f) {
         g_cbN = 0;
     }
     if (g_cbN < 6) {
-        const float bx = f[48 + 2], by = f[48 + 6], bz = f[48 + 10];  // back axis of the view rotation
+        const float bx = f[48 + 2];
+        const float by = f[48 + 6];
+        const float bz = f[48 + 10];  // back axis of the view rotation
         g_blkRec[g_cbN++] = {f[5], f[27], std::atan2(-bx, bz) * 57.29578f,
                              std::asin(clampf(by, -1.0f, 1.0f)) * -57.29578f};
     }
@@ -97,13 +99,15 @@ static void learnOrbitRadius(const float *f) {
         if (g_regHave && g_regMode == m) {
             const float dph = (g_cplIa[0] - g_regIaPrev) * sg;
             if (std::fabs(dph) > 1e-4f && std::fabs(dph) < 0.3f) {
-                const float cy = std::cos(dph), sy = std::sin(dph);
+                const float cy = std::cos(dph);
+                const float sy = std::sin(dph);
                 const float ux = -((cy - 1.0f) * g_regFwd[0] + sy * g_regFwd[1]);
                 const float uz = -(-sy * g_regFwd[0] + (cy - 1.0f) * g_regFwd[1]);
-                const float dx = f[64] - g_regPos[0], dz = f[66] - g_regPos[2];
+                const float dx = f[64] - g_regPos[0];
+                const float dz = f[66] - g_regPos[2];
                 if (std::fabs(dx) < 1.0f && std::fabs(dz) < 1.0f) {
-                    g_regSxy[m] = g_regSxy[m] * 0.998 + (double)(dx * ux + dz * uz);
-                    g_regSxx[m] = g_regSxx[m] * 0.998 + (double)(ux * ux + uz * uz);
+                    g_regSxy[m] = g_regSxy[m] * 0.998 + static_cast<double>(dx * ux + dz * uz);
+                    g_regSxx[m] = g_regSxx[m] * 0.998 + static_cast<double>(ux * ux + uz * uz);
                 }
             }
         }
@@ -115,7 +119,7 @@ static void learnOrbitRadius(const float *f) {
         g_regPos[2] = f[66];
         g_regFwd[0] = fh[0];
         g_regFwd[1] = fh[1];
-        g_pivR = clampf((float)(g_regSxy[m] / (g_regSxx[m] + 2e-4)), -1.0f,
+        g_pivR = clampf(static_cast<float>(g_regSxy[m] / (g_regSxx[m] + 2e-4)), -1.0f,
                         15.0f);  // negative: the pivot is behind the camera (cockpit view: the head turns about a point
                                  // ~10 cm behind the eye)
         static float lastLog = 1e9f;

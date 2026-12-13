@@ -9,7 +9,7 @@ static bool runHidden(const std::wstring &cmd, DWORD waitMs) {
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
     std::wstring c = cmd;
-    if (!CreateProcessW(nullptr, &c[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    if (CreateProcessW(nullptr, &c[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi) == 0) {
         return false;
     }
     const DWORD w = WaitForSingleObject(pi.hProcess, waitMs);
@@ -24,12 +24,12 @@ void doCollect() {
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
     const std::wstring dir = slash(tmp) + L"DirtTownVR_logs_" + std::to_wstring(GetTickCount64()) + L"\\";
-    if (!CreateDirectoryW(dir.c_str(), nullptr)) {
+    if (CreateDirectoryW(dir.c_str(), nullptr) == 0) {
         setStatus(L"Could not create a temporary folder.", true);
         return;
     }
     std::vector<std::wstring> names;
-    auto add = [&](const std::wstring &src, const std::wstring &name) {
+    auto const add = [&](const std::wstring &src, const std::wstring &name) {
         if (fileExists(src) && copyFile(src, dir + name)) {
             names.push_back(name);
         }
@@ -45,10 +45,10 @@ void doCollect() {
         HANDLE fh = FindFirstFileW((wd + L"vrprobe_dump_*").c_str(), &fd);
         if (fh != INVALID_HANDLE_VALUE) {
             do {
-                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0u) {
                     dumps.push_back(fd.cFileName);
                 }
-            } while (FindNextFileW(fh, &fd));
+            } while (FindNextFileW(fh, &fd) != 0);
             FindClose(fh);
         }
         for (size_t i = 1; i < dumps.size(); i++) {  // names start with a timestamp, so sorting by name = oldest first
@@ -62,7 +62,7 @@ void doCollect() {
         }
     }
     std::wstring steamLogs;
-    for (auto &l : g_libs) {
+    for (auto const &l : g_libs) {
         if (dirExists(l + L"logs")) {
             steamLogs = l + L"logs\\";
             break;
@@ -94,14 +94,18 @@ void doCollect() {
 
             bool any = false;
             for (auto &k : lk) {
-                HKEY h;
+                HKEY h = nullptr;
                 if (RegOpenKeyExW(k.root, k.sub, 0, KEY_READ | KEY_WOW64_64KEY, &h) != ERROR_SUCCESS) {
                     continue;
                 }
                 for (DWORD i = 0;; i++) {
                     wchar_t nm[1024];
-                    DWORD nlen = 1024, type = 0, data = 0, dlen = sizeof data;
-                    if (RegEnumValueW(h, i, nm, &nlen, nullptr, &type, (LPBYTE)&data, &dlen) != ERROR_SUCCESS) {
+                    DWORD nlen = 1024;
+                    DWORD type = 0;
+                    DWORD data = 0;
+                    DWORD dlen = sizeof data;
+                    if (RegEnumValueW(h, i, nm, &nlen, nullptr, &type, reinterpret_cast<LPBYTE>(&data), &dlen) !=
+                        ERROR_SUCCESS) {
                         break;
                     }
                     t += L"OpenXR API layer (" + std::wstring(k.rn) + L"): " + nm +
@@ -125,7 +129,7 @@ void doCollect() {
         t += L"Game running: " + std::wstring(processRunning(L"dirttown.exe") ? L"yes" : L"no") + L"\r\n";
         t += L"Steam logs folder: " + steamLogs + L"\r\n";
         t += L"Files collected:";
-        for (auto &n : names) {
+        for (auto const &n : names) {
             t += L" " + n;
         }
         t += L"\r\n";
@@ -144,18 +148,18 @@ void doCollect() {
     wchar_t zn[64];
     swprintf(zn, 64, L"DirtTownVR-logs-%04d%02d%02d-%02d%02d%02d.zip", st.wYear, st.wMonth, st.wDay, st.wHour,
              st.wMinute, st.wSecond);
-    const std::wstring zip = (desk[0] ? slash(desk) : g_exeDir) + zn;
+    const std::wstring zip = ((desk[0] != 0u) ? slash(desk) : g_exeDir) + zn;
     bool ok = false;
     if (names.size() > 1) {
         std::wstring files;
-        for (auto &n : names) {
+        for (auto const &n : names) {
             files += L" \"" + n + L"\"";
         }
         ok = runHidden(L"tar.exe -a -c -f \"" + zip + L"\" -C \"" + dir.substr(0, dir.size() - 1) + L"\"" + files,
                        30000);
         if (!ok) {
             std::wstring paths;
-            for (auto &n : names) {
+            for (auto const &n : names) {
                 if (!paths.empty()) {
                     paths += L',';
                 }
@@ -170,13 +174,13 @@ void doCollect() {
                 60000);
         }
     }
-    for (auto &n : names) {
+    for (auto const &n : names) {
         DeleteFileW((dir + n).c_str());
     }
     RemoveDirectoryW(dir.c_str());
     if (ok && fileExists(zip)) {
         std::wstring got;
-        for (auto &n : names) {
+        for (auto const &n : names) {
             got += (got.empty() ? L"" : L", ") + n;
         }
         setStatus(L"Saved to the desktop: " + std::wstring(zn) +

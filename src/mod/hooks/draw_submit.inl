@@ -2,7 +2,7 @@
 // Part of vrprobe.cpp, which includes the files of src/mod in order as one translation unit.
 static void SDLCALL H_SDL_BindGPUFragmentStorageBuffers(SDL_GPURenderPass *a, Uint32 b, SDL_GPUBuffer *const *c,
                                                         Uint32 d) {
-    recArr(a, OP_SBUF_F, b, c, d, sizeof *c);
+    recArr(a, OP_SBUF_F, b, static_cast<const void *>(c), d, sizeof *c);
     g_real.SDL_BindGPUFragmentStorageBuffers(a, b, c, d);
 }
 
@@ -10,8 +10,8 @@ static void noteDraw(SDL_GPURenderPass *a, const char *kind, Uint32 n) {
     if (!g_collect) {
         return;
     }
-    Lock l;
-    auto it = g_passByPtr.find(a);
+    Lock const l;
+    auto const it = g_passByPtr.find(a);
     if (it != g_passByPtr.end()) {
         g_passes[it->second].draws++;
     }
@@ -31,7 +31,7 @@ static void SDLCALL H_SDL_DrawGPUPrimitives(SDL_GPURenderPass *a, Uint32 b, Uint
     waterDraw(a, c);
     noteDraw(a, "prim", b);
     if (g_dual) {
-        Lock l;
+        Lock const l;
         if (RecPass *rp = recFor(a)) {
             RecOp &o = recOp(*rp, OP_DRAW);
             o.a = b;
@@ -58,13 +58,13 @@ static void SDLCALL H_SDL_DrawGPUIndexedPrimitives(SDL_GPURenderPass *a, Uint32 
         g_hud[g_hudN++] = HudDraw{g_uiScis, b, c};
     }
     if (g_dual) {
-        Lock l;
+        Lock const l;
         if (RecPass *rp = recFor(a)) {
             RecOp &o = recOp(*rp, OP_DRAWI);
             o.a = b;
             o.b = c;
             o.c = d;
-            o.d = (uint32_t)e;
+            o.d = static_cast<uint32_t>(e);
             o.e = f;
         }
     }
@@ -82,7 +82,7 @@ static void SDLCALL H_SDL_DrawGPUPrimitivesIndirect(SDL_GPURenderPass *a, SDL_GP
     noteDraw(a, "indirect", d);
     waterDraw(a, 0);
     if (g_dual) {
-        Lock l;
+        Lock const l;
         if (RecPass *rp = recFor(a)) {
             RecOp &o = recOp(*rp, OP_DRAWIND);
             o.p = b;
@@ -104,7 +104,7 @@ static void SDLCALL H_SDL_DrawGPUIndexedPrimitivesIndirect(SDL_GPURenderPass *a,
     noteDraw(a, "indexed-indirect", d);
     waterDraw(a, 0);
     if (g_dual) {
-        Lock l;
+        Lock const l;
         if (RecPass *rp = recFor(a)) {
             RecOp &o = recOp(*rp, OP_DRAWIIND);
             o.p = b;
@@ -121,7 +121,7 @@ static void SDLCALL H_SDL_BlitGPUTexture(SDL_GPUCommandBuffer *a, const SDL_GPUB
         bi.destination.texture = g_eyeTex[g_eye];  // the game's LDR->swapchain blit lands in this frame's eye image
         g_real.SDL_BlitGPUTexture(a, &bi);
         if (g_dual && g_eyeTex[1] && !g_replayOk && g_statPasses > 0) {  // right eye: same blit from the right-eye twin
-            Lock l;
+            Lock const l;
             SDL_GPUBlitInfo b2 = *b;
             b2.source.texture = cloneOf(b->source.texture, false);
             b2.destination.texture = g_eyeTex[1];
@@ -137,7 +137,7 @@ static void SDLCALL H_SDL_PushGPUVertexUniformData(SDL_GPUCommandBuffer *a, Uint
     float buf[kCamMax / 4];
     const void *use = c;
     {
-        Lock l;
+        Lock const l;
         if (c) {
             if (g_collect) {
                 scanUniform("VERT", a, b, c, d);
@@ -158,7 +158,7 @@ static void SDLCALL H_SDL_PushGPUFragmentUniformData(SDL_GPUCommandBuffer *a, Ui
     float buf[kCamMax / 4];
     const void *use = c;
     {
-        Lock l;
+        Lock const l;
         if (c) {
             if (g_collect) {
                 scanUniform("FRAG", a, b, c, d);
@@ -173,8 +173,8 @@ static void SDLCALL H_SDL_PushGPUFragmentUniformData(SDL_GPUCommandBuffer *a, Ui
 }
 
 static bool finishSubmit(SDL_GPUCommandBuffer *a) {
-    Lock l;
-    auto it = g_cmd.find(a);
+    Lock const l;
+    auto const it = g_cmd.find(a);
     const bool swap = (it != g_cmd.end()) && it->second.acquiredSwap;
     if (it != g_cmd.end()) {
         g_cmd.erase(it);
@@ -188,7 +188,7 @@ static bool SDLCALL H_SDL_SubmitGPUCommandBuffer(SDL_GPUCommandBuffer *a) {
         compositeSBS(a);
     }
     const double t0 = qpcNow();
-    bool r = g_real.SDL_SubmitGPUCommandBuffer(a);
+    bool const r = g_real.SDL_SubmitGPUCommandBuffer(a);
     g_tfSub += qpcToMs(qpcNow() - t0);
     if (swap) {
         onFrameSubmitted();
@@ -212,13 +212,13 @@ static SDL_GPUFence *SDLCALL H_SDL_SubmitGPUCommandBufferAndAcquireFence(SDL_GPU
 
 static bool SDLCALL H_SDL_SetGPUSwapchainParameters(SDL_GPUDevice *a, SDL_Window *b, SDL_GPUSwapchainComposition c,
                                                     SDL_GPUPresentMode d) {
-    g_gamePresent = (int)d;
+    g_gamePresent = static_cast<int>(d);
     if (g_flat) {
         return g_real.SDL_SetGPUSwapchainParameters(a, b, c, d);  // flat mode: as the game wants it
     }
     if (g_xrOk && g_forceImmediate && d != SDL_GPU_PRESENTMODE_IMMEDIATE &&
         g_real.SDL_WindowSupportsGPUPresentMode(a, b, SDL_GPU_PRESENTMODE_IMMEDIATE)) {
-        logf("game set present mode %d -> forcing IMMEDIATE", (int)d);
+        logf("game set present mode %d -> forcing IMMEDIATE", static_cast<int>(d));
         d = SDL_GPU_PRESENTMODE_IMMEDIATE;
     }
     return g_real.SDL_SetGPUSwapchainParameters(a, b, c, d);
@@ -228,10 +228,10 @@ static bool SDLCALL H_SDL_GetWindowSizeInPixels(SDL_Window *a, int *w, int *h) {
     const bool r = g_real.SDL_GetWindowSizeInPixels(a, w, h);
     if (r && g_scaleApplied != 100) {
         if (w) {
-            *w = (int)scaledDim((Uint32)*w);
+            *w = static_cast<int>(scaledDim(static_cast<Uint32>(*w)));
         }
         if (h) {
-            *h = (int)scaledDim((Uint32)*h);
+            *h = static_cast<int>(scaledDim(static_cast<Uint32>(*h)));
         }
     }
     return r;

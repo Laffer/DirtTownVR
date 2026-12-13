@@ -3,7 +3,8 @@
 #include "launcher_internal.h"
 
 void paint(HDC hdc) {
-    const int pw = (int)(W * g_scale), ph = (int)(H * g_scale);
+    const int pw = static_cast<int>(W * g_scale);
+    const int ph = static_cast<int>(H * g_scale);
     Bitmap bmp(pw, ph, PixelFormat32bppPARGB);
     Graphics g(&bmp);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -14,14 +15,17 @@ void paint(HDC hdc) {
     // clipboard board, paper sheet, metal clip
     SolidBrush board(cBoard);
     g.FillRectangle(&board, 0.0f, 0.0f, W, H);
-    SolidBrush shadow(Color(90, 0, 0, 0)), paper(cPaper), ink(cInk);
+    SolidBrush shadow(Color(90, 0, 0, 0));
+    SolidBrush paper(cPaper);
+    SolidBrush const ink(cInk);
     g.FillRectangle(&shadow, 34.0f, 48.0f, W - 56.0f, H - 54.0f);
     g.FillRectangle(&paper, 28.0f, 40.0f, W - 56.0f, H - 54.0f);
     GraphicsPath clip;
     roundRect(clip, W / 2 - 66, 12, 132, 46, 8);
-    SolidBrush clipB(Color(255, 150, 148, 142)), clipD(Color(255, 96, 94, 90));
+    SolidBrush clipB(Color(255, 150, 148, 142));
+    SolidBrush clipD(Color(255, 96, 94, 90));
     g.FillPath(&clipB, &clip);
-    Pen clipP(Color(255, 96, 94, 90), 2.0f);
+    Pen const clipP(Color(255, 96, 94, 90), 2.0f);
     g.DrawPath(&clipP, &clip);
     g.FillRectangle(&clipD, W / 2 - 40, 26.0f, 80.0f, 8.0f);
 
@@ -36,14 +40,14 @@ void paint(HDC hdc) {
          FontStyleRegular, cGrey, 54, 112, 560);
 #endif
     {  // red stamp, a little crooked
-        GraphicsState st = g.Save();
+        GraphicsState const st = g.Save();
 #ifdef DT_FLAT
         g.TranslateTransform(W - 178, 106);  // the bigger stamp clears the UPDATE LOG button
 #else
         g.TranslateTransform(W - 150, 96);
 #endif
         g.RotateTransform(-6.0f);
-        Pen sp(cRed, 3.0f);
+        Pen const sp(cRed, 3.0f);
         GraphicsPath p;
 #ifdef DT_FLAT
         roundRect(p, -78, -25, 156, 50, 5);
@@ -57,7 +61,8 @@ void paint(HDC hdc) {
 #endif
         g.Restore(st);
     }
-    Pen rule1(cInk, 2.5f), rule2(cInk, 1.0f);
+    Pen const rule1(cInk, 2.5f);
+    Pen const rule2(cInk, 1.0f);
     g.DrawLine(&rule1, 52.0f, 142.0f, W - 52.0f, 142.0f);
     g.DrawLine(&rule2, 52.0f, 147.0f, W - 52.0f, 147.0f);
 
@@ -73,13 +78,13 @@ void paint(HDC hdc) {
     Pen dots(cDot, 1.4f);
     dots.SetDashStyle(DashStyleDot);
     float y = 246;
-    for (auto &c : g_checks) {
+    for (auto const &c : g_checks) {
         const Color col = c.state == 0 ? cGreen : (c.state == 1 ? cAmber : cRed);
         const wchar_t *st = c.state == 0 ? L"OK" : (c.state == 1 ? L"CHECK" : L"MISSING");
-        GraphicsState gs = g.Save();
+        GraphicsState const gs = g.Save();
         g.TranslateTransform(52 + 36, y + 11);
         g.RotateTransform(c.state == 0 ? -3.0f : 2.5f);
-        Pen sp(col, 2.0f);
+        Pen const sp(col, 2.0f);
         GraphicsPath p;
         roundRect(p, -34, -10, 68, 20, 3);
         g.DrawPath(&sp, &p);
@@ -105,19 +110,22 @@ void paint(HDC hdc) {
     text(g, L"click a key, then press the new one  (Esc cancels)", g_mono, 11.0f, FontStyleRegular, cGrey, 200, ky + 1,
          W - 200 - 52, StringAlignmentFar);
     for (int i = 0; i < NKEYS; i++) {
-        const float ry = ky + 26 + i * 32.0f;
+        const float ry = ky + 26 + static_cast<float>(i) * 32.0f;
         text(g, g_keys[i].label, g_fam, 15.0f, FontStyleBold, cInk, 52, ry + 4, 260);
-        const float kx = 330, kw = 170, kh = 26;
+        const float kx = 330;
+        const float kw = 170;
+        const float kh = 26;
         g_btns.push_back({B_KEY0 + i, RectF(kx, ry, kw, kh)});
-        const bool armed = g_capture == i, hot = g_hover == B_KEY0 + i;
+        const bool armed = g_capture == i;
+        const bool hot = g_hover == B_KEY0 + i;
         GraphicsPath p;
         roundRect(p, kx, ry, kw, kh, 5);
         SolidBrush fb(armed ? Color(255, 248, 226, 220)
                             : (hot ? Color(255, 250, 244, 226) : Color(255, 246, 240, 222)));
         g.FillPath(&fb, &p);
-        Pen kp(armed ? cRed : cInk, armed ? 2.4f : 1.8f);
+        Pen const kp(armed ? cRed : cInk, armed ? 2.4f : 1.8f);
         g.DrawPath(&kp, &p);
-        Pen kb(Color(120, 38, 34, 30), 3.0f);
+        Pen const kb(Color(120, 38, 34, 30), 3.0f);
         g.DrawLine(&kb, kx + 6, ry + kh + 1, kx + kw - 6, ry + kh + 1);
         text(g, armed ? L"PRESS A KEY..." : keyName(g_keys[i].vk), g_mono, 14.0f, FontStyleBold, armed ? cRed : cInk,
              kx, ry + 4, kw, StringAlignmentCenter);
@@ -161,15 +169,17 @@ void paint(HDC hdc) {
         const float oy5 = oy4 + 50.0f;
         stampButton(g, B_FFB, g_ffbOn ? L"ON" : L"OFF", 52, oy5, 70, 28, g_ffbOn);
         text(g, L"FORCE FEEDBACK (WHEEL / FFB JOYSTICK)", g_fam, 15.0f, FontStyleBold, cInk, 136, oy5 + 1, 500);
-        auto devLabel = [](const wchar_t *pre, const std::wstring &v) {
+        auto const devLabel = [](const wchar_t *pre, const std::wstring &v) {
             std::wstring n = v.empty() ? L"AUTO" : (v == L"none" ? L"NONE" : v);
             if (n.size() > 18) {
                 n = n.substr(0, 17) + L"\x2026";
             }
             return std::wstring(pre) + n;
         };
-        const std::wstring sl = std::to_wstring(g_ffbStr) + L"%", sl2 = std::to_wstring(g_ffbStr2) + L"%",
-                           wl = devLabel(L"WHEEL: ", g_ffbWheel), jl = devLabel(L"STICK: ", g_ffbStick);
+        const std::wstring sl = std::to_wstring(g_ffbStr) + L"%";
+        const std::wstring sl2 = std::to_wstring(g_ffbStr2) + L"%";
+        const std::wstring wl = devLabel(L"WHEEL: ", g_ffbWheel);
+        const std::wstring jl = devLabel(L"STICK: ", g_ffbStick);
         stampButton(g, B_FFBWHEEL, wl.c_str(), 136, oy5 + 24, 214, 22, false);
         stampButton(g, B_FFBSTR, sl.c_str(), 354, oy5 + 24, 60, 22, false);
         stampButton(g, B_FFBSTICK, jl.c_str(), 428, oy5 + 24, 214, 22, false);

@@ -4,14 +4,15 @@
 
 // ---------------------------------------------------------------- environment checks
 bool regString(HKEY root, const wchar_t *sub, const wchar_t *name, REGSAM wow, std::wstring &out) {
-    HKEY k;
+    HKEY k = nullptr;
     if (RegOpenKeyExW(root, sub, 0, KEY_READ | wow, &k) != ERROR_SUCCESS) {
         return false;
     }
     wchar_t b[1024];
-    DWORD n = sizeof b, t = 0;
-    const bool ok =
-        RegQueryValueExW(k, name, nullptr, &t, (LPBYTE)b, &n) == ERROR_SUCCESS && (t == REG_SZ || t == REG_EXPAND_SZ);
+    DWORD n = sizeof b;
+    DWORD t = 0;
+    const bool ok = RegQueryValueExW(k, name, nullptr, &t, reinterpret_cast<LPBYTE>(b), &n) == ERROR_SUCCESS &&
+                    (t == REG_SZ || t == REG_EXPAND_SZ);
     RegCloseKey(k);
     if (ok) {
         out = b;
@@ -41,15 +42,15 @@ void findLibraries() {
     }
     std::string txt;
     char buf[4096];
-    size_t n;
+    size_t n = 0;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
         txt.append(buf, n);
     }
     fclose(f);
     for (const std::string &q : dtvr::vdfLibraryPaths(txt)) {
-        std::wstring w = slash(widen(q));
+        std::wstring const w = slash(widen(q));
         bool dup = false;
-        for (auto &l : g_libs) {
+        for (auto const &l : g_libs) {
             if (lower(l) == lower(w)) {
                 dup = true;
             }
@@ -64,7 +65,7 @@ std::wstring findGame() {
     static const wchar_t *names[] = {L"Dirt Town", L"Dirt Town Demo"};  // the full game first
     for (auto n :
          names) {  // v0.10.3: the full game in any library before the demo (the demo's library was found first)
-        for (auto &l : g_libs) {
+        for (auto const &l : g_libs) {
             const std::wstring d = l + L"steamapps\\common\\" + n + L"\\";
             if (fileExists(d + L"dirttown.exe")) {
                 return d;
@@ -82,13 +83,13 @@ bool processRunning(const wchar_t *exe) {
     PROCESSENTRY32W pe;
     pe.dwSize = sizeof pe;
     bool found = false;
-    if (Process32FirstW(s, &pe)) {
+    if (Process32FirstW(s, &pe) != 0) {
         do {
-            if (!_wcsicmp(pe.szExeFile, exe)) {
+            if (_wcsicmp(pe.szExeFile, exe) == 0) {
                 found = true;
                 break;
             }
-        } while (Process32NextW(s, &pe));
+        } while (Process32NextW(s, &pe) != 0);
     }
     CloseHandle(s);
     return found;
@@ -103,7 +104,7 @@ static std::wstring dllVersion(const std::wstring &path) {
     }
     std::string data;
     char buf[65536];
-    size_t n;
+    size_t n = 0;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
         data.append(buf, n);
     }
@@ -114,7 +115,7 @@ static std::wstring dllVersion(const std::wstring &path) {
         return L"";
     }
     std::string v;
-    for (size_t i = p + key.size(); i < data.size() && data[i] && v.size() < 20; i++) {
+    for (size_t i = p + key.size(); i < data.size() && (data[i] != 0) && v.size() < 20; i++) {
         v += data[i];
     }
     return widen(v);
@@ -140,10 +141,11 @@ void refresh() {
             GetPrivateProfileStringW(L"vr", L"music_folder", L"", mf, 1024, ini.c_str());
             g_musFolder = mf;
         }
-        g_ffbStr = GetPrivateProfileIntW(L"vr", L"ffb_strength_pct", 70, ini.c_str());
-        g_ffbStr2 = GetPrivateProfileIntW(
+        g_ffbStr = static_cast<int>(GetPrivateProfileIntW(L"vr", L"ffb_strength_pct", 70, ini.c_str()));
+        g_ffbStr2 = static_cast<int>(GetPrivateProfileIntW(
             L"vr", L"ffb_stick_strength_pct",
-            g_ffbStr * GetPrivateProfileIntW(L"vr", L"ffb_stick_pct", 100, ini.c_str()) / 100, ini.c_str());
+            g_ffbStr * static_cast<int>(GetPrivateProfileIntW(L"vr", L"ffb_stick_pct", 100, ini.c_str())) / 100,
+            ini.c_str()));
         wchar_t b[128];
         GetPrivateProfileStringW(L"vr", L"ffb_wheel", L"", b, 128, ini.c_str());
         g_ffbWheel = b;
@@ -173,7 +175,7 @@ void refresh() {
                                                       : L"vrprobe.dll / SDL3_real.dll not found next to this launcher.",
                                 2});
         } else {
-            std::wstring inst = dllVersion(g_modDir + L"vrprobe.dll");
+            std::wstring const inst = dllVersion(g_modDir + L"vrprobe.dll");
             const bool differs = g_modDir == g_gameDir && lower(g_gameDir) != lower(g_pkgDir) &&
                                  hasModFiles(g_pkgDir) &&
                                  (fileSize(g_pkgDir + L"vrprobe.dll") != fileSize(g_gameDir + L"vrprobe.dll") ||
@@ -193,14 +195,14 @@ void refresh() {
 #ifdef DT_FLAT
     {
         const std::wstring ini = modIni();
-        if (GetPrivateProfileIntW(L"vr", L"simhub_on", 0, ini.c_str())) {
+        if (GetPrivateProfileIntW(L"vr", L"simhub_on", 0, ini.c_str()) != 0u) {
             const bool sh = processRunning(L"SimHubWPF.exe");
             g_checks.push_back(
                 {L"SIMHUB RUNNING",
                  sh ? L"" : L"Start SimHub and pick Dirt Town (the definition: SIMHUB tab, INSTALL SIMHUB DEFINITION).",
                  sh ? 0 : 1});
         }
-        if (GetPrivateProfileIntW(L"vr", L"ffb_on", 0, ini.c_str())) {
+        if (GetPrivateProfileIntW(L"vr", L"ffb_on", 0, ini.c_str()) != 0u) {
             const bool dl = fileExists(workDir() + L"vrprobe_ffb_devices.txt");
             g_checks.push_back(
                 {L"FORCE FEEDBACK DEVICES",
@@ -212,11 +214,12 @@ void refresh() {
         g_live.clear();
         WIN32_FILE_ATTRIBUTE_DATA ad;
         const std::wstring st = workDir() + L"vrprobe_status.txt";
-        if (g_gameRun && GetFileAttributesExW(st.c_str(), GetFileExInfoStandard, &ad)) {
+        if (g_gameRun && (GetFileAttributesExW(st.c_str(), GetFileExInfoStandard, &ad) != 0)) {
             FILETIME now;
             GetSystemTimeAsFileTime(&now);
-            const ULONGLONG a = ((ULONGLONG)ad.ftLastWriteTime.dwHighDateTime << 32) | ad.ftLastWriteTime.dwLowDateTime,
-                            n = ((ULONGLONG)now.dwHighDateTime << 32) | now.dwLowDateTime;
+            const ULONGLONG a =
+                (static_cast<ULONGLONG>(ad.ftLastWriteTime.dwHighDateTime) << 32) | ad.ftLastWriteTime.dwLowDateTime;
+            const ULONGLONG n = (static_cast<ULONGLONG>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
             if (n - a < 50000000ull) {  // written in the last 5 s: the game runs the flat edition
                 if (FILE *f = _wfopen(st.c_str(), L"rb")) {
                     char line[256];
@@ -238,7 +241,7 @@ void refresh() {
 #else
     bool vrInstalled = false;
     g_steamXr.clear();
-    for (auto &l : g_libs) {
+    for (auto const &l : g_libs) {
         if (fileExists(l + L"steamapps\\common\\SteamVR\\bin\\win64\\vrserver.exe")) {
             vrInstalled = true;
         }

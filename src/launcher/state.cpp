@@ -42,7 +42,7 @@ std::vector<std::pair<std::string, std::string>>
 int g_tab = 0;  // 0 SimHub, 1 force feedback, 2 effects
 
 std::string liveVal(const char *k) {
-    for (auto &p : g_live) {
+    for (auto const &p : g_live) {
         if (p.first == k) {
             return p.second;
         }

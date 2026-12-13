@@ -59,7 +59,7 @@ static std::unordered_map<void *, SDL_GPUCommandBuffer *>
     g_vrsPass;  // render passes that have the shading-rate image set
 
 static bool vrsActive() {
-    return g_vrsBuilt && g_vrsSet;
+    return g_vrsBuilt && (g_vrsSet != nullptr);
 }
 
 // x_clip = a * x + sx * w, y_clip = c * y + sy * w for this eye (symmetric unless "match headset projection" is on)
@@ -159,7 +159,7 @@ static float g_lockRrel[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1},
                             0};  // cab orientation / position relative to the game camera (camera axes), last measured
 
 struct LabCand {
-    float R[9], t[3], l;
+    float R[9]{}, t[3]{}, l{};
     int buf = -1, row = -1;
 };  // a rigid-looking draw near the camera: orientation (world<-part), camera-relative position, scale
 
@@ -177,7 +177,7 @@ static int g_labN = 0;
 static RefPose g_refPrev, g_refPrev2, g_refTrk, g_refPred;
 
 struct CabMember {
-    float o[3], l, Rm[9];
+    float o[3]{}, l{}, Rm[9]{};
     float bad = 0.0f;
     int seen = 0;
     bool off = false;
@@ -185,7 +185,7 @@ struct CabMember {
     float rate = 0.0f;
     int rateN = 0;
     float pc[3] = {0, 0, 0};
-    float rel[9];
+    float rel[9]{};
     unsigned long long relFrame = 0;
     float yawP = 0.0f, yawR = 0.0f;
     unsigned long long yawF = 0;
@@ -290,7 +290,7 @@ static float g_cplInjPrev[2] = {0, 0};
 
 static float curK(int a) {
     const float k = g_modeK[g_cplMode][a];
-    return k != 0.0f ? k : (a ? g_kP : g_kY);
+    return k != 0.0f ? k : ((a != 0) ? g_kP : g_kY);
 }
 
 static double g_cplObsSum[2] = {0, 0};  // diagnostic: observed game camera rotation minus the user's real mouse part
@@ -314,7 +314,7 @@ static int g_ffbToolPct =
     100;  // joystick: tool contact (bucket / blade in the soil) strength % (old setting, default for the tool effects)
 
 // per-effect strength % (v0.9.69), VR menu tab "FFB fx"
-enum {
+enum : std::uint8_t {
     FX_SPRING,
     FX_DAMPER,
     FX_SLOPE,
@@ -444,7 +444,7 @@ static float g_musPlaceD = 0.60f;  // how far ahead of your eyes the card is pla
 // vehicle a truck, and the swing check called some an excavator half way through, so spots were saved under the wrong
 // vehicle)
 struct MusSpot {
-    float A[3], Q[4], W = 0.2f;
+    float A[3]{}, Q[4]{}, W = 0.2f;
     std::vector<float> pts;
 };  // v0.10.4: W = card width in this cab (m)  // spot and card rotation (cab axes, from the game camera); cab part
     // positions (same frame)
@@ -496,7 +496,7 @@ musicEnsure() {  // the player starts on first use (or at start with autoplay), 
 
 static void musicShow() {
     if (g_musPopup) {
-        g_musShowUntil = GetTickCount64() + (ULONGLONG)g_musPopupS * 1000;
+        g_musShowUntil = GetTickCount64() + static_cast<ULONGLONG>(g_musPopupS) * 1000;
     }
 }
 

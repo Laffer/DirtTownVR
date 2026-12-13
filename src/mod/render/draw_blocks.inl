@@ -2,7 +2,8 @@
 // Part of vrprobe.cpp, which includes the files of src/mod in order as one translation unit.
 // Per-draw block (240 bytes): floats 0..15 = baked MVP = M * Model, floats 16..31 = Model (camera-relative).
 static bool drawBlockMatchesM(const float *f) {
-    float mag = 0.0f, err = 0.0f;
+    float mag = 0.0f;
+    float err = 0.0f;
     for (int c = 0; c < 4; c++) {
         for (int r = 0; r < 4; r++) {
             float acc = 0.0f;
@@ -66,7 +67,7 @@ static int g_pbN = 0;
 static SDL_GPUBuffer *g_lastVsb = nullptr;
 static int g_partNear = 0;
 
-static PartBuf *partBufFind(SDL_GPUBuffer *b) {
+static PartBuf *partBufFind(SDL_GPUBuffer const *b) {
     for (int i = 0; i < g_pbN; i++) {
         if (g_pb[i].b == b) {
             return &g_pb[i];
@@ -83,7 +84,8 @@ static bool cabNowSolve(float Rout[9], float gout[3], int &nUsed) {
     if (g_cfN < 3) {
         return false;
     }
-    static float q[48][4], gg[48][3];
+    static float q[48][4];
+    static float gg[48][3];
     float qref[4] = {0, 0, 0, 0};
     int n = 0;
     for (int k = 0; k < g_cfN; k++) {
@@ -92,15 +94,16 @@ static bool cabNowSolve(float Rout[9], float gout[3], int &nUsed) {
             continue;
         }
         const PartBuf &pb = g_pb[cr.buf];
-        if (pb.frame != g_frame || (size_t)(cr.row + 1) * 24 > pb.rows.size()) {
+        if (pb.frame != g_frame || static_cast<size_t>(cr.row + 1) * 24 > pb.rows.size()) {
             continue;  // not uploaded yet this frame
         }
         const CabMember &mb = g_mem[cr.m];
         if (mb.off) {
             continue;
         }
-        const float *r = &pb.rows[(size_t)cr.row * 24];
-        float l[3], R[9];
+        const float *r = &pb.rows[static_cast<size_t>(cr.row) * 24];
+        float l[3];
+        float R[9];
         for (int j = 0; j < 3; j++) {
             l[j] = std::sqrt(r[j] * r[j] + r[4 + j] * r[4 + j] + r[8 + j] * r[8 + j]);
         }
@@ -113,7 +116,8 @@ static bool cabNowSolve(float Rout[9], float gout[3], int &nUsed) {
             R[j * 3 + 2] = r[4 * j + 2] / l[2];
         }
         const float t[3] = {r[3], r[7], r[11]};
-        float Rmt[9], Rc[9];
+        float Rmt[9];
+        float Rc[9];
         m3tr(mb.Rm, Rmt);
         m3mul(R, Rmt, Rc);
         if (matAngle(Rc, g_cabMeasR) >= 0.07f) {
@@ -135,7 +139,8 @@ static bool cabNowSolve(float Rout[9], float gout[3], int &nUsed) {
     if (n < 3 || n * 2 < g_cfN) {
         return false;
     }
-    float qa[4] = {0, 0, 0, 0}, ga[3] = {0, 0, 0};
+    float qa[4] = {0, 0, 0, 0};
+    float ga[3] = {0, 0, 0};
     for (int i = 0; i < n; i++) {
         for (int c = 0; c < 4; c++) {
             qa[c] += q[i][c];
@@ -146,12 +151,14 @@ static bool cabNowSolve(float Rout[9], float gout[3], int &nUsed) {
     }
     quatNormalize(qa);
     for (int c = 0; c < 3; c++) {
-        ga[c] /= (float)n;
+        ga[c] /= static_cast<float>(n);
     }
     for (int i = 0; i < n; i++) {
         const float d = std::fabs(q[i][0] * qa[0] + q[i][1] * qa[1] + q[i][2] * qa[2] + q[i][3] * qa[3]);
         const float ang = 2.0f * std::acos(d > 1.0f ? 1.0f : d);
-        const float dx = gg[i][0] - ga[0], dy = gg[i][1] - ga[1], dz = gg[i][2] - ga[2];
+        const float dx = gg[i][0] - ga[0];
+        const float dy = gg[i][1] - ga[1];
+        const float dz = gg[i][2] - ga[2];
         if (ang > 0.0035f || dx * dx + dy * dy + dz * dz > 0.012f * 0.012f) {
             return false;
         }
@@ -184,14 +191,18 @@ static void partFeed(PartBuf &pb) {  // once per frame and buffer, at its first 
         pb.rate.assign(n, 0.05f);
         pb.nS.assign(n, 0);
     }
-    int nNear = 0, nSteady = 0, nSwung = 0;
+    int nNear = 0;
+    int nSteady = 0;
+    int nSwung = 0;
     float stYaw = 0.0f;
     bool haveSt = false;
     static unsigned char skip[4096];
     for (size_t i = 0; i < n && i < 4096; i++) {
         skip[i] = 1;
         const float *r = &pb.rows[i * 24];
-        const float tx = r[3], ty = r[7], tz = r[11];
+        const float tx = r[3];
+        const float ty = r[7];
+        const float tz = r[11];
         if (!(tx * tx + ty * ty + tz * tz < 25.0f * 25.0f)) {
             pb.nS[i] = 0;
             continue;
@@ -199,12 +210,17 @@ static void partFeed(PartBuf &pb) {  // once per frame and buffer, at its first 
         nNear++;
         float pc[3];
         for (int j = 0; j < 3; j++) {
-            const float cx = r[j], cy = r[4 + j], cz = r[8 + j], l2 = cx * cx + cy * cy + cz * cz;
+            const float cx = r[j];
+            const float cy = r[4 + j];
+            const float cz = r[8 + j];
+            const float l2 = cx * cx + cy * cy + cz * cz;
             pc[j] = l2 > 1e-8f ? -(cx * tx + cy * ty + cz * tz) / l2 : 0.0f;
         }
         float *q = &pb.pc[i * 3];
         if (pb.nS[i] > 0) {
-            const float dx = pc[0] - q[0], dy = pc[1] - q[1], dz = pc[2] - q[2];
+            const float dx = pc[0] - q[0];
+            const float dy = pc[1] - q[1];
+            const float dz = pc[2] - q[2];
             const float dm = std::fmin(0.05f, std::sqrt(dx * dx + dy * dy + dz * dz));
             pb.rate[i] = pb.nS[i] == 1 ? dm : 0.8f * pb.rate[i] + 0.2f * dm;
         }
@@ -253,7 +269,10 @@ static void partFeed(PartBuf &pb) {  // once per frame and buffer, at its first 
             skip[i] = 0;
         }
         // swing check: rows that stand upright (tracks, not spinning wheels) against the steady rows' heading
-        const float ux = r[1], uy = r[5], uz = r[9], ul = std::sqrt(ux * ux + uy * uy + uz * uz);
+        const float ux = r[1];
+        const float uy = r[5];
+        const float uz = r[9];
+        const float ul = std::sqrt(ux * ux + uy * uy + uz * uz);
         if (ul > 1e-4f && std::fabs(uy) / ul > 0.95f) {
             const float yaw = std::atan2(r[8], r[0]);
             if (steady && !haveSt) {
@@ -290,24 +309,28 @@ static void partFeed(PartBuf &pb) {  // once per frame and buffer, at its first 
         loggedF++;
         logf(
             "part rows: buffer %d, %d near rows, %d move against the eye point (over %.2f m/s) and are left out of the cab lock%s",
-            (int)(&pb - g_pb) + 1, nNear, nNear - nSteady, thr * 90.0f, allSkip ? " (none steady: all used)" : "");
+            static_cast<int>(&pb - g_pb) + 1, nNear, nNear - nSteady, thr * 90.0f,
+            allSkip ? " (none steady: all used)" : "");
     }
     // nearest rows first: the candidate list holds 256, and the game lists the undercarriage before the cab
     static int ordF[4096];
     int nf = 0;
     for (size_t i = 0; i < n && i < 4096; i++) {
-        if (!(skip[i] && !(allSkip && pb.nS[i] > 0))) {
-            ordF[nf++] = (int)i;
+        if (!((skip[i] != 0u) && !(allSkip && pb.nS[i] > 0))) {
+            ordF[nf++] = static_cast<int>(i);
         }
     }
     std::sort(ordF, ordF + nf, [&pb](int x, int y) {
-        const float *a = &pb.rows[(size_t)x * 24], *b = &pb.rows[(size_t)y * 24];
+        const float *a = &pb.rows[static_cast<size_t>(x) * 24];
+        const float *b = &pb.rows[static_cast<size_t>(y) * 24];
         return a[3] * a[3] + a[7] * a[7] + a[11] * a[11] < b[3] * b[3] + b[7] * b[7] + b[11] * b[11];
     });
     for (int oi = 0; oi < nf; oi++) {
-        const size_t i = (size_t)ordF[oi];
+        const size_t i = static_cast<size_t>(ordF[oi]);
         const float *r = &pb.rows[i * 24];
-        const float tx = r[3], ty = r[7], tz = r[11];
+        const float tx = r[3];
+        const float ty = r[7];
+        const float tz = r[11];
         // columns of the 3x3: column j = (row0[j], row1[j], row2[j])
         for (int j = 0; j < 3; j++) {
             f[16 + 4 * j + 0] = r[j];
@@ -319,8 +342,8 @@ static void partFeed(PartBuf &pb) {  // once per frame and buffer, at its first 
         f[29] = ty;
         f[30] = tz;
         f[31] = 1.0f;
-        g_labBuf = (int)(&pb - g_pb);
-        g_labRow = (int)i;
+        g_labBuf = static_cast<int>(&pb - g_pb);
+        g_labRow = static_cast<int>(i);
         labSample(f);
         g_labBuf = g_labRow = -1;
     }
@@ -328,8 +351,8 @@ static void partFeed(PartBuf &pb) {  // once per frame and buffer, at its first 
     static int logged = 0;
     if (logged < 6 && g_partNear > 0 && (g_frame % 600) == 0) {
         logged++;
-        logf("part rows: buffer %d, %zu rows uploaded, %d near the camera used by the cab lock", (int)(&pb - g_pb) + 1,
-             n, g_partNear);
+        logf("part rows: buffer %d, %zu rows uploaded, %d near the camera used by the cab lock",
+             static_cast<int>(&pb - g_pb) + 1, n, g_partNear);
     }
 }
 
@@ -340,7 +363,8 @@ static bool patchPartBlockXR(float *f) {
     if (!g_haveM) {
         return false;
     }
-    float err = 0.0f, mag = 0.0f;
+    float err = 0.0f;
+    float mag = 0.0f;
     for (int k = 0; k < 16; k++) {
         err = std::fmax(err, std::fabs(f[k] - g_M[k]));
         mag = std::fmax(mag, std::fabs(g_M[k]));
@@ -360,7 +384,7 @@ static bool patchPartBlockXR(float *f) {
         if (g_pbN < PB_MAX) {
             pb = &g_pb[g_pbN++];
             pb->b = g_lastVsb;
-            logf("part rows: row buffer %d (%p) found", g_pbN, (void *)g_lastVsb);
+            logf("part rows: row buffer %d (%p) found", g_pbN, reinterpret_cast<void *>(g_lastVsb));
         } else {
             int old = 0;
             for (int i = 1; i < g_pbN; i++) {
@@ -372,7 +396,7 @@ static bool patchPartBlockXR(float *f) {
                 static int nLog = 0;
                 if (nLog++ < 40) {
                     logf("part rows: row buffer %p takes slot %d (its buffer unused for %llu frames)",
-                         (void *)g_lastVsb, old + 1, g_frame - g_pb[old].used);
+                         reinterpret_cast<void *>(g_lastVsb), old + 1, g_frame - g_pb[old].used);
                 }
                 g_pb[old] = PartBuf();
                 pb = &g_pb[old];

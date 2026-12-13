@@ -6,7 +6,7 @@
 namespace music {
 
 void Player::setInfo(const std::function<void(Info &)> &f, bool changed) {
-    std::lock_guard<std::mutex> l(g_mx);
+    std::lock_guard<std::mutex> const l(g_mx);
     f(g_info);
     if (changed) {
         g_info.change++;
@@ -31,13 +31,13 @@ void Player::step(int dir) {  // next / previous track or station
         }
         if (dir < 0 && rd && curPos() > 3.0) { /* restart the track */
         } else {
-            orderPos = (orderPos + (dir > 0 ? 1 : (int)order.size() - 1)) % (int)order.size();
+            orderPos = (orderPos + (dir > 0 ? 1 : static_cast<int>(order.size()) - 1)) % static_cast<int>(order.size());
         }
     } else {
         if (stations.empty()) {
             return;
         }
-        station = (station + (dir > 0 ? 1 : (int)stations.size() - 1)) % (int)stations.size();
+        station = (station + (dir > 0 ? 1 : static_cast<int>(stations.size()) - 1)) % static_cast<int>(stations.size());
     }
     failStreak = 0;
     if (wantPlay) {
@@ -54,9 +54,12 @@ void Player::publishIdle() {  // show what would play next while stopped
         if (order.empty()) {
             return;
         }
-        std::wstring t, a, al;
+        std::wstring t;
+        std::wstring a;
+        std::wstring al;
         tags(files[order[orderPos]], t, a, al);
-        const int idx = orderPos, cnt = (int)files.size();
+        const int idx = orderPos;
+        const int cnt = static_cast<int>(files.size());
         setInfo(
             [&](Info &i) {
                 i.source = SRC_LOCAL;
@@ -73,7 +76,8 @@ void Player::publishIdle() {  // show what would play next while stopped
             true);
     } else if (!stations.empty()) {
         const std::wstring nm = stations[station].name;
-        const int idx = station, cnt = (int)stations.size();
+        const int idx = station;
+        const int cnt = static_cast<int>(stations.size());
         setInfo(
             [&](Info &i) {
                 i.source = SRC_RADIO;
@@ -92,7 +96,7 @@ void Player::publishIdle() {  // show what would play next while stopped
 }
 
 double Player::curPos() {
-    return wfx && wfx->nSamplesPerSec ? (double)(played() - baseSamples) / wfx->nSamplesPerSec : 0.0;
+    return wfx && (wfx->nSamplesPerSec != 0u) ? static_cast<double>(played() - baseSamples) / wfx->nSamplesPerSec : 0.0;
 }
 
 void Player::doPause() {
@@ -164,7 +168,7 @@ void Player::handle(const Cmd &c) {
             setInfo([&](Info &i) { i.volume = volume; }, false);
             break;
         case C_SHUFFLE:
-            if (c.v != (int)shuffle) {
+            if (c.v != static_cast<int>(shuffle)) {
                 shuffle = c.v != 0;
                 makeOrder(order.empty() ? -1 : order[orderPos]);
                 const int idx = orderPos;
@@ -181,15 +185,16 @@ void Player::handle(const Cmd &c) {
                 folder = c.s;
             }
             const std::wstring keep =
-                (!order.empty() && orderPos < (int)order.size()) ? files[order[orderPos]] : std::wstring();
+                (!order.empty() && orderPos < static_cast<int>(order.size())) ? files[order[orderPos]] : std::wstring();
             loadLibrary(-1);
             for (size_t i = 0; i < order.size(); i++) {
                 if (files[order[i]] == keep) {
-                    orderPos = (int)i;
+                    orderPos = static_cast<int>(i);
                     break;
                 }
             }
-            const int cnt = (int)files.size(), idx = orderPos;
+            const int cnt = static_cast<int>(files.size());
+            const int idx = orderPos;
             setInfo(
                 [&](Info &i) {
                     if (i.source == SRC_LOCAL) {
@@ -205,7 +210,8 @@ void Player::handle(const Cmd &c) {
         }
         case C_RELOAD: {
             loadStations();
-            const int cnt = (int)stations.size(), idx = station;
+            const int cnt = static_cast<int>(stations.size());
+            const int idx = station;
             setInfo(
                 [&](Info &i) {
                     if (i.source == SRC_RADIO) {
@@ -236,7 +242,7 @@ void Player::run() {
     for (;;) {
         std::deque<Cmd> cmds;
         {
-            std::lock_guard<std::mutex> l(g_mx);
+            std::lock_guard<std::mutex> const l(g_mx);
             cmds.swap(g_cmds);
         }
         bool quit = false;
@@ -253,7 +259,7 @@ void Player::run() {
         if (ecb.lost && engine() && wantPlay) {
             open();
         }
-        const bool haveInput = rd || mft;
+        const bool haveInput = (rd != nullptr) || (mft != nullptr);
         if (wantPlay && !haveInput) {  // waiting to retry (radio errors)
             if (source == SRC_RADIO && GetTickCount64() >= retryAt && retryAt != 0) {
                 retryAt = 0;
@@ -287,7 +293,7 @@ void Player::run() {
         if (eos) {
             if (queued() == 0) {
                 if (source == SRC_LOCAL) {
-                    orderPos = (orderPos + 1) % (int)(order.empty() ? 1 : order.size());
+                    orderPos = (orderPos + 1) % static_cast<int>(order.empty() ? 1 : order.size());
                     open();
                 } else {
                     closeInput();
@@ -300,7 +306,7 @@ void Player::run() {
             continue;
         }
         if (queued() >= 3) {
-            HANDLE hs[2] = {g_cmdEv, vcb.ev};
+            HANDLE const hs[2] = {g_cmdEv, vcb.ev};
             WaitForMultipleObjects(2, hs, FALSE, 50);
             continue;
         }
@@ -310,7 +316,7 @@ void Player::run() {
                 if (!wantPlay) {
                     continue;
                 }
-                logf("music: radio stream ended (0x%08lx), reconnecting", (unsigned long)hr);
+                logf("music: radio stream ended (0x%08lx), reconnecting", static_cast<unsigned long>(hr));
                 closeInput();
                 setState(ST_CONNECTING);
                 retryAt = GetTickCount64() + 2000;
@@ -320,7 +326,7 @@ void Player::run() {
                 std::vector<uint8_t> &b = bufs[nextBuf];
                 b.swap(pcmOut);
                 XAUDIO2_BUFFER xb{};
-                xb.AudioBytes = (UINT32)b.size();
+                xb.AudioBytes = static_cast<UINT32>(b.size());
                 xb.pAudioData = b.data();
                 if (SUCCEEDED(sv->SubmitSourceBuffer(&xb))) {
                     nextBuf = (nextBuf + 1) % 4;
@@ -328,10 +334,12 @@ void Player::run() {
             }
             continue;
         }
-        DWORD si = 0, flags = 0;
+        DWORD si = 0;
+        DWORD flags = 0;
         LONGLONG ts = 0;
         IMFSample *s = nullptr;
-        const HRESULT hr = rd->ReadSample((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, &si, &flags, &ts, &s);
+        const HRESULT hr =
+            rd->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0, &si, &flags, &ts, &s);
         if (FAILED(hr)) {
             if (s) {
                 s->Release();
@@ -339,9 +347,9 @@ void Player::run() {
             if (!wantPlay) {
                 continue;
             }
-            logf("music: read error 0x%08lx", (unsigned long)hr);
+            logf("music: read error 0x%08lx", static_cast<unsigned long>(hr));
             if (source == SRC_LOCAL) {
-                orderPos = (orderPos + 1) % (int)(order.empty() ? 1 : order.size());
+                orderPos = (orderPos + 1) % static_cast<int>(order.empty() ? 1 : order.size());
                 open();
             } else {
                 closeInput();
@@ -350,7 +358,7 @@ void Player::run() {
             }
             continue;
         }
-        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {  // e.g. a radio stream changed its sample rate
+        if ((flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) != 0u) {  // e.g. a radio stream changed its sample rate
             for (int i = 0; i < 200 && queued() > 0; i++) {
                 Sleep(5);
             }
@@ -369,7 +377,7 @@ void Player::run() {
                 cur->Release();
             }
         }
-        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+        if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0u) {
             eos = true;
         }
         if (s) {

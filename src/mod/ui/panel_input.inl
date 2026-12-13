@@ -3,21 +3,21 @@
 static void panelKeys() {
     {  // Shift + the physical key left of "1" (tilde on US layouts, section sign on Finnish): dump the eye images for
        // the log
-        const int vk = (int)MapVirtualKeyW(0x29, MAPVK_VSC_TO_VK_EX);
+        const int vk = static_cast<int>(MapVirtualKeyW(0x29, MAPVK_VSC_TO_VK_EX));
         const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-        if (vk && keyEdge(vk, g_dumpKeyState) && shift) {
+        if ((vk != 0) && keyEdge(vk, g_dumpKeyState) && shift) {
             g_dumpReq = true;
         }
-        if (vk && shift && vk == g_keyFp) {
+        if ((vk != 0) && shift && vk == g_keyFp) {
             g_keyFpState = true;  // the same key is the default first-person key: do not toggle it with Shift held
         }
     }
-    if (g_keyFp && !g_rebind && keyEdge(g_keyFp, g_keyFpState)) {
+    if ((g_keyFp != 0) && !g_rebind && keyEdge(g_keyFp, g_keyFpState)) {
         g_fpOn = !g_fpOn;
         g_panelDirty = true;
         logf("first person on foot: %s", g_fpOn ? "ON" : "OFF");
     }
-    if (g_keyMouseBlk && !g_rebind && keyEdge(g_keyMouseBlk, g_keyMouseBlkState)) {
+    if ((g_keyMouseBlk != 0) && !g_rebind && keyEdge(g_keyMouseBlk, g_keyMouseBlkState)) {
         g_mouseBlock = !g_mouseBlock;
         logf("mouse motion block: %s (key)", g_mouseBlock ? "ON" : "OFF");
     }
@@ -30,14 +30,14 @@ static void panelKeys() {
             }
         }
         for (int m = 0; m < 5; m++) {
-            if (g_keyMus[m] && !g_rebind && keyEdge(g_keyMus[m], g_keyMusState[m])) {
+            if ((g_keyMus[m] != 0) && !g_rebind && keyEdge(g_keyMus[m], g_keyMusState[m])) {
                 logf("music: key %s", kMusKeyName[m]);
                 musicCmd(m);
                 g_panelDirty = true;
             }
         }
     }
-    const bool panelEdge = g_keyPanel && keyEdge(g_keyPanel, g_keyPanelState) && !g_rebind;
+    const bool panelEdge = (g_keyPanel != 0) && keyEdge(g_keyPanel, g_keyPanelState) && !g_rebind;
     if (panelEdge && g_flat) {
         g_flatReq = false;  // flat mode: the VR menu key returns to VR (the menu is only shown in the headset)
         logf("flat mode: off requested (VR menu key)");
@@ -77,8 +77,9 @@ static void panelKeys() {
         g_mcClick = 0;
         g_mcWheel = 0;
     }
-    if (g_panelOpen && (g_mcClick || g_mcWheel)) {
-        const int click = g_mcClick, wheel = g_mcWheel;
+    if (g_panelOpen && ((g_mcClick != 0) || (g_mcWheel != 0))) {
+        const int click = g_mcClick;
+        const int wheel = g_mcWheel;
         bool wheelUsed = false;
         g_mcClick = 0;
         g_mcWheel = 0;
@@ -91,8 +92,9 @@ static void panelKeys() {
             }
         }
         if (h) {
-            const int hk = h->kind, ha = h->a;
-            if (click) {
+            const int hk = h->kind;
+            const int ha = h->a;
+            if (click != 0) {
                 if (hk == 0) {
                     g_panelSelTab[g_panelTab] = g_panelSel;
                     g_panelTab = ha;
@@ -108,18 +110,21 @@ static void panelKeys() {
                     } else if (hk == 4) {
                         panelAction(id);
                     } else if (hk == 5) {
-                        char n1[96], v1[96], n2[96], v2[96];
+                        char n1[96];
+                        char v1[96];
+                        char n2[96];
+                        char v2[96];
                         panelItem(id, n1, sizeof n1, v1, sizeof v1);
                         panelAction(id);
                         panelItem(id, n2, sizeof n2, v2, sizeof v2);
-                        if (!strcmp(v1, v2)) {
+                        if (strcmp(v1, v2) == 0) {
                             panelAdjust(id, +1);
                         }
                     }
                 }
                 g_panelDirty = true;
-            } else if (wheel && (h->kind == 2 || h->kind == 3 || h->kind == 5 ||
-                                 h->kind == 6)) {  // wheel over a value control: change it
+            } else if ((wheel != 0) && (h->kind == 2 || h->kind == 3 || h->kind == 5 ||
+                                        h->kind == 6)) {  // wheel over a value control: change it
                 const int row = h->a;
                 if (row >= 0 && row < tabCount(g_panelTab)) {
                     const int id = TAB_ITEMS[g_panelTab][row];
@@ -132,8 +137,10 @@ static void panelKeys() {
                 }
             }
         }
-        if (wheel && !wheelUsed) {  // v0.9.98: elsewhere the wheel scrolls the list, if it does not fit on one page
-            const int n = tabCount(g_panelTab), maxScr = n - g_panelVis;
+        if ((wheel != 0) &&
+            !wheelUsed) {  // v0.9.98: elsewhere the wheel scrolls the list, if it does not fit on one page
+            const int n = tabCount(g_panelTab);
+            const int maxScr = n - g_panelVis;
             if (maxScr > 0) {
                 int &scr = g_panelScroll[g_panelTab];
                 scr = (std::min)((std::max)(scr - wheel, 0), maxScr);
@@ -144,7 +151,8 @@ static void panelKeys() {
     if (!g_panelOpen) {
         return;
     }
-    const bool k1 = keyRep(VK_NUMPAD7), k3 = keyRep(VK_NUMPAD9);
+    const bool k1 = keyRep(VK_NUMPAD7);
+    const bool k3 = keyRep(VK_NUMPAD9);
     if (k1 || k3) {
         const int dir = k3 ? 1 : -1;
         g_panelSelTab[g_panelTab] = g_panelSel;

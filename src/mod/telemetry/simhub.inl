@@ -24,11 +24,11 @@ static double qpcSeconds() {
     if (inv == 0.0) {
         LARGE_INTEGER fq;
         QueryPerformanceFrequency(&fq);
-        inv = 1.0 / (double)fq.QuadPart;
+        inv = 1.0 / static_cast<double>(fq.QuadPart);
     }
     LARGE_INTEGER q;
     QueryPerformanceCounter(&q);
-    return (double)q.QuadPart * inv;
+    return static_cast<double>(q.QuadPart) * inv;
 }
 
 static int vehEffective() {
@@ -43,7 +43,8 @@ static int vehEffective() {
 static void simPublish(const SimShared &sh, double now, bool newMode) {
     static SimShared out;
     static bool haveOut = false;
-    static double tPub = 0.0, swT = 0.0;
+    static double tPub = 0.0;
+    static double swT = 0.0;
     const double dt = now - tPub;
     tPub = now;
     if (newMode) {
@@ -58,7 +59,7 @@ static void simPublish(const SimShared &sh, double now, bool newMode) {
             al = dt / (g_simRampS / 3.0 + dt);
             swT -= dt;
         }
-        const float a = (float)al;
+        const float a = static_cast<float>(al);
         out.speed += a * (sh.speed - out.speed);
         out.pitch += a * (sh.pitch - out.pitch);
         out.roll += a * (sh.roll - out.roll);
@@ -97,8 +98,12 @@ static void simPublish(const SimShared &sh, double now, bool newMode) {
 
 // Called once per game frame with the lock held.
 static void simUpdate() {
-    static double tPrev = 0.0, gain = 0.0;
-    static float pPrev[3], vS[3], aS[3], vPrevS[3];
+    static double tPrev = 0.0;
+    static double gain = 0.0;
+    static float pPrev[3];
+    static float vS[3];
+    static float aS[3];
+    static float vPrevS[3];
     static bool have = false;
     g_simStatus = !g_simOn ? 0 : (g_inVeh ? 2 : 1);
     if (!g_simNew) {
@@ -154,7 +159,7 @@ static void simUpdate() {
                         fromPart ? g_refWorld[1] : (mode == 3 ? pv[1] : g_fpCam[1]),
                         fromPart ? g_refWorld[2] : (mode == 3 ? pv[2] : g_fpCam[2])};
     const double dt = now - tPrev;
-    float dp[3] = {p[0] - pPrev[0], p[1] - pPrev[1], p[2] - pPrev[2]};
+    float const dp[3] = {p[0] - pPrev[0], p[1] - pPrev[1], p[2] - pPrev[2]};
     const float jump = std::sqrt(dp[0] * dp[0] + dp[1] * dp[1] + dp[2] * dp[2]);
     const bool restart = !have || dt < 0.0005 || dt > 0.25 || jump > 4.0f;
     if (have && jump > 4.0f && dt > 0.0005 && dt <= 0.25) {
@@ -169,12 +174,13 @@ static void simUpdate() {
         }
         return;
     }
-    const float tau = g_simSmoothMs * 0.001f, al = (float)dt / (tau + (float)dt);
+    const float tau = g_simSmoothMs * 0.001f;
+    const float al = static_cast<float>(dt) / (tau + static_cast<float>(dt));
     for (int i = 0; i < 3; i++) {
-        const float vr = dp[i] / (float)dt;
+        const float vr = dp[i] / static_cast<float>(dt);
         vPrevS[i] = vS[i];
         vS[i] += al * (vr - vS[i]);
-        const float ar = (vS[i] - vPrevS[i]) / (float)dt;
+        const float ar = (vS[i] - vPrevS[i]) / static_cast<float>(dt);
         aS[i] += al * (ar - aS[i]);
     }
     const float *R =
@@ -198,10 +204,12 @@ static void simUpdate() {
         }
         const float hv = std::sqrt(vS[0] * vS[0] + vS[2] * vS[2]);
         if (hv > 1.5f) {
-            const float vx = vS[0] / hv, vz = vS[2] / hv;
+            const float vx = vS[0] / hv;
+            const float vz = vS[2] / hv;
             if (vx * hf[0] + vz * hf[1] > -0.5f) {  // within 120 deg of the heading: forward driving, follow it
                 const float k = 0.15f;
-                float nx = hf[0] + k * (vx - hf[0]), nz = hf[1] + k * (vz - hf[1]);
+                float const nx = hf[0] + k * (vx - hf[0]);
+                float const nz = hf[1] + k * (vz - hf[1]);
                 const float nl = std::sqrt(nx * nx + nz * nz);
                 if (nl > 1e-3f) {
                     hf[0] = nx / nl;
@@ -214,12 +222,14 @@ static void simUpdate() {
         } else {
             tpPitch += 0.05f * (0.0f - tpPitch);
         }
-        const float cp = cf[0] * hf[0] + cf[1] * hf[1], sp = cf[0] * hf[1] - cf[1] * hf[0];
+        const float cp = cf[0] * hf[0] + cf[1] * hf[1];
+        const float sp = cf[0] * hf[1] - cf[1] * hf[0];
         float rl = std::sqrt(g_simVg[0] * g_simVg[0] + g_simVg[2] * g_simVg[2]);
         if (rl < 1e-3f) {
             rl = 1.0f;
         }
-        const float rx = g_simVg[0] / rl, rz = g_simVg[2] / rl;
+        const float rx = g_simVg[0] / rl;
+        const float rz = g_simVg[2] / rl;
         Rtp[0] = rx * cp - rz * sp;
         Rtp[1] = 0.0f;
         Rtp[2] = rx * sp + rz * cp;
@@ -232,11 +242,12 @@ static void simUpdate() {
         R = Rtp;
     }
     const float fwd[3] = {-R[6], -R[7], -R[8]};
-    auto dot3 = [](const float *a, const float *b) {
+    auto const dot3 = [](const float *a, const float *b) {
         return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     };
-    const float cx = R[1] * R[5] - R[2] * R[4], cy = R[2] * R[3] - R[0] * R[5],
-                cz = R[0] * R[4] - R[1] * R[3];                                   // right x up
+    const float cx = R[1] * R[5] - R[2] * R[4];
+    const float cy = R[2] * R[3] - R[0] * R[5];
+    const float cz = R[0] * R[4] - R[1] * R[3];                                   // right x up
     const float hs = (cx * R[6] + cy * R[7] + cz * R[8]) >= 0.0f ? 1.0f : -1.0f;  // world handedness
     float yaw = std::atan2(hs * fwd[0], -fwd[2]) * 57.29578f;
     if (yaw < 0.0f) {
@@ -248,8 +259,8 @@ static void simUpdate() {
     const double target = g_inVeh ? 1.0 : 0.0;
     const double step = dt / 0.5;
     gain += (target - gain) < -step ? -step : ((target - gain) > step ? step : (target - gain));
-    const float gn = (float)gain;
-    SimShared sh;
+    const float gn = static_cast<float>(gain);
+    SimShared sh{};
     sh.speed = gn * std::sqrt(vS[0] * vS[0] + vS[1] * vS[1] + vS[2] * vS[2]) * 3.6f;
     sh.yaw = yaw;
     sh.pitch = gn * pitch;
@@ -277,17 +288,17 @@ static DWORD WINAPI simThread(LPVOID) {
         logf("simhub: WSAStartup failed");
         return 1;
     }
-    SOCKET sock = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    SOCKET const sock = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (sock == INVALID_SOCKET) {
         logf("simhub: socket() failed");
         return 1;
     }
-    sockaddr_in addr;
+    sockaddr_in addr{};
     memset(&addr, 0, sizeof addr);
     addr.sin_family = AF_INET;
     inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
     int curPort = -1;
-    SimHubPacket pk;
+    SimHubPacket pk{};
     memset(&pk, 0, sizeof pk);
     pk.GameSignature = 0x29E18277u;
     pk.TelemetrySignature = 3583293000u;
@@ -295,8 +306,9 @@ static DWORD WINAPI simThread(LPVOID) {
     pk.LayoutMinorVersion = 0;
     LARGE_INTEGER q;
     QueryPerformanceCounter(&q);
-    pk.EmitterInstanceId = ((uint64_t)GetTickCount64() << 24) ^ (uint64_t)q.QuadPart ^ 0x5DEECE66Dull;
-    if (!pk.EmitterInstanceId) {
+    pk.EmitterInstanceId =
+        (static_cast<uint64_t>(GetTickCount64()) << 24) ^ static_cast<uint64_t>(q.QuadPart) ^ 0x5DEECE66Dull;
+    if (pk.EmitterInstanceId == 0u) {
         pk.EmitterInstanceId = 1;
     }
     pk.SessionId = (pk.EmitterInstanceId * 6364136223846793005ull) + 1442695040888963407ull;
@@ -308,7 +320,7 @@ static DWORD WINAPI simThread(LPVOID) {
         due.QuadPart = -100000LL;
         SetWaitableTimer(tm, &due, 10, nullptr, nullptr, FALSE);
     }
-    logf("simhub: UDP sender started (127.0.0.1, %d bytes/packet)", (int)sizeof pk);
+    logf("simhub: UDP sender started (127.0.0.1, %d bytes/packet)", static_cast<int>(sizeof pk));
     for (;;) {
         if (tm) {
             WaitForSingleObject(tm, 100);
@@ -320,10 +332,10 @@ static DWORD WINAPI simThread(LPVOID) {
         }
         if (g_simPort != curPort) {
             curPort = g_simPort;
-            addr.sin_port = htons((u_short)curPort);
+            addr.sin_port = htons(static_cast<u_short>(curPort));
             logf("simhub: sending to 127.0.0.1:%d", curPort);
         }
-        SimShared sh;
+        SimShared sh{};
         EnterCriticalSection(&g_simCs);
         sh = g_simSh;
         LeaveCriticalSection(&g_simCs);
@@ -333,14 +345,14 @@ static DWORD WINAPI simThread(LPVOID) {
         bool testing = false;
         float tv[5] = {0, 0, 0, 0, 0};
         const ULONGLONG tms = g_simTestMs;
-        if (tms) {
+        if (tms != 0u) {
             const ULONGLONG el = GetTickCount64() - tms;
             if (el >= 12000 || !g_panelOpen) {
                 g_simTestMs = 0;
             } else {
                 testing = true;
-                const int seg = (int)(el / 2000);
-                const float ph = std::sin(6.2831853f * (float)(el % 2000) / 2000.0f);
+                const int seg = static_cast<int>(el / 2000);
+                const float ph = std::sin(6.2831853f * static_cast<float>(el % 2000) / 2000.0f);
                 for (int k = 0; k < 5; k++) {
                     tv[k] = (seg == k || seg == 5) ? ph : 0.0f;
                 }
@@ -364,7 +376,8 @@ static DWORD WINAPI simThread(LPVOID) {
             sh.yaw = 0.0f;
         }
         const bool live = testing || (fresh && sh.inCtl);
-        const float gs = (float)g_simStrength * 0.01f, tl = (float)g_simTiltMax;
+        const float gs = static_cast<float>(g_simStrength) * 0.01f;
+        const float tl = static_cast<float>(g_simTiltMax);
         pk.SpeedKmh = live ? sh.speed : 0.0f;
         pk.YawDegrees = (fresh || testing) ? sh.yaw : 0.0f;
         pk.PitchDegrees = live ? softLimit(sh.pitch * gs, tl) : 0.0f;
@@ -378,7 +391,8 @@ static DWORD WINAPI simThread(LPVOID) {
             strncpy(pk.VehicleName, kVehName[sh.veh], sizeof pk.VehicleName - 1);
             strncpy(pk.VehicleId, kVehId[sh.veh], sizeof pk.VehicleId - 1);
         }
-        ::sendto(sock, (const char *)&pk, (int)sizeof pk, 0, (const sockaddr *)&addr, (int)sizeof addr);
+        ::sendto(sock, reinterpret_cast<const char *>(&pk), static_cast<int>(sizeof pk), 0,
+                 reinterpret_cast<const sockaddr *>(&addr), static_cast<int>(sizeof addr));
     }
     return 0;
 }
@@ -387,7 +401,7 @@ static DWORD WINAPI simThread(LPVOID) {
 // the .simdef).
 static void simRegister() {
     char la[MAX_PATH];
-    if (!GetEnvironmentVariableA("LOCALAPPDATA", la, sizeof la)) {
+    if (GetEnvironmentVariableA("LOCALAPPDATA", la, sizeof la) == 0u) {
         return;
     }
     const std::string def = std::string(g_dir) + "simhub\\Dirt Town.simdef";

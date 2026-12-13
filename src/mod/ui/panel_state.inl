@@ -193,20 +193,20 @@ static void ffbCycle(char *sel, size_t n, int d) {
     std::vector<std::string> opt;
     opt.push_back("");
     {
-        std::lock_guard<std::mutex> lk(g_ffbNameMx);
-        for (auto &s : g_ffbNames) {
+        std::lock_guard<std::mutex> const lk(g_ffbNameMx);
+        for (auto const &s : g_ffbNames) {
             opt.push_back(s);
         }
     }
     opt.push_back("none");
     int cur = 0;
-    for (int i = 0; i < (int)opt.size(); i++) {
+    for (int i = 0; i < static_cast<int>(opt.size()); i++) {
         if (opt[i] == sel) {
             cur = i;
             break;
         }
     }
-    cur = (cur + (int)opt.size() + (d < 0 ? -1 : 1)) % (int)opt.size();
+    cur = (cur + static_cast<int>(opt.size()) + (d < 0 ? -1 : 1)) % static_cast<int>(opt.size());
     snprintf(sel, n, "%s", opt[cur].c_str());
 }
 

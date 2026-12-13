@@ -6,14 +6,14 @@ namespace vrxr {
 
 void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dxgiFormat, float tH, float tV,
                  const Overlay &ov) {
-    auto copyEye = [&](int e, void *res, float th, float tv) {
+    auto const copyEye = [&](int e, void *res, float th, float tv) {
         if (!(g_shouldRender && g_viewsValid && (e == 0 || e == 1) && res)) {
             return;
         }
         if (!ovrEnsureTex(g_ovrEye[e], w, h, dxgiFormat)) {
             return;
         }
-        ovrCopyTex(g_ovrEye[e], (ID3D12Resource *)res);
+        ovrCopyTex(g_ovrEye[e], static_cast<ID3D12Resource *>(res));
         memcpy(g_ovrHead[e], g_ovrHeadNow, sizeof g_ovrHeadNow);
         g_ovrTH[e] = th;
         g_ovrTV[e] = tv;
@@ -25,11 +25,11 @@ void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int
 
     if (g_shouldRender && g_viewsValid && g_ovrRendered[0] && g_ovrRendered[1]) {
         for (int i = 0; i < 2; i++) {
-            vr::D3D12TextureData_t td;
+            vr::D3D12TextureData_t td{};
             td.m_pResource = g_ovrEye[i].res;
             td.m_pCommandQueue = g_queue;
             td.m_nNodeMask = 0;
-            vr::VRTextureWithPose_t tex;
+            vr::VRTextureWithPose_t tex{};
             tex.handle = &td;
             tex.eType = vr::TextureType_DirectX12;
             tex.eColorSpace = vr::ColorSpace_Auto;
@@ -42,8 +42,9 @@ void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int
             if (!g_ovrExact[i]) {  // the image covers a symmetric frustum: crop it to what this eye's lens actually
                                    // shows
                 const Eye &E = g_eye[i];
-                const float th = g_ovrTH[i], tv = g_ovrTV[i];
-                auto cl = [](float x) {
+                const float th = g_ovrTH[i];
+                const float tv = g_ovrTV[i];
+                auto const cl = [](float x) {
                     return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);
                 };
                 b.uMin = cl((E.tanL + th) / (2.0f * th));
@@ -52,9 +53,9 @@ void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int
                 b.vMax = cl((tv - E.tanD) / (2.0f * tv));
             }
             const vr::EVRCompositorError se =
-                g_vrc->Submit(i ? vr::Eye_Right : vr::Eye_Left, &tex, &b, vr::Submit_TextureWithPose);
+                g_vrc->Submit((i != 0) ? vr::Eye_Right : vr::Eye_Left, &tex, &b, vr::Submit_TextureWithPose);
             if (se != vr::VRCompositorError_None && ++g_ovrErrs <= 10) {
-                logf("OpenVR: Submit eye %d failed (%d)", i, (int)se);
+                logf("OpenVR: Submit eye %d failed (%d)", i, static_cast<int>(se));
             }
         }
     }
@@ -65,12 +66,12 @@ void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int
         bool uiOk = false;
         if (g_shouldRender && ov.uiRes && ovrEnsureTex(g_ovrUi, ov.uiW, ov.uiH, ov.uiFmt) &&
             ovrOvEnsure(g_ovUi, "dirttown.vr.ui", "Dirt Town VR UI", 10)) {
-            ovrCopyTex(g_ovrUi, (ID3D12Resource *)ov.uiRes);
-            vr::D3D12TextureData_t td;
+            ovrCopyTex(g_ovrUi, static_cast<ID3D12Resource *>(ov.uiRes));
+            vr::D3D12TextureData_t td{};
             td.m_pResource = g_ovrUi.res;
             td.m_pCommandQueue = g_queue;
             td.m_nNodeMask = 0;
-            vr::Texture_t tex;
+            vr::Texture_t tex{};
             tex.handle = &td;
             tex.eType = vr::TextureType_DirectX12;
             tex.eColorSpace = vr::ColorSpace_Auto;
@@ -83,7 +84,7 @@ void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int
             ovrOvHide(g_ovUi);
         }
 
-        if (g_shouldRender && ov.panelPix && ov.panelW && ov.panelH &&
+        if (g_shouldRender && ov.panelPix && (ov.panelW != 0u) && (ov.panelH != 0u) &&
             ovrOvEnsure(g_ovPanel, "dirttown.vr.panel", "Dirt Town VR Menu", 20)) {
             ovrOvImage(g_ovPanel, ov.panelPix, ov.panelW, ov.panelH);
             ovrOvShow(g_ovPanel, ov.panel);
@@ -91,14 +92,14 @@ void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int
             ovrOvHide(g_ovPanel);
         }
 
-        if (g_shouldRender && ov.hudPix && ov.hudW && ov.hudH &&
+        if (g_shouldRender && ov.hudPix && (ov.hudW != 0u) && (ov.hudH != 0u) &&
             ovrOvEnsure(g_ovHud, "dirttown.vr.perf", "Dirt Town VR Performance", 25)) {
             ovrOvImage(g_ovHud, ov.hudPix, ov.hudW, ov.hudH);
             ovrOvShow(g_ovHud, ov.hud);
         } else {
             ovrOvHide(g_ovHud);
         }
-        if (g_shouldRender && ov.musPix && ov.musW && ov.musH &&
+        if (g_shouldRender && ov.musPix && (ov.musW != 0u) && (ov.musH != 0u) &&
             ovrOvEnsure(g_ovMus, "dirttown.vr.music", "Dirt Town VR Music", 26)) {
             ovrOvImage(g_ovMus, ov.musPix, ov.musW, ov.musH);
             ovrOvShow(g_ovMus, ov.mus);
@@ -139,10 +140,10 @@ void ovrLoadingFrame(double t) {
         return;
     }
     static std::vector<uint8_t> pix;
-    pix.resize((size_t)LOAD_W * LOAD_H * 4);
+    pix.resize(static_cast<size_t>(LOAD_W) * LOAD_H * 4);
     g_loadFn(t, pix.data(), LOAD_W, LOAD_H);
     ovrOvImage(g_ovLoad, pix.data(), LOAD_W, LOAD_H);
-    vr::HmdMatrix34_t m = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, -1.6f}}};
+    vr::HmdMatrix34_t const m = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, -1.6f}}};
     g_vro->SetOverlayWidthInMeters(g_ovLoad.h, 1.2f);
     g_vro->SetOverlayTransformTrackedDeviceRelative(g_ovLoad.h, vr::k_unTrackedDeviceIndex_Hmd, &m);
     if (!g_ovLoad.shown) {

@@ -52,9 +52,9 @@ void doLaunch() {
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
-    std::wstring exe = g_gameDir + L"dirttown.exe";
+    std::wstring const exe = g_gameDir + L"dirttown.exe";
     std::wstring cmd = L"\"" + exe + L"\"";
-    if (CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, g_gameDir.c_str(), &si, &pi)) {
+    if (CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, g_gameDir.c_str(), &si, &pi) != 0) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
 #ifdef DT_FLAT

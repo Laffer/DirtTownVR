@@ -14,7 +14,7 @@ static bool g_musNew = false;
 
 static std::wstring musTime(double s) {
     wchar_t b[32];
-    const long t = (long)(s < 0 ? 0 : s);
+    const long t = static_cast<long>(s < 0 ? 0 : s);
     if (t >= 3600) {
         swprintf(b, 32, L"%ld:%02ld:%02ld", t / 3600, (t / 60) % 60, t % 60);
     } else {
@@ -31,14 +31,20 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
         g.Clear(Color(0, 0, 0, 0));
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetTextRenderingHint(TextRenderingHintAntiAlias);
-        FontFamily fh(L"Bahnschrift"), fs(L"Segoe UI");
-        FontFamily *ff = fh.IsAvailable() ? &fh : &fs;
-        Font fTitle(ff, 34.0f, FontStyleBold, UnitPixel), fSub(ff, 22.0f, FontStyleRegular, UnitPixel),
-            fSm(ff, 16.0f, FontStyleBold, UnitPixel);
-        const Color cTxt(255, 240, 234, 216), cDim(255, 160, 154, 138), cGood(255, 96, 200, 104),
-            cBad(255, 232, 76, 60), cWarn(255, 232, 180, 64), cAcc(255, 214, 64, 46);
-        auto text = [&](const std::wstring &t, const Font &f, const Color &c, float x, float y, float w,
-                        StringAlignment al) {
+        FontFamily fh(L"Bahnschrift");
+        FontFamily fs(L"Segoe UI");
+        FontFamily const *ff = (fh.IsAvailable() != 0) ? &fh : &fs;
+        Font const fTitle(ff, 34.0f, FontStyleBold, UnitPixel);
+        Font const fSub(ff, 22.0f, FontStyleRegular, UnitPixel);
+        Font const fSm(ff, 16.0f, FontStyleBold, UnitPixel);
+        const Color cTxt(255, 240, 234, 216);
+        const Color cDim(255, 160, 154, 138);
+        const Color cGood(255, 96, 200, 104);
+        const Color cBad(255, 232, 76, 60);
+        const Color cWarn(255, 232, 180, 64);
+        const Color cAcc(255, 214, 64, 46);
+        auto const text = [&](const std::wstring &t, const Font &f, const Color &c, float x, float y, float w,
+                              StringAlignment al) {
             StringFormat sf(StringFormatFlagsNoWrap);
             sf.SetAlignment(al);
             sf.SetTrimming(StringTrimmingEllipsisCharacter);
@@ -47,7 +53,9 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
         };
         {  // card with a red edge on the left
             GraphicsPath gp;
-            const float r = 16.0f, w = (float)MUS_W - 2, h = (float)MUS_H - 2;
+            const float r = 16.0f;
+            const float w = static_cast<float>(MUS_W) - 2;
+            const float h = static_cast<float>(MUS_H) - 2;
             gp.AddArc(1.0f, 1.0f, 2 * r, 2 * r, 180, 90);
             gp.AddArc(1.0f + w - 2 * r, 1.0f, 2 * r, 2 * r, 270, 90);
             gp.AddArc(1.0f + w - 2 * r, 1.0f + h - 2 * r, 2 * r, 2 * r, 0, 90);
@@ -57,7 +65,7 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
             g.FillPath(&bg, &gp);
             g.SetClip(&gp);
             SolidBrush edge(cAcc);
-            g.FillRectangle(&edge, 0.0f, 0.0f, 8.0f, (float)MUS_H);
+            g.FillRectangle(&edge, 0.0f, 0.0f, 8.0f, static_cast<float>(MUS_H));
             g.ResetClip();
         }
         const bool radio = mi.source == music::SRC_RADIO;
@@ -83,7 +91,8 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
             text(stName[st], fSm, stCol[st], MUS_W - 230.0f, 14, 206, StringAlignmentFar);
         }
         // lines 2-3: title and artist / album, or for radio the song ("Artist - Title" in the stream) and the station
-        std::wstring title = mi.title, sub;
+        std::wstring title = mi.title;
+        std::wstring sub;
         if (radio) {
             const size_t dash = title.find(L" - ");
             std::wstring artist;
@@ -114,11 +123,15 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
             text(sub, fSub, cDim, 26, 86, MUS_W - 52.0f, StringAlignmentNear);
         }
         // line 4: progress (local) or LIVE and the listening time (radio)
-        const float bx = 26.0f, by = 134.0f, bw = 440.0f;
-        SolidBrush back(Color(255, 58, 58, 52)), fill(cAcc);
+        const float bx = 26.0f;
+        const float by = 134.0f;
+        const float bw = 440.0f;
+        SolidBrush back(Color(255, 58, 58, 52));
+        SolidBrush fill(cAcc);
         if (radio && st != music::ST_ERROR) {
             GraphicsPath lp;
-            const float lx = bx, lw = 58.0f;
+            const float lx = bx;
+            const float lw = 58.0f;
             lp.AddRectangle(RectF(lx, by - 9.0f, lw, 24.0f));
             SolidBrush live(st == music::ST_PLAYING ? cAcc : Color(255, 90, 88, 80));
             g.FillPath(&live, &lp);
@@ -128,7 +141,7 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
             }
         } else if (!radio) {
             g.FillRectangle(&back, bx, by, bw, 8.0f);
-            const float f = mi.dur > 0.0 ? (float)std::fmin(1.0, mi.pos / mi.dur) : 0.0f;
+            const float f = mi.dur > 0.0 ? static_cast<float>(std::fmin(1.0, mi.pos / mi.dur)) : 0.0f;
             g.FillRectangle(&fill, bx, by, bw * f, 8.0f);
             const std::wstring tt = musTime(mi.pos) + (mi.dur > 0.0 ? L" / " + musTime(mi.dur) : L"");
             text(tt, fSm, cDim, bx + bw + 8.0f, by - 7.0f, MUS_W - (bx + bw + 8.0f) - 24.0f, StringAlignmentFar);
@@ -137,17 +150,18 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
         text(L"VOLUME", fSm, cDim, 26, 160, 90, StringAlignmentNear);
         g.FillRectangle(&back, 108.0f, 167.0f, 180.0f, 6.0f);
         SolidBrush vf(cTxt);
-        g.FillRectangle(&vf, 108.0f, 167.0f, 1.8f * (float)mi.volume, 6.0f);
+        g.FillRectangle(&vf, 108.0f, 167.0f, 1.8f * static_cast<float>(mi.volume), 6.0f);
         swprintf(s, 160, L"%d %%", mi.volume);
         text(s, fSm, cDim, 296, 160, 80, StringAlignmentNear);
     }
-    out.resize((size_t)MUS_W * MUS_H * 4);
-    BitmapData bd;
-    Rect rc(0, 0, MUS_W, MUS_H);
+    out.resize(static_cast<size_t>(MUS_W) * MUS_H * 4);
+    BitmapData bd{};
+    Rect const rc(0, 0, MUS_W, MUS_H);
     if (bmp.LockBits(&rc, ImageLockModeRead, PixelFormat32bppARGB, &bd) == Ok) {
         for (int y = 0; y < MUS_H; y++) {
-            const unsigned char *src = (const unsigned char *)bd.Scan0 + (size_t)y * bd.Stride;
-            unsigned char *dst = out.data() + (size_t)y * MUS_W * 4;
+            const unsigned char *src =
+                static_cast<const unsigned char *>(bd.Scan0) + static_cast<size_t>(y) * bd.Stride;
+            unsigned char *dst = out.data() + static_cast<size_t>(y) * MUS_W * 4;
             for (int x = 0; x < MUS_W; x++) {
                 dst[4 * x + 0] = src[4 * x + 2];
                 dst[4 * x + 1] = src[4 * x + 1];
@@ -168,13 +182,13 @@ static DWORD WINAPI musThread(void *) {
         }
         drawMusic(music::info(), img);
         if (g_musAlpha < 100) {  // straight (unpremultiplied) alpha: scale the alpha byte only
-            const unsigned a = (unsigned)(g_musAlpha * 256 / 100);
+            const unsigned a = static_cast<unsigned>(g_musAlpha * 256 / 100);
             for (size_t i = 3; i < img.size(); i += 4) {
-                img[i] = (unsigned char)((img[i] * a) >> 8);
+                img[i] = static_cast<unsigned char>((img[i] * a) >> 8);
             }
         }
         {
-            std::lock_guard<std::mutex> lk(g_musMx);
+            std::lock_guard<std::mutex> const lk(g_musMx);
             g_musNext.swap(img);
             g_musNew = true;
         }

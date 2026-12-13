@@ -36,9 +36,9 @@ bool ensureSwapchain(Swap &s, const char *name, uint32_t w, uint32_t h, int dxgi
         prefer[3] = 87;
     }  // black/white cursor: channel order does not matter
     int64_t chosen = 0;
-    for (int k = 0; k < 4 && !chosen; k++) {
-        if (prefer[k]) {
-            for (int64_t f : fmts) {
+    for (int k = 0; k < 4 && (chosen == 0); k++) {
+        if (prefer[k] != 0) {
+            for (int64_t const f : fmts) {
                 if (f == prefer[k]) {
                     chosen = f;
                     break;
@@ -46,7 +46,7 @@ bool ensureSwapchain(Swap &s, const char *name, uint32_t w, uint32_t h, int dxgi
             }
         }
     }
-    if (!chosen) {
+    if (chosen == 0) {
         logf("OpenXR: no swapchain format compatible with source DXGI format %d (%s)", dxgiFormat, name);
         return false;
     }
@@ -65,14 +65,14 @@ bool ensureSwapchain(Swap &s, const char *name, uint32_t w, uint32_t h, int dxgi
     CHECK(xrEnumerateSwapchainImages(s.sc, 0, &cnt, nullptr));
     std::vector<XrSwapchainImageD3D12KHR> imgs(cnt, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
     CHECK(xrEnumerateSwapchainImages(s.sc, cnt, &cnt, (XrSwapchainImageBaseHeader *)imgs.data()));
-    for (auto &im : imgs) {
+    for (auto const &im : imgs) {
         s.images.push_back(im.texture);
     }
     s.w = w;
     s.h = h;
     s.srcFmt = dxgiFormat;
     s.bgra = (chosen == 87 || chosen == 91);
-    logf("OpenXR %s swapchain %ux%u format %lld, %u images", name, w, h, (long long)chosen, cnt);
+    logf("OpenXR %s swapchain %ux%u format %lld, %u images", name, w, h, static_cast<long long>(chosen), cnt);
     return true;
 }
 
@@ -103,14 +103,14 @@ int beginList() {  // returns the allocator index in use
 
 void endList(int a) {
     g_list->Close();
-    ID3D12CommandList *lists[1] = {g_list};
+    ID3D12CommandList *const lists[1] = {g_list};
     g_queue->ExecuteCommandLists(1, lists);
     g_queue->Signal(g_fence, ++g_fenceValue);
     g_allocFence[a] = g_fenceValue;
 }
 
 static bool acquire(Swap &s, ID3D12Resource **dst) {
-    XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    XrSwapchainImageAcquireInfo const ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     uint32_t idx = 0;
     const double t0 = qms();
     CHECK(xrAcquireSwapchainImage(s.sc, &ai, &idx));
@@ -119,7 +119,7 @@ static bool acquire(Swap &s, ID3D12Resource **dst) {
     const XrResult wr = xrWaitSwapchainImage(s.sc, &wi);
     g_efT[0] += qms() - t0;
     if (XR_FAILED(wr)) {
-        logf("OpenXR: xrWaitSwapchainImage failed (result %d)", (int)wr);
+        logf("OpenXR: xrWaitSwapchainImage failed (result %d)", static_cast<int>(wr));
         return false;
     }
     if (idx >= s.images.size()) {
@@ -129,13 +129,13 @@ static bool acquire(Swap &s, ID3D12Resource **dst) {
     return true;
 }
 
-static bool release(Swap &s) {
-    XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+static bool release(Swap const &s) {
+    XrSwapchainImageReleaseInfo const ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     const double t0 = qms();
     const XrResult rr = xrReleaseSwapchainImage(s.sc, &ri);
     g_efT[2] += qms() - t0;
     if (XR_FAILED(rr)) {
-        logf("OpenXR: xrReleaseSwapchainImage failed (result %d)", (int)rr);
+        logf("OpenXR: xrReleaseSwapchainImage failed (result %d)", static_cast<int>(rr));
         return false;
     }
     return true;
@@ -148,7 +148,7 @@ bool copyToSwap(Swap &s, ID3D12Resource *src) {
     }
     const int a = beginList();
     const D3D12_RESOURCE_STATES SRV =
-        (D3D12_RESOURCE_STATES)0xC0;  // ALL_SHADER_RESOURCE: SDL_GPU's default for sampled textures
+        static_cast<D3D12_RESOURCE_STATES>(0xC0);  // ALL_SHADER_RESOURCE: SDL_GPU's default for sampled textures
     D3D12_RESOURCE_BARRIER pre[2] = {
         transition(dst, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST),
         transition(src, SRV, D3D12_RESOURCE_STATE_COPY_SOURCE)};
@@ -172,7 +172,8 @@ bool uploadImage(Swap &s, ID3D12Resource *&up, UINT64 &upSize, UINT64 &upFence, 
     const D3D12_RESOURCE_DESC desc = dst->GetDesc();
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
     UINT rows = 0;
-    UINT64 rowSize = 0, total = 0;
+    UINT64 rowSize = 0;
+    UINT64 total = 0;
     g_dev->GetCopyableFootprints(&desc, 0, 1, 0, &fp, &rows, &rowSize, &total);
 
     if (g_fence->GetCompletedValue() < upFence) {  // previous copy still reading the upload buffer
@@ -206,16 +207,16 @@ bool uploadImage(Swap &s, ID3D12Resource *&up, UINT64 &upSize, UINT64 &upFence, 
         upSize = total;
     }
     uint8_t *mapped = nullptr;
-    D3D12_RANGE none{0, 0};
+    D3D12_RANGE const none{0, 0};
     if (FAILED(up->Map(0, &none, (void **)&mapped))) {
         release(s);
         return false;
     }
     for (UINT y = 0; y < rows && y < ph; y++) {
-        uint8_t *dstRow = mapped + fp.Offset + (size_t)y * fp.Footprint.RowPitch;
-        const uint8_t *srcRow = pix + (size_t)y * pw * 4;
+        uint8_t *dstRow = mapped + fp.Offset + static_cast<size_t>(y) * fp.Footprint.RowPitch;
+        const uint8_t *srcRow = pix + static_cast<size_t>(y) * pw * 4;
         if (!s.bgra) {
-            memcpy(dstRow, srcRow, (size_t)pw * 4);
+            memcpy(dstRow, srcRow, static_cast<size_t>(pw) * 4);
         } else {
             for (uint32_t x = 0; x < pw; x++) {
                 dstRow[4 * x + 0] = srcRow[4 * x + 2];
@@ -228,9 +229,11 @@ bool uploadImage(Swap &s, ID3D12Resource *&up, UINT64 &upSize, UINT64 &upFence, 
     up->Unmap(0, nullptr);
 
     const int a = beginList();
-    D3D12_RESOURCE_BARRIER pre = transition(dst, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST);
+    D3D12_RESOURCE_BARRIER const pre =
+        transition(dst, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST);
     g_list->ResourceBarrier(1, &pre);
-    D3D12_TEXTURE_COPY_LOCATION dl, sl;
+    D3D12_TEXTURE_COPY_LOCATION dl;
+    D3D12_TEXTURE_COPY_LOCATION sl;
     memset(&dl, 0, sizeof dl);
     memset(&sl, 0, sizeof sl);
     dl.pResource = dst;
@@ -240,7 +243,8 @@ bool uploadImage(Swap &s, ID3D12Resource *&up, UINT64 &upSize, UINT64 &upFence, 
     sl.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     sl.PlacedFootprint = fp;
     g_list->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
-    D3D12_RESOURCE_BARRIER post = transition(dst, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    D3D12_RESOURCE_BARRIER const post =
+        transition(dst, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET);
     g_list->ResourceBarrier(1, &post);
     endList(a);
     upFence = g_fenceValue;
@@ -253,7 +257,7 @@ void fillQuad(XrCompositionLayerQuad &l, const Swap &s, const Quad &q, XrComposi
     l.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
     l.subImage.swapchain = s.sc;
     l.subImage.imageRect.offset = {0, 0};
-    l.subImage.imageRect.extent = {(int32_t)s.w, (int32_t)s.h};
+    l.subImage.imageRect.extent = {static_cast<int32_t>(s.w), static_cast<int32_t>(s.h)};
     l.subImage.imageArrayIndex = 0;
     l.pose.orientation = {q.q[0], q.q[1], q.q[2], q.q[3]};
     l.pose.position = {q.p[0], q.p[1], q.p[2]};

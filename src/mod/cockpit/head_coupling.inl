@@ -14,7 +14,7 @@ static void coupleTrace(float hy, float hp, const float tgt[2], const float pxo[
     static unsigned lines = 0;
     static double cum[3][2];  // observed, injected (model), real-mouse model rotation since the segment started (rad)
     static bool inSeg = false;
-    const float dz = g_cplDead * (float)(kPi / 180.0);
+    const float dz = g_cplDead * static_cast<float>(kPi / 180.0);
     const bool act = std::fabs(hy) > dz - 0.09f || std::fabs(hp) > dz - 0.09f || std::fabs(g_cplI[0]) > 0.002f ||
                      std::fabs(g_cplI[1]) > 0.002f;
     if (act || (g_inVeh && g_lockUse)) {
@@ -51,7 +51,7 @@ static void coupleTrace(float hy, float hp, const float tgt[2], const float pxo[
     if (!inSeg) {
         inSeg = true;
         memset(cum, 0, sizeof cum);
-        fprintf(f, "# new segment at frame %llu\n", (unsigned long long)g_frame);
+        fprintf(f, "# new segment at frame %llu\n", static_cast<unsigned long long>(g_frame));
     }
     const float kk[2] = {curK(0), curK(1)};
     for (int a = 0; a < 2; a++) {
@@ -63,8 +63,10 @@ static void coupleTrace(float hy, float hp, const float tgt[2], const float pxo[
     // Camera orientation of the game (with the injected rotation) and of the base (injection removed, what the headset
     // view is built from). With a perfect compensation the base values stay constant while the vehicle stands still,
     // whatever the head does; roll is included.
-    auto orient = [](const float *R, float out[3]) {
-        const float fx = -R[6], fy = -R[7], fz = -R[8];
+    auto const orient = [](const float *R, float out[3]) {
+        const float fx = -R[6];
+        const float fy = -R[7];
+        const float fz = -R[8];
         out[0] = std::atan2(fx, -fz) * 57.29578f;
         out[1] = std::asin(clampf(fy, -1.0f, 1.0f)) * 57.29578f;
         out[2] = std::atan2(-R[1], R[4]) * 57.29578f;
@@ -74,17 +76,21 @@ static void coupleTrace(float hy, float hp, const float tgt[2], const float pxo[
     for (int i = 0; i < 4; i++) {
         char one[100];
         if (i < g_blkNPrev) {
-            snprintf(one, sizeof one, "%s%.4f,%.2f,%.2f,%.2f", i ? "," : "", g_blkPrev[i].f5, g_blkPrev[i].f27,
+            snprintf(one, sizeof one, "%s%.4f,%.2f,%.2f,%.2f", (i != 0) ? "," : "", g_blkPrev[i].f5, g_blkPrev[i].f27,
                      g_blkPrev[i].head, g_blkPrev[i].elev);
         } else {
-            snprintf(one, sizeof one, "%s,,,", i ? "," : "");
+            snprintf(one, sizeof one, "%s,,,", (i != 0) ? "," : "");
         }
         strncat(blkText, one, sizeof blkText - strlen(blkText) - 1);
     }
-    float og[3], ob[3];
+    float og[3];
+    float ob[3];
     orient(g_cplVg, og);
     orient(g_simVg, ob);
-    float cm[3], cp[3], vf[3], tm[9];
+    float cm[3];
+    float cp[3];
+    float vf[3];
+    float tm[9];
     m3tr(g_refPrev.R, tm);
     orient(tm, cm);
     m3tr(g_refPred.R, tm);
@@ -93,14 +99,14 @@ static void coupleTrace(float hy, float hp, const float tgt[2], const float pxo[
     fprintf(
         f,
         "%llu,%d,%d,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.3f,%.3f,%.3f,%.3f,%.4f,%.4f,%.1f,%.1f,%.6f,%.6f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%s,%.0f,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.2f,%.3f,%.3f,%.3f,%.3f,%d,%.3f,%.3f,%d,%.2f,%.3f,%.3f,%.3f,%.3f,%d,%.4f,%.4f,%.4f,%.3f,%.2f,%.2f,%.0f\n",
-        (unsigned long long)g_frame, g_cplMode, g_fpAct ? 1 : 0, hy * d, hp * d, tgt[0] * d, tgt[1] * d, pxo[0], pxo[1],
-        Ib[0] * d, Ib[1] * d, g_cplI[0] * d, g_cplI[1] * d, dobs[0] * d, dobs[1] * d, real[0], real[1], kk[0], kk[1],
-        cum[0][0] * d, cum[1][0] * d, cum[2][0] * d, cum[0][1] * d, cum[1][1] * d, cum[2][1] * d, og[0], og[1], og[2],
-        ob[0], ob[1], ob[2], g_fpCam[0], g_fpCam[1], g_fpCam[2], g_blkNPrev, blkText, g_lockDbg[0], g_lockDbg[1],
-        g_lockDbg[2], g_lockDbg[3], g_lockDbg[4], g_refPrev.t[0], g_refPrev.t[1], g_refPrev.t[2], g_tpBodyN,
-        g_tpBodyDist, cm[0], cm[1], cp[0], cp[1], g_cabCnt, vf[0], vf[1], g_rotLockOn ? 1 : 0, g_lockDbgQ, g_lockDbgO,
-        g_lockO[0], g_lockO[1], g_lockO[2], vehEffective(), g_eyeBase[0], g_eyeBase[1], g_eyeBase[2], g_pivR,
-        g_lockDbgW, g_lockDbgP, g_lockDbgT);
+        static_cast<unsigned long long>(g_frame), g_cplMode, g_fpAct ? 1 : 0, hy * d, hp * d, tgt[0] * d, tgt[1] * d,
+        pxo[0], pxo[1], Ib[0] * d, Ib[1] * d, g_cplI[0] * d, g_cplI[1] * d, dobs[0] * d, dobs[1] * d, real[0], real[1],
+        kk[0], kk[1], cum[0][0] * d, cum[1][0] * d, cum[2][0] * d, cum[0][1] * d, cum[1][1] * d, cum[2][1] * d, og[0],
+        og[1], og[2], ob[0], ob[1], ob[2], g_fpCam[0], g_fpCam[1], g_fpCam[2], g_blkNPrev, blkText, g_lockDbg[0],
+        g_lockDbg[1], g_lockDbg[2], g_lockDbg[3], g_lockDbg[4], g_refPrev.t[0], g_refPrev.t[1], g_refPrev.t[2],
+        g_tpBodyN, g_tpBodyDist, cm[0], cm[1], cp[0], cp[1], g_cabCnt, vf[0], vf[1], g_rotLockOn ? 1 : 0, g_lockDbgQ,
+        g_lockDbgO, g_lockO[0], g_lockO[1], g_lockO[2], vehEffective(), g_eyeBase[0], g_eyeBase[1], g_eyeBase[2],
+        g_pivR, g_lockDbgW, g_lockDbgP, g_lockDbgT);
     lines++;
     if ((lines & 15) == 0) {
         fflush(f);
@@ -110,15 +116,19 @@ static void coupleTrace(float hy, float hp, const float tgt[2], const float pxo[
 static void coupleStep() {
     {  // mouse smoothing: release a share of the collected mouse counts each frame (fractions carry over, nothing is
        // lost)
-        static LARGE_INTEGER qf = {}, qp = {};
+        static LARGE_INTEGER qf = {};
+        static LARGE_INTEGER qp = {};
         LARGE_INTEGER qn;
-        if (!qf.QuadPart) {
+        if (qf.QuadPart == 0) {
             QueryPerformanceFrequency(&qf);
         }
         QueryPerformanceCounter(&qn);
-        const float dt = qp.QuadPart ? (float)((double)(qn.QuadPart - qp.QuadPart) / (double)qf.QuadPart) : 0.011f;
+        const float dt =
+            (qp.QuadPart != 0)
+                ? static_cast<float>(static_cast<double>(qn.QuadPart - qp.QuadPart) / static_cast<double>(qf.QuadPart))
+                : 0.011f;
         qp = qn;
-        const float tau = (float)g_msSmoothMs * 0.001f;
+        const float tau = static_cast<float>(g_msSmoothMs) * 0.001f;
         const float f = (tau <= 0.0f || dt <= 0.0f) ? 1.0f : 1.0f - std::exp(-std::fmin(dt, 0.1f) / tau);
         if (g_fpAct) {
             g_fpOverS +=
@@ -140,16 +150,21 @@ static void coupleStep() {
     fpCommit();
     simUpdate();
     const float *Q = g_xe[0].Q;
-    const float headYaw = std::atan2(-Q[2], Q[8]), headPitch = std::asin(clampf(-Q[5], -1.0f, 1.0f));
+    const float headYaw = std::atan2(-Q[2], Q[8]);
+    const float headPitch = std::asin(clampf(-Q[5], -1.0f, 1.0f));
     float dobs[2] = {0, 0};
     if (g_cplNew) {
         if (g_cplHavePrev) {  // how far the game camera turned since the last step: yaw about the world up axis, and
                               // change of elevation
-            const float *R = g_cplVgPrev, *Bk = g_cplVgPrev + 6;
-            const float fo[3] = {-Bk[0], -Bk[1], -Bk[2]}, fn[3] = {-g_cplVg[6], -g_cplVg[7], -g_cplVg[8]};
-            const float hl = std::sqrt(fo[0] * fo[0] + fo[2] * fo[2]), hn = std::sqrt(fn[0] * fn[0] + fn[2] * fn[2]);
+            const float *R = g_cplVgPrev;
+            const float *Bk = g_cplVgPrev + 6;
+            const float fo[3] = {-Bk[0], -Bk[1], -Bk[2]};
+            const float fn[3] = {-g_cplVg[6], -g_cplVg[7], -g_cplVg[8]};
+            const float hl = std::sqrt(fo[0] * fo[0] + fo[2] * fo[2]);
+            const float hn = std::sqrt(fn[0] * fn[0] + fn[2] * fn[2]);
             if (hl > 0.2f && hn > 0.2f) {
-                const float crs = fo[2] * fn[0] - fo[0] * fn[2], dot = fo[0] * fn[0] + fo[2] * fn[2];
+                const float crs = fo[2] * fn[0] - fo[0] * fn[2];
+                const float dot = fo[0] * fn[0] + fo[2] * fn[2];
                 const float sgn = (R[0] * fo[2] - R[2] * fo[0]) >= 0.0f ? 1.0f : -1.0f;
                 dobs[0] = std::atan2(crs, dot) * sgn;
             }
@@ -177,12 +192,12 @@ static void coupleStep() {
             lastJ = g_camJumpN;
         }
         static int lastRL = -1;
-        if ((int)g_rotLockOn != lastRL) {
-            lastRL = (int)g_rotLockOn;
+        if (static_cast<int>(g_rotLockOn) != lastRL) {
+            lastRL = static_cast<int>(g_rotLockOn);
             logf("cab rotation lock: %s (frame %llu)",
                  g_rotLockOn ? "ACTIVE, view rotation from the cab part"
                              : "not acting, view rotation from the game camera",
-                 (unsigned long long)g_frame);
+                 static_cast<unsigned long long>(g_frame));
         }
     }
     {  // menu open: leave the mouse alone (injected motion would push the menu cursor around). The camera keeps its
@@ -216,10 +231,12 @@ static void coupleStep() {
     } else {
         g_cplObsSum[0] = g_cplObsSum[1] = 0;
     }
-    static int lastMode = -1, lastVeh = -1, stable = 0;
-    if (g_cplMode != lastMode || (int)g_inVeh != lastVeh) {
+    static int lastMode = -1;
+    static int lastVeh = -1;
+    static int stable = 0;
+    if (g_cplMode != lastMode || static_cast<int>(g_inVeh) != lastVeh) {
         lastMode = g_cplMode;
-        lastVeh = (int)g_inVeh;
+        lastVeh = static_cast<int>(g_inVeh);
         stable = 0;
     } else if (stable < 100000) {
         stable++;
@@ -237,7 +254,7 @@ static void coupleStep() {
         logf("couple: calibrating mouse sensitivity (the view will wobble for a moment, keep the mouse still)");
     }
     if (g_cplCal >= 0) {
-        float px = (g_cplCal < 10) ? 8.0f : 0.0f;  // small pulse (~11 deg): stays clear of the game's pitch limit
+        float const px = (g_cplCal < 10) ? 8.0f : 0.0f;  // small pulse (~11 deg): stays clear of the game's pitch limit
         g_cplPend[0] += px;
         g_cplPend[1] += px;
         for (int a = 0; a < 2; a++) {
@@ -257,8 +274,8 @@ static void coupleStep() {
             if (std::fabs(g_cplSumPx[0]) < 40 || std::fabs(g_cplSumPx[1]) < 40) {
                 return;
             }
-            const float ky = (float)(g_cplSumObs[0] / g_cplSumPx[0]);
-            float kp = (float)(g_cplSumObs[1] / g_cplSumPx[1]);
+            const float ky = static_cast<float>(g_cplSumObs[0] / g_cplSumPx[0]);
+            float kp = static_cast<float>(g_cplSumObs[1] / g_cplSumPx[1]);
             logf(
                 "couple: calibration (camera mode %d) yaw %.6f rad/px pitch %.6f rad/px (observed %.4f / %.4f rad for %.0f / %.0f px)",
                 g_cplMode, ky, kp, g_cplSumObs[0], g_cplSumObs[1], g_cplSumPx[0], g_cplSumPx[1]);
@@ -285,8 +302,8 @@ static void coupleStep() {
             memset(g_modeK, 0, sizeof g_modeK);
             g_modeK[g_cplMode][0] = ky;
             g_modeK[g_cplMode][1] = kp;
-            g_cplI[0] = ky * (float)g_cplSumPx[0];
-            g_cplI[1] = kp * (float)g_cplSumPx[1];
+            g_cplI[0] = ky * static_cast<float>(g_cplSumPx[0]);
+            g_cplI[1] = kp * static_cast<float>(g_cplSumPx[1]);
             histFill(g_cplHist[0], g_cplI[0]);
             histFill(g_cplHist[1], g_cplI[1]);
             g_fpOver = 0.0f;
@@ -332,12 +349,13 @@ static void coupleStep() {
             const bool skipBlk = g_blkVeh;
             g_blkVeh = false;
             for (int a = 0; a < 2; a++) {
-                const float kk = curK(a), e = kk * g_blkPx[a];
+                const float kk = curK(a);
+                const float e = kk * g_blkPx[a];
                 if (!skipBlk && std::fabs(e) > 0.004f) {
                     const float ratio = g_blkObs[a] / e;
                     if (ratio > 0.4f && ratio < 2.5f) {
-                        g_modeSxy[m][a] += (double)g_blkObs[a] * g_blkPx[a];
-                        g_modeSxx[m][a] += (double)g_blkPx[a] * g_blkPx[a];
+                        g_modeSxy[m][a] += static_cast<double>(g_blkObs[a]) * g_blkPx[a];
+                        g_modeSxx[m][a] += static_cast<double>(g_blkPx[a]) * g_blkPx[a];
                     } else if (a == 1 && g_fpAct && ratio > -0.5f && ratio <= 0.4f) {
                         g_fpOver = clampf(g_fpOver + (e - g_blkObs[a]), -1.2f, 1.2f);
                     }
@@ -348,17 +366,19 @@ static void coupleStep() {
             if (++g_modeBlk[m] >= 40) {
                 for (int a = 0; a < 2; a++) {
                     if (g_modeSxx[m][a] > 3000.0) {
-                        const float kk = curK(a), kn = (float)(g_modeSxy[m][a] / g_modeSxx[m][a]);
+                        const float kk = curK(a);
+                        const float kn = static_cast<float>(g_modeSxy[m][a] / g_modeSxx[m][a]);
                         if (kn * kk > 0.0f && std::fabs(kn / kk) > 0.5f && std::fabs(kn / kk) < 2.0f) {
                             float knew = kk + 0.5f * (kn - kk);
                             if (a == 1) {
-                                const float lo = 0.85f * std::fabs(g_kY), hi = 1.15f * std::fabs(g_kY),
-                                            mag = clampf(std::fabs(knew), lo, hi);
+                                const float lo = 0.85f * std::fabs(g_kY);
+                                const float hi = 1.15f * std::fabs(g_kY);
+                                const float mag = clampf(std::fabs(knew), lo, hi);
                                 knew = knew < 0 ? -mag : mag;
                             }
                             if (std::fabs(knew - kk) > 0.02f * std::fabs(kk)) {
-                                logf("couple: sensitivity (mode %d, %s) %.6f -> %.6f rad/px", m, a ? "pitch" : "yaw",
-                                     kk, knew);
+                                logf("couple: sensitivity (mode %d, %s) %.6f -> %.6f rad/px", m,
+                                     (a != 0) ? "pitch" : "yaw", kk, knew);
                             }
                             // Rescaling the turn already applied makes that estimate jump (3-6 deg with the head
                             // turned), and with the cab lock the view follows the estimate's change from frame to
@@ -380,10 +400,11 @@ static void coupleStep() {
         }
     }
     const float Ibefore[2] = {g_cplI[0], g_cplI[1]};
-    float tgtT[2] = {0, 0}, pxT[2] = {0, 0};
+    float tgtT[2] = {0, 0};
+    float pxT[2] = {0, 0};
     if (g_couple || std::fabs(g_cplI[0]) >= 0.003f || std::fabs(g_cplI[1]) >= 0.003f) {
-        const float dz = g_cplDead * (float)(kPi / 180.0);
-        auto zone = [dz](float h) {
+        const float dz = g_cplDead * static_cast<float>(kPi / 180.0);
+        auto const zone = [dz](float h) {
             return h > dz ? h - dz : (h < -dz ? h + dz : 0.0f);
         };
         const bool act = g_couple && allowed;

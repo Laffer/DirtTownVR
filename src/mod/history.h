@@ -12,8 +12,8 @@ inline float histAt(const float *h, float d) {  // value d frames ago, linear in
     if (d > HN - 1.001f) {
         d = HN - 1.001f;
     }
-    const int i = (int)d;
-    const float f = d - (float)i;
+    const int i = static_cast<int>(d);
+    const float f = d - static_cast<float>(i);
     return (1.0f - f) * h[i] + f * h[i + 1];
 }
 

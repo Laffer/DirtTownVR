@@ -44,11 +44,10 @@ static bool gtInit() {
         logf("gpu timing: CreateQueryHeap failed");
         return false;
     }
-    D3D12_HEAP_PROPERTIES hp = {};
-    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_HEAP_PROPERTIES const hp{D3D12_HEAP_TYPE_READBACK};
     D3D12_RESOURCE_DESC rd = {};
     rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    rd.Width = 16 * GT_N;
+    rd.Width = 16ULL * GT_N;
     rd.Height = 1;
     rd.DepthOrArraySize = 1;
     rd.MipLevels = 1;
@@ -75,7 +74,7 @@ static bool gtInit() {
         }
     }
     g_gtOk = true;
-    logf("gpu timing: on (timestamp frequency %llu Hz)", (unsigned long long)g_gtFreq);
+    logf("gpu timing: on (timestamp frequency %llu Hz)", static_cast<unsigned long long>(g_gtFreq));
     return true;
 }
 
@@ -83,7 +82,7 @@ void gpuMark(int slot, unsigned long long frame) {
     if (!gtInit()) {
         return;
     }
-    const int idx = (int)(frame % GT_N);
+    const int idx = static_cast<int>(frame % GT_N);
     GtSlot &s = g_gt[idx];
     if (slot == 0) {
         g_gtCur = -1;
@@ -96,7 +95,7 @@ void gpuMark(int slot, unsigned long long frame) {
         }
         s.cl[0]->EndQuery(g_gtHeap, D3D12_QUERY_TYPE_TIMESTAMP, idx * 2);
         s.cl[0]->Close();
-        ID3D12CommandList *l[] = {s.cl[0]};
+        ID3D12CommandList *const l[] = {s.cl[0]};
         g_queue->ExecuteCommandLists(1, l);
         QueryPerformanceCounter(&s.mark[0]);
         s.frame = frame;
@@ -111,9 +110,10 @@ void gpuMark(int slot, unsigned long long frame) {
             return;
         }
         s.cl[1]->EndQuery(g_gtHeap, D3D12_QUERY_TYPE_TIMESTAMP, idx * 2 + 1);
-        s.cl[1]->ResolveQueryData(g_gtHeap, D3D12_QUERY_TYPE_TIMESTAMP, idx * 2, 2, g_gtRb, (UINT64)idx * 16);
+        s.cl[1]->ResolveQueryData(g_gtHeap, D3D12_QUERY_TYPE_TIMESTAMP, idx * 2, 2, g_gtRb,
+                                  static_cast<UINT64>(idx) * 16);
         s.cl[1]->Close();
-        ID3D12CommandList *l[] = {s.cl[1]};
+        ID3D12CommandList *const l[] = {s.cl[1]};
         g_queue->ExecuteCommandLists(1, l);
         g_queue->Signal(g_gtFence, ++g_gtFv);
         QueryPerformanceCounter(&s.mark[1]);
@@ -144,28 +144,29 @@ bool gpuPoll(GpuTime &out) {
             g_gtCalT = now;
         }
     }
-    if (!g_gtCalT) {
+    if (g_gtCalT == 0u) {
         return false;
     }
     UINT64 ts[2] = {0, 0};
-    D3D12_RANGE r = {(SIZE_T)best * 16, (SIZE_T)best * 16 + 16};
+    D3D12_RANGE const r = {static_cast<SIZE_T>(best) * 16, static_cast<SIZE_T>(best) * 16 + 16};
     void *p = nullptr;
     if (FAILED(g_gtRb->Map(0, &r, &p)) || !p) {
         return false;
     }
-    memcpy(ts, (const uint8_t *)p + best * 16, 16);
-    D3D12_RANGE w = {0, 0};
+    memcpy(ts, static_cast<const uint8_t *>(p) + static_cast<std::size_t>(best) * 16, 16);
+    D3D12_RANGE const w = {0, 0};
     g_gtRb->Unmap(0, &w);
     LARGE_INTEGER qf;
     QueryPerformanceFrequency(&qf);
-    auto toQpc = [&](UINT64 t) {
-        return (double)g_gtCalCpu + ((double)(INT64)(t - g_gtCalGpu)) * (double)qf.QuadPart / (double)g_gtFreq;
+    auto const toQpc = [&](UINT64 t) {
+        return static_cast<double>(g_gtCalCpu) + (static_cast<double>(static_cast<INT64>(t - g_gtCalGpu))) *
+                                                     static_cast<double>(qf.QuadPart) / static_cast<double>(g_gtFreq);
     };
     out.frame = s.frame;
     out.startQpc = toQpc(ts[0]);
     out.endQpc = toQpc(ts[1]);
-    out.markQpc[0] = (double)s.mark[0].QuadPart;
-    out.markQpc[1] = (double)s.mark[1].QuadPart;
+    out.markQpc[0] = static_cast<double>(s.mark[0].QuadPart);
+    out.markQpc[1] = static_cast<double>(s.mark[1].QuadPart);
     return true;
 }
 

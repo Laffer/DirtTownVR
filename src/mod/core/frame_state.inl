@@ -46,5 +46,5 @@ static unsigned g_texLogged = 0, g_candLogged = 0;
 static bool g_f9Down = false;
 
 static bool traceOn() {
-    return g_tracing && g_trace;
+    return g_tracing && (g_trace != nullptr);
 }

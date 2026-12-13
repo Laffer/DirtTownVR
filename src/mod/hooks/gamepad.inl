@@ -2,7 +2,7 @@
 // Part of vrprobe.cpp, which includes the files of src/mod in order as one translation unit.
 static SDL_Gamepad *SDLCALL H_SDL_OpenGamepad(SDL_JoystickID a) {
     SDL_Gamepad *p = g_real.SDL_OpenGamepad(a);
-    logf("game: SDL_OpenGamepad(%u) -> %p (%s)", (unsigned)a, (void *)p,
+    logf("game: SDL_OpenGamepad(%u) -> %p (%s)", static_cast<unsigned>(a), reinterpret_cast<void *>(p),
          p && g_real.SDL_GetGamepadName ? g_real.SDL_GetGamepadName(p) : "?");
     return p;
 }

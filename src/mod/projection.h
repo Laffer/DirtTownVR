@@ -12,7 +12,7 @@ struct EyeFrustum {
 
 // Builds both frustums from the runtime's tangents, with fallbacks for unusable values.
 inline EyeFrustum eyeFrustum(float tanL, float tanR, float tanU, float tanD) {
-    EyeFrustum f;
+    EyeFrustum f{};
     f.tanH = std::fmax(std::fabs(tanL), std::fabs(tanR));
     f.tanV = std::fmax(std::fabs(tanU), std::fabs(tanD));
     if (!(f.tanH > 0.1f)) {

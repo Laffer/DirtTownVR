@@ -21,10 +21,10 @@ std::wstring utf8w(const std::string &s) {
     if (s.empty()) {
         return L"";
     }
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
-    std::wstring w((size_t)(n > 0 ? n : 0), L'\0');
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<size_t>(n > 0 ? n : 0), L'\0');
     if (n > 0) {
-        MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+        MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), &w[0], n);
     }
     return w;
 }
@@ -55,7 +55,7 @@ static void loadNews() {
             continue;
         }
         char buf[8192];
-        size_t n;
+        size_t n = 0;
         while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
             data.append(buf, n);
         }
@@ -101,7 +101,7 @@ static void loadNews() {
         } else if (ln.compare(0, 2, "- ") == 0) {
             secs.back().push_back({4, stripMd(utf8w(ln.substr(2))), 0.0f});
         } else if (ln.compare(0, 4, "  - ") == 0 || ln.compare(0, 4, "    ") == 0) {
-            size_t k = ln.find_first_not_of(' ');
+            size_t const k = ln.find_first_not_of(' ');
             std::string r = ln.substr(k);
             if (r.compare(0, 2, "- ") == 0) {
                 r = r.substr(2);
@@ -112,7 +112,7 @@ static void loadNews() {
         }
     }
     for (size_t i = secs.size(); i-- > 0;) {
-        for (auto &it : secs[i]) {
+        for (auto const &it : secs[i]) {
             g_news.push_back(it);
         }
     }
@@ -139,17 +139,19 @@ static float newsIndent(int kind) {
     return (kind == 4 ? 18.0f : (kind == 5 ? 40.0f : 0.0f)) * g_scale;
 }
 
-static void newsLayout(Graphics &g, float width) {
-    const float s = g_scale, margin = 28.0f * s;
+static void newsLayout(Graphics const &g, float width) {
+    const float s = g_scale;
+    const float margin = 28.0f * s;
     float y = 18.0f * s;
     for (size_t i = 0; i < g_news.size(); i++) {
         NewsItem &it = g_news[i];
-        Font f = newsFont(it.kind);
-        StringFormat sf;
+        Font const f = newsFont(it.kind);
+        StringFormat const sf;
         const float tw = width - 2.0f * margin - newsIndent(it.kind);
         RectF box;
         g.MeasureString(it.t.c_str(), -1, &f, RectF(0, 0, tw > 40.0f ? tw : 40.0f, 100000.0f), &sf, &box);
-        float pre = 0.0f, post = 0.0f;
+        float pre = 0.0f;
+        float post = 0.0f;
         if (it.kind == 0) {
             post = 10.0f * s;
         } else if (it.kind == 1) {
@@ -164,7 +166,7 @@ static void newsLayout(Graphics &g, float width) {
         it.h = pre + box.Height + post;
         y += it.h;
     }
-    g_newsTotal = (int)(y + 24.0f * s);
+    g_newsTotal = static_cast<int>(y + 24.0f * s);
     g_newsLayoutW = width;
 }
 
@@ -184,7 +186,7 @@ static void newsScrollInfo(HWND h) {
     si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
     si.nMin = 0;
     si.nMax = g_newsTotal > 0 ? g_newsTotal - 1 : 0;
-    si.nPage = (UINT)page;
+    si.nPage = static_cast<UINT>(page);
     si.nPos = g_newsPos;
     SetScrollInfo(h, SB_VERT, &si, TRUE);
 }
@@ -192,7 +194,8 @@ static void newsScrollInfo(HWND h) {
 static void newsPaint(HWND h, HDC dc) {
     RECT rc;
     GetClientRect(h, &rc);
-    const int pw = rc.right - rc.left, ph = rc.bottom - rc.top;
+    const int pw = rc.right - rc.left;
+    const int ph = rc.bottom - rc.top;
     if (pw < 4 || ph < 4) {
         return;
     }
@@ -200,24 +203,28 @@ static void newsPaint(HWND h, HDC dc) {
     Graphics g(&bmp);
     g.SetTextRenderingHint(TextRenderingHintAntiAlias);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
-    if (g_newsLayoutW != (float)pw) {
-        newsLayout(g, (float)pw);
+    if (g_newsLayoutW != static_cast<float>(pw)) {
+        newsLayout(g, static_cast<float>(pw));
         newsScrollInfo(h);
     }
-    SolidBrush paper(cPaper), ink(cInk), red(cRed), grey(cGrey);
+    SolidBrush paper(cPaper);
+    SolidBrush ink(cInk);
+    SolidBrush red(cRed);
+    SolidBrush grey(cGrey);
     g.FillRectangle(&paper, 0, 0, pw, ph);
-    const float s = g_scale, margin = 28.0f * s;
-    float y = 18.0f * s - (float)g_newsPos;
-    Pen rule(cInk, 1.5f);
+    const float s = g_scale;
+    const float margin = 28.0f * s;
+    float y = 18.0f * s - static_cast<float>(g_newsPos);
+    Pen const rule(cInk, 1.5f);
     for (size_t i = 0; i < g_news.size(); i++) {
         const NewsItem &it = g_news[i];
         const float top = y;
         y += it.h;
-        if (y < -4.0f || top > (float)ph) {
+        if (y < -4.0f || top > static_cast<float>(ph)) {
             continue;
         }
-        Font f = newsFont(it.kind);
-        StringFormat sf;
+        Font const f = newsFont(it.kind);
+        StringFormat const sf;
         float pre = 0.0f;
         if (it.kind == 1) {
             pre = (i > 1 ? 26.0f : 6.0f) * s;
@@ -225,11 +232,11 @@ static void newsPaint(HWND h, HDC dc) {
             pre = 8.0f * s;
         }
         const float ind = newsIndent(it.kind);
-        const float tw = (float)pw - 2.0f * margin - ind;
+        const float tw = static_cast<float>(pw) - 2.0f * margin - ind;
         const SolidBrush *br = it.kind == 1 ? &red : (it.kind == 2 ? &grey : &ink);
         g.DrawString(it.t.c_str(), -1, &f, RectF(margin + ind, top + pre, tw > 40.0f ? tw : 40.0f, 100000.0f), &sf, br);
         if (it.kind == 1) {
-            g.DrawLine(&rule, margin, y - 7.0f * s, (float)pw - margin, y - 7.0f * s);
+            g.DrawLine(&rule, margin, y - 7.0f * s, static_cast<float>(pw) - margin, y - 7.0f * s);
         }
         if (it.kind == 4 || it.kind == 5) {
             const float cy = top + 9.0f * s;
@@ -241,14 +248,15 @@ static void newsPaint(HWND h, HDC dc) {
 }
 
 static LRESULT CALLBACK newsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    auto scrollTo = [&](int p) {
+    auto const scrollTo = [&](int p) {
         g_newsPos = p;
         newsScrollInfo(h);
         InvalidateRect(h, nullptr, FALSE);
     };
     RECT rc;
     GetClientRect(h, &rc);
-    const int page = rc.bottom - rc.top, line = (int)(40.0f * g_scale);
+    const int page = rc.bottom - rc.top;
+    const int line = static_cast<int>(40.0f * g_scale);
     switch (m) {
         case WM_PAINT: {
             PAINTSTRUCT ps;
@@ -264,7 +272,7 @@ static LRESULT CALLBACK newsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             InvalidateRect(h, nullptr, FALSE);
             return 0;
         case WM_MOUSEWHEEL:
-            scrollTo(g_newsPos - (int)((short)HIWORD(w)) * line / WHEEL_DELTA);
+            scrollTo(g_newsPos - static_cast<int>(static_cast<short> HIWORD(w)) * line / WHEEL_DELTA);
             return 0;
         case WM_VSCROLL: {
             SCROLLINFO si{};
@@ -360,7 +368,8 @@ void showNews() {
     }
     RECT mr;
     GetWindowRect(g_hwnd, &mr);
-    const int ww = (int)(640.0f * g_scale), wh = (int)(780.0f * g_scale);
+    const int ww = static_cast<int>(640.0f * g_scale);
+    const int wh = static_cast<int>(780.0f * g_scale);
     g_newsPos = 0;
     g_newsLayoutW = 0.0f;
     g_newsWnd = CreateWindowW(L"DirtTownVRUpdateLog", L"Dirt Town VR - update log",

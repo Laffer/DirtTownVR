@@ -7,11 +7,12 @@ namespace vrxr {
 // ---- hardware summary for the log ----
 void logHardware() {
     char cpu[128] = "";
-    HKEY h;
+    HKEY h = nullptr;
     if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", 0, KEY_READ, &h) ==
         ERROR_SUCCESS) {
-        DWORD sz = sizeof cpu - 1, type = 0;
-        RegQueryValueExA(h, "ProcessorNameString", nullptr, &type, (LPBYTE)cpu, &sz);
+        DWORD sz = sizeof cpu - 1;
+        DWORD type = 0;
+        RegQueryValueExA(h, "ProcessorNameString", nullptr, &type, reinterpret_cast<LPBYTE>(cpu), &sz);
         RegCloseKey(h);
     }
     SYSTEM_INFO si;
@@ -19,11 +20,12 @@ void logHardware() {
     MEMORYSTATUSEX ms{};
     ms.dwLength = sizeof ms;
     GlobalMemoryStatusEx(&ms);
-    logf("hardware: CPU %s (%lu logical cores), RAM %.1f GB", cpu[0] ? cpu : "unknown",
-         (unsigned long)si.dwNumberOfProcessors, (double)ms.ullTotalPhys / (1024.0 * 1024.0 * 1024.0));
+    logf("hardware: CPU %s (%lu logical cores), RAM %.1f GB", (cpu[0] != 0) ? cpu : "unknown",
+         static_cast<unsigned long>(si.dwNumberOfProcessors),
+         static_cast<double>(ms.ullTotalPhys) / (1024.0 * 1024.0 * 1024.0));
     typedef LONG(WINAPI * RtlGetVersionFn)(OSVERSIONINFOW *);
     if (HMODULE nt = GetModuleHandleA("ntdll.dll")) {
-        RtlGetVersionFn fn = (RtlGetVersionFn)GetProcAddress(nt, "RtlGetVersion");
+        RtlGetVersionFn fn = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(nt, "RtlGetVersion"));
         OSVERSIONINFOW vi{};
         vi.dwOSVersionInfoSize = sizeof vi;
         if (fn && fn(&vi) == 0) {
@@ -36,7 +38,7 @@ void logHardware() {
     const LUID luid = g_dev->GetAdapterLuid();
     HMODULE dx = LoadLibraryA("dxgi.dll");
     typedef HRESULT(WINAPI * CreateFactoryFn)(REFIID, void **);
-    CreateFactoryFn cf = dx ? (CreateFactoryFn)GetProcAddress(dx, "CreateDXGIFactory1") : nullptr;
+    CreateFactoryFn cf = dx ? reinterpret_cast<CreateFactoryFn>(GetProcAddress(dx, "CreateDXGIFactory1")) : nullptr;
     IDXGIFactory4 *fac = nullptr;
     if (cf && SUCCEEDED(cf(__uuidof(IDXGIFactory4), (void **)&fac))) {
         IDXGIAdapter1 *ad = nullptr;
@@ -49,20 +51,24 @@ void logHardware() {
             const bool haveDrv = SUCCEEDED(ad->CheckInterfaceSupport(__uuidof(IDXGIDevice), &drv));
             char dv[64] = "unknown";
             if (haveDrv) {
-                snprintf(dv, sizeof dv, "%u.%u.%u.%u", (unsigned)HIWORD(drv.HighPart), (unsigned)LOWORD(drv.HighPart),
-                         (unsigned)HIWORD(drv.LowPart), (unsigned)LOWORD(drv.LowPart));
+                snprintf(dv, sizeof dv, "%u.%u.%u.%u", static_cast<unsigned> HIWORD(drv.HighPart),
+                         static_cast<unsigned> LOWORD(drv.HighPart), static_cast<unsigned> HIWORD(drv.LowPart),
+                         static_cast<unsigned> LOWORD(drv.LowPart));
             }
             logf("hardware: GPU %s, vendor 0x%04x, %.1f GB dedicated VRAM, driver %s", name, d.VendorId,
-                 (double)d.DedicatedVideoMemory / (1024.0 * 1024.0 * 1024.0), dv);
+                 static_cast<double>(d.DedicatedVideoMemory) / (1024.0 * 1024.0 * 1024.0), dv);
             ad->Release();
         }
         fac->Release();
     }
-    int tw = 0, th = 0, add = 0;
+    int tw = 0;
+    int th = 0;
+    int add = 0;
     const int tier = vrsSupport(&tw, &th, &add);
     logf("hardware: variable rate shading tier %d%s", tier, tier >= 2 ? "" : " (fixed foveation needs tier 2)");
     if (tier >= 2) {
-        logf("hardware: shading-rate image tile %dx%d, 4x4 rates %s", tw, th, add ? "supported" : "not supported");
+        logf("hardware: shading-rate image tile %dx%d, 4x4 rates %s", tw, th,
+             (add != 0) ? "supported" : "not supported");
     }
 }
 
@@ -72,7 +78,7 @@ void logApiLayers() {
     uint32_t nl = 0;
     if (XR_SUCCEEDED(xrEnumerateApiLayerProperties(0, &nl, nullptr))) {
         std::vector<XrApiLayerProperties> lp(nl, {XR_TYPE_API_LAYER_PROPERTIES});
-        if (nl && XR_SUCCEEDED(xrEnumerateApiLayerProperties(nl, &nl, lp.data()))) {
+        if ((nl != 0u) && XR_SUCCEEDED(xrEnumerateApiLayerProperties(nl, &nl, lp.data()))) {
             for (auto &l : lp) {
                 logf("OpenXR API layer: %s (spec %u.%u.%u, impl %u) %s", l.layerName, XR_VERSION_MAJOR(l.specVersion),
                      XR_VERSION_MINOR(l.specVersion), XR_VERSION_PATCH(l.specVersion), l.layerVersion, l.description);
@@ -102,14 +108,18 @@ void logApiLayers() {
                 {HKEY_CURRENT_USER, "HKCU", L"SOFTWARE\\Khronos\\OpenXR\\1\\ApiLayers\\Explicit", "explicit"}};
 
     for (auto &k : keys) {
-        HKEY h;
+        HKEY h = nullptr;
         if (RegOpenKeyExW(k.root, k.sub, 0, KEY_READ | KEY_WOW64_64KEY, &h) != ERROR_SUCCESS) {
             continue;
         }
         for (DWORD i = 0;; i++) {
             wchar_t name[1024];
-            DWORD nlen = 1024, type = 0, data = 0, dlen = sizeof data;
-            if (RegEnumValueW(h, i, name, &nlen, nullptr, &type, (LPBYTE)&data, &dlen) != ERROR_SUCCESS) {
+            DWORD nlen = 1024;
+            DWORD type = 0;
+            DWORD data = 0;
+            DWORD dlen = sizeof data;
+            if (RegEnumValueW(h, i, name, &nlen, nullptr, &type, reinterpret_cast<LPBYTE>(&data), &dlen) !=
+                ERROR_SUCCESS) {
                 break;
             }
             char u[2048];

@@ -22,7 +22,7 @@ void setLogger(void (*fn)(const char *)) {
 
 void logf(const char *fmt, ...) {
     char buf[512];
-    va_list ap;
+    va_list ap = nullptr;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
@@ -58,7 +58,7 @@ double displayPeriodMs() {
 }
 
 long long displayTimeNs() {
-    return (long long)g_displayTime;
+    return static_cast<long long>(g_displayTime);
 }
 
 ID3D12Device *g_dev = nullptr;
@@ -76,10 +76,11 @@ double g_efT[5] = {
     0};  // this frame's end: swapchain acquire+wait, command allocator wait, release, xrEndFrame, total (ms)
 
 double qms() {
-    LARGE_INTEGER q, f;
+    LARGE_INTEGER q;
+    LARGE_INTEGER f;
     QueryPerformanceCounter(&q);
     QueryPerformanceFrequency(&f);
-    return (double)q.QuadPart * 1000.0 / (double)f.QuadPart;
+    return static_cast<double>(q.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart);
 }
 
 void endFrameTimes(double out[5]) {

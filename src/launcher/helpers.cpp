@@ -5,12 +5,12 @@
 // ---------------------------------------------------------------- small helpers
 bool fileExists(const std::wstring &p) {
     const DWORD a = GetFileAttributesW(p.c_str());
-    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+    return a != INVALID_FILE_ATTRIBUTES && ((a & FILE_ATTRIBUTE_DIRECTORY) == 0u);
 }
 
 bool dirExists(const std::wstring &p) {
     const DWORD a = GetFileAttributesW(p.c_str());
-    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+    return a != INVALID_FILE_ATTRIBUTES && ((a & FILE_ATTRIBUTE_DIRECTORY) != 0u);
 }
 
 std::wstring slash(std::wstring p) {
@@ -22,19 +22,19 @@ std::wstring slash(std::wstring p) {
 
 long long fileSize(const std::wstring &p) {
     WIN32_FILE_ATTRIBUTE_DATA d;
-    if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d)) {
+    if (GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d) == 0) {
         return -1;
     }
-    return ((long long)d.nFileSizeHigh << 32) | d.nFileSizeLow;
+    return (static_cast<long long>(d.nFileSizeHigh) << 32) | d.nFileSizeLow;
 }
 
 std::string narrow(const std::wstring &w) {
     if (w.empty()) {
         return std::string();
     }
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s((size_t)n, 0);
-    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(static_cast<size_t>(n), 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), &s[0], n, nullptr, nullptr);
     return s;
 }
 
@@ -42,15 +42,15 @@ std::wstring widen(const std::string &s) {
     if (s.empty()) {
         return std::wstring();
     }
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
-    std::wstring w((size_t)n, 0);
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], n);
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<size_t>(n), 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), &w[0], n);
     return w;
 }
 
 std::wstring lower(std::wstring s) {
     for (auto &c : s) {
-        c = (wchar_t)towlower(c);
+        c = static_cast<wchar_t>(towlower(c));
     }
     return s;
 }
@@ -71,7 +71,7 @@ static int lcElevation(HANDLE proc, bool *denied) {
         *denied = false;
     }
     HANDLE tok = nullptr;
-    if (!OpenProcessToken(proc, TOKEN_QUERY, &tok)) {
+    if (OpenProcessToken(proc, TOKEN_QUERY, &tok) == 0) {
         if (denied && GetLastError() == ERROR_ACCESS_DENIED) {
             *denied = true;
         }
@@ -79,7 +79,8 @@ static int lcElevation(HANDLE proc, bool *denied) {
     }
     TOKEN_ELEVATION te{};
     DWORD n = 0;
-    const int r = GetTokenInformation(tok, TokenElevation, &te, sizeof te, &n) ? (te.TokenIsElevated ? 1 : 0) : -1;
+    const int r =
+        (GetTokenInformation(tok, TokenElevation, &te, sizeof te, &n) != 0) ? ((te.TokenIsElevated != 0u) ? 1 : 0) : -1;
     CloseHandle(tok);
     return r;
 }
@@ -103,7 +104,7 @@ static std::wstring compatReport(const std::wstring &exe) {
         any = true;
         std::wstring v(val);
         for (size_t k = 0; k < v.size(); k++) {
-            v[k] = (wchar_t)towupper(v[k]);
+            v[k] = static_cast<wchar_t>(towupper(v[k]));
         }
         t += std::wstring(L"Compatibility settings (") + roots[i].label + L"): " + val + L"\r\n";
         t += std::wstring(L"  run as administrator: ") +
@@ -132,8 +133,9 @@ std::wstring elevationReport() {
     PROCESSENTRY32W pe;
     pe.dwSize = sizeof pe;
     bool seen[5] = {false, false, false, false, false};
-    int elev = 0, norm = 0;
-    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+    int elev = 0;
+    int norm = 0;
+    for (BOOL ok = Process32FirstW(snap, &pe); ok != 0; ok = Process32NextW(snap, &pe)) {
         for (int i = 0; i < 5; i++) {
             if (_wcsicmp(pe.szExeFile, names[i]) != 0 || seen[i]) {
                 continue;

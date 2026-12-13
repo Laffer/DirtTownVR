@@ -62,15 +62,16 @@ static void ensureEyeTextures() {
     g_eyeW = g_swapW;
     g_eyeH = g_swapH;
     g_eyeFmt = fmt;
-    logf("stereo: eye textures %ux%u fmt=%d -> %p %p", g_eyeW, g_eyeH, (int)fmt, (void *)g_eyeTex[0],
-         (void *)g_eyeTex[1]);
+    logf("stereo: eye textures %ux%u fmt=%d -> %p %p", g_eyeW, g_eyeH, static_cast<int>(fmt),
+         reinterpret_cast<void *>(g_eyeTex[0]), reinterpret_cast<void *>(g_eyeTex[1]));
 }
 
 static bool passIsSceneSized(const PassRec &p) {
     if (p.ncolor == 0 || p.w == 0 || p.h == 0 || g_swapW == 0 || g_swapH == 0) {
         return false;
     }
-    const double a = (double)p.w / (double)p.h, s = (double)g_swapW / (double)g_swapH;
+    const double a = static_cast<double>(p.w) / static_cast<double>(p.h);
+    const double s = static_cast<double>(g_swapW) / static_cast<double>(g_swapH);
     return std::fabs(a - s) < 0.02 * s;  // main scene, post chain; skips shadow (no colour) and square probes
 }
 
@@ -82,7 +83,7 @@ static void camLenSeen(const float *f, Uint32 n) {  // log once per size whether
         if (seen[i] == n) {
             return;
         }
-        if (!seen[i]) {
+        if (seen[i] == 0u) {
             seen[i] = n;
             break;
         }
@@ -107,8 +108,10 @@ static bool patchCameraBlock(float *f, int eye, bool patchCamPos) {
     g_obsF5 = f[5];
     g_obsF0 = f[0];
     g_obsStamp = g_frame;
-    const float h = (eye == 0 ? -0.5f : 0.5f) * g_ipd;           // left eye = -right
-    const float ex = f[48] * h, ey = f[52] * h, ez = f[56] * h;  // world-space eye offset (row 0 of view = right)
+    const float h = (eye == 0 ? -0.5f : 0.5f) * g_ipd;  // left eye = -right
+    const float ex = f[48] * h;
+    const float ey = f[52] * h;
+    const float ez = f[56] * h;  // world-space eye offset (row 0 of view = right)
 
     memcpy(g_M, f, sizeof g_M);  // remember the original M for validating / patching per-draw MVPs
     for (int k = 0; k < 4; k++) {

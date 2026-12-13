@@ -112,13 +112,13 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         }
         case 120:
             snprintf(name, ns, "Source");
-            snprintf(val, vs, "%s", g_musSource ? "Internet radio" : "Local music");
+            snprintf(val, vs, "%s", (g_musSource != 0) ? "Internet radio" : "Local music");
             break;
         case 121:
         case 127:
         case 128: {
             const music::Info mi = g_musStarted ? music::info() : music::Info();
-            auto u8 = [](const std::wstring &w) {
+            auto const u8 = [](const std::wstring &w) {
                 char b[200];
                 const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, b, sizeof b, nullptr, nullptr);
                 if (n <= 0) {
@@ -141,7 +141,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
                 }
                 if (what.size() > 34) {
                     size_t k = 31;
-                    while (k > 0 && ((unsigned char)what[k] & 0xC0) == 0x80) {
+                    while (k > 0 && (static_cast<unsigned char>(what[k]) & 0xC0) == 0x80) {
                         k--;
                     }
                     what = what.substr(0, k) + "...";
@@ -188,14 +188,14 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             } else if (!musCabOk()) {
                 snprintf(val, vs, "get in a vehicle first");
             } else if (g_musSpotCur >= 0) {
-                snprintf(val, vs, "cab %d of %d: placed", g_musSpotCur + 1, (int)g_musSpots.size());
+                snprintf(val, vs, "cab %d of %d: placed", g_musSpotCur + 1, static_cast<int>(g_musSpots.size()));
             } else {
-                snprintf(val, vs, "not placed (%d cabs saved)", (int)g_musSpots.size());
+                snprintf(val, vs, "not placed (%d cabs saved)", static_cast<int>(g_musSpots.size()));
             }
             break;
         }
         case 144:
-            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) {
+            if (g_musSpotCur >= 0 && g_musSpotCur < static_cast<int>(g_musSpots.size())) {
                 snprintf(name, ns, "Cab player size (this cab)");
                 snprintf(val, vs, "%.1f cm", g_musSpots[g_musSpotCur].W * 100.0f);
             } else {
@@ -212,7 +212,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             static const char *nm[] = {"Move left / right", "Move down / up",      "Move away / nearer",
                                        "Turn left / right", "Tilt back / forward", "Roll left / right"};
             snprintf(name, ns, "  %s", nm[i - 146]);
-            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) {
+            if (g_musSpotCur >= 0 && g_musSpotCur < static_cast<int>(g_musSpots.size())) {
                 snprintf(val, vs, i <= 148 ? "4 / 6: 0.5 cm" : "4 / 6: 1 deg");
             } else {
                 snprintf(val, vs, "place it first");
@@ -289,7 +289,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
                 char b[48] = "";
                 for (int j = 0; j < g_bind[a].nb; j++) {
                     char t[8];
-                    snprintf(t, sizeof t, "%s%d", j ? "+" : "", g_bind[a].btn[j]);
+                    snprintf(t, sizeof t, "%s%d", (j != 0) ? "+" : "", g_bind[a].btn[j]);
                     strncat(b, t, sizeof b - strlen(b) - 1);
                 }
                 char d[20];
@@ -341,7 +341,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         }
         case 63:
             snprintf(name, ns, "Show foveated zones (debug)  [5]");
-            snprintf(val, vs, "%s", g_fovDebug ? "On" : "Off");
+            snprintf(val, vs, "%s", (g_fovDebug != 0) ? "On" : "Off");
             break;
         case 58:
             snprintf(name, ns, "Sharp zone centre X");
@@ -353,7 +353,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             break;
         case 60:
             snprintf(name, ns, "Foveated status");
-            if (!g_fovMode) {
+            if (g_fovMode == 0) {
                 snprintf(val, vs, "off");
             } else if (!g_xrOk) {
                 snprintf(val, vs, "waiting for the headset");
@@ -393,7 +393,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         }
         case 79:
             snprintf(name, ns, "Mouse smoothing");
-            if (g_msSmoothMs) {
+            if (g_msSmoothMs != 0) {
                 snprintf(val, vs, "%d ms", g_msSmoothMs);
             } else {
                 snprintf(val, vs, "Off");
@@ -428,11 +428,11 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             snprintf(val, vs, "%d deg", g_simTiltMax);
             break;
         case 77:
-            snprintf(name, ns, g_simTestMs ? "Rig test: RUNNING (5 = stop)" : "Rig test sweep, 12 s  [5]");
+            snprintf(name, ns, (g_simTestMs != 0u) ? "Rig test: RUNNING (5 = stop)" : "Rig test sweep, 12 s  [5]");
             break;
         case 27:
             snprintf(name, ns, "Head coupling axes  [5]");
-            snprintf(val, vs, "%s", g_cplAxes ? "Horizontal only" : "Both");
+            snprintf(val, vs, "%s", (g_cplAxes != 0) ? "Horizontal only" : "Both");
             break;
         case 41:
             snprintf(name, ns, "Cockpit position lock (sway)");
@@ -465,7 +465,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             break;
         case 100:
             snprintf(name, ns, "Adjusting  [5 = switch]");
-            snprintf(val, vs, "%s", g_fxDev ? "Joystick" : "Wheel");
+            snprintf(val, vs, "%s", (g_fxDev != 0) ? "Joystick" : "Wheel");
             break;
         case 68:
             snprintf(name, ns, "Force feedback in third person  [5]");
@@ -503,14 +503,17 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             break;
         case 83:
             snprintf(name, ns, "Wheel");
-            snprintf(val, vs, "%.40s", !g_ffbWheel[0] ? "Auto" : (!strcmp(g_ffbWheel, "none") ? "None" : g_ffbWheel));
+            snprintf(val, vs, "%.40s",
+                     (g_ffbWheel[0] == 0) ? "Auto" : ((strcmp(g_ffbWheel, "none") == 0) ? "None" : g_ffbWheel));
             break;
         case 84:
             snprintf(name, ns, "Joystick (2 axes)");
-            snprintf(val, vs, "%.40s", !g_ffbStick[0] ? "Auto" : (!strcmp(g_ffbStick, "none") ? "None" : g_ffbStick));
+            snprintf(val, vs, "%.40s",
+                     (g_ffbStick[0] == 0) ? "Auto" : ((strcmp(g_ffbStick, "none") == 0) ? "None" : g_ffbStick));
             break;
         case 87:
-            snprintf(name, ns, g_ffbTestMs ? "Test: RUNNING (5 = stop)" : "Test: push right, left, rumble  [5]");
+            snprintf(name, ns,
+                     (g_ffbTestMs != 0u) ? "Test: RUNNING (5 = stop)" : "Test: push right, left, rumble  [5]");
             break;
         case 88:
             snprintf(name, ns, "Status");

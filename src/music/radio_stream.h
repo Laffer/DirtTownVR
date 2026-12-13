@@ -7,7 +7,11 @@ namespace music {
 // ------------------------------------------------------------------------------------------------ radio stream
 // An IMFByteStream fed by an HTTP download thread. Reads block until data arrives. A window of recent data is kept so
 // the media source can seek back a little while it probes the format.
-class ReadCount : public IUnknown {
+class ReadCount final : public IUnknown {
+  protected:
+    ~ReadCount() = default;  // destroyed by Release() only (COM reference counting)
+
+  private:
     LONG m_ref = 1;
 
   public:
@@ -29,14 +33,18 @@ class ReadCount : public IUnknown {
 
     STDMETHODIMP_(ULONG) Release() override {
         const LONG r = InterlockedDecrement(&m_ref);
-        if (!r) {
+        if (r == 0) {
             delete this;
         }
         return r;
     }
 };
 
-class RadioStream : public IMFByteStream {
+class RadioStream final : public IMFByteStream {
+  protected:
+    ~RadioStream() = default;  // destroyed by Release() only (COM reference counting)
+
+  private:
     LONG m_ref = 1;
     static const size_t CAP = 4u << 20, HIST = 1u << 20;
     std::mutex m;
@@ -58,17 +66,17 @@ class RadioStream : public IMFByteStream {
 
     // --- producer side
     void setReq(HINTERNET r) {
-        std::lock_guard<std::mutex> l(m);
+        std::lock_guard<std::mutex> const l(m);
         req = r;
     }
 
     bool isAborted() {
-        std::lock_guard<std::mutex> l(m);
+        std::lock_guard<std::mutex> const l(m);
         return aborted;
     }
 
     void setHeaders(const std::string &ct, const std::string &name, int br) {
-        std::lock_guard<std::mutex> l(m);
+        std::lock_guard<std::mutex> const l(m);
         contentType = ct;
         icyName = name;
         bitrate = br;
@@ -77,7 +85,7 @@ class RadioStream : public IMFByteStream {
     }
 
     void setTitle(const std::wstring &t) {
-        std::lock_guard<std::mutex> l(m);
+        std::lock_guard<std::mutex> const l(m);
         if (t != title) {
             title = t;
             titleGen++;
@@ -85,13 +93,13 @@ class RadioStream : public IMFByteStream {
     }
 
     void getTitle(std::wstring &t, unsigned &gen) {
-        std::lock_guard<std::mutex> l(m);
+        std::lock_guard<std::mutex> const l(m);
         t = title;
         gen = titleGen;
     }
 
     void finish(const std::string &err) {
-        std::lock_guard<std::mutex> l(m);
+        std::lock_guard<std::mutex> const l(m);
         if (!ended) {
             ended = true;
             if (error.empty()) {
@@ -103,7 +111,7 @@ class RadioStream : public IMFByteStream {
     }
 
     void abort() {
-        std::lock_guard<std::mutex> l(m);
+        std::lock_guard<std::mutex> const l(m);
         aborted = true;
         if (req) {
             WinHttpCloseHandle(req);
@@ -113,7 +121,7 @@ class RadioStream : public IMFByteStream {
     }
 
     HINTERNET takeReq() {
-        std::lock_guard<std::mutex> l(m);
+        std::lock_guard<std::mutex> const l(m);
         HINTERNET r = req;
         req = nullptr;
         return r;
@@ -140,10 +148,11 @@ class RadioStream : public IMFByteStream {
                 return;
             }
             const QWORD fl2 = pos > HIST ? pos - HIST : 0;
-            size_t room = (size_t)(CAP - (written - fl2));
-            size_t k = n < room ? n : room;
+            size_t const room = static_cast<size_t>(CAP - (written - fl2));
+            size_t const k = n < room ? n : room;
             for (size_t i = 0; i < k;) {  // copy, wrapping round the ring
-                const size_t at = (size_t)((written + i) % CAP), run = (std::min)(k - i, CAP - at);
+                const size_t at = static_cast<size_t>((written + i) % CAP);
+                const size_t run = (std::min)(k - i, CAP - at);
                 memcpy(&ring[at], d + i, run);
                 i += run;
             }
@@ -171,7 +180,7 @@ class RadioStream : public IMFByteStream {
 
     STDMETHODIMP_(ULONG) Release() override {
         const LONG r = InterlockedDecrement(&m_ref);
-        if (!r) {
+        if (r == 0) {
             delete this;
         }
         return r;
@@ -195,7 +204,7 @@ class RadioStream : public IMFByteStream {
     }
 
     STDMETHODIMP GetCurrentPosition(QWORD *p) override {
-        std::lock_guard<std::mutex> l(m);
+        std::lock_guard<std::mutex> const l(m);
         *p = phantom ? phantomPos : pos;
         return S_OK;
     }
@@ -228,8 +237,8 @@ class RadioStream : public IMFByteStream {
     }
 
     STDMETHODIMP IsEndOfStream(BOOL *e) override {
-        std::lock_guard<std::mutex> l(m);
-        *e = phantom || (ended && pos >= written);
+        std::lock_guard<std::mutex> const l(m);
+        *e = static_cast<BOOL>(phantom || (ended && pos >= written));
         return S_OK;
     }
 
@@ -246,11 +255,12 @@ class RadioStream : public IMFByteStream {
             return E_ABORT;
         }
         const QWORD avail = written - pos;
-        const ULONG k = (ULONG)(std::min)((QWORD)cb, avail);
+        const ULONG k = static_cast<ULONG>((std::min)(static_cast<QWORD>(cb), avail));
         for (ULONG i = 0; i < k;) {
-            const size_t at = (size_t)((pos + i) % CAP), run = (std::min)((size_t)(k - i), CAP - at);
+            const size_t at = static_cast<size_t>((pos + i) % CAP);
+            const size_t run = (std::min)(static_cast<size_t>(k - i), CAP - at);
             memcpy(pb + i, &ring[at], run);
-            i += (ULONG)run;
+            i += static_cast<ULONG>(run);
         }
         pos += k;
         *pcb = k;
@@ -298,12 +308,12 @@ class RadioStream : public IMFByteStream {
     STDMETHODIMP Seek(MFBYTESTREAM_SEEK_ORIGIN o, LONGLONG off, DWORD, QWORD *cur) override {
         QWORD base = 0;
         if (o == msoCurrent) {
-            std::lock_guard<std::mutex> l(m);
+            std::lock_guard<std::mutex> const l(m);
             base = phantom ? phantomPos : pos;
         }
-        const HRESULT hr = SetCurrentPosition((QWORD)((LONGLONG)base + off));
+        const HRESULT hr = SetCurrentPosition(static_cast<QWORD>(static_cast<LONGLONG>(base) + off));
         if (cur) {
-            std::lock_guard<std::mutex> l(m);
+            std::lock_guard<std::mutex> const l(m);
             *cur = phantom ? phantomPos : pos;
         }
         return hr;

@@ -25,7 +25,7 @@ void doBrowse() {
         return;
     }
     wchar_t path[MAX_PATH];
-    if (SHGetPathFromIDListW(pidl, path)) {
+    if (SHGetPathFromIDListW(pidl, path) != 0) {
         const std::wstring d = slash(path);
         if (fileExists(d + L"dirttown.exe")) {
             g_gameDir = d;
@@ -61,8 +61,8 @@ void doInstall() {
         setStatus(L"Close the game first, its files are in use.", true);
         return;
     }
-    bool ok = copyFile(g_pkgDir + L"vrprobe.dll", g_gameDir + L"vrprobe.dll") &&
-              copyFile(g_pkgDir + L"SDL3_real.dll", g_gameDir + L"SDL3_real.dll");
+    bool const ok = copyFile(g_pkgDir + L"vrprobe.dll", g_gameDir + L"vrprobe.dll") &&
+                    copyFile(g_pkgDir + L"SDL3_real.dll", g_gameDir + L"SDL3_real.dll");
     if (ok && fileExists(g_pkgDir + L"openvr_api.dll")) {
         copyFile(g_pkgDir + L"openvr_api.dll", g_gameDir + L"openvr_api.dll");
     }
@@ -72,11 +72,11 @@ void doInstall() {
         HANDLE h = FindFirstFileW((g_pkgDir + L"simhub\\*").c_str(), &fd);
         if (h != INVALID_HANDLE_VALUE) {
             do {
-                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0u) {
                     continue;
                 }
                 copyFile(g_pkgDir + L"simhub\\" + fd.cFileName, g_gameDir + L"simhub\\" + fd.cFileName);
-            } while (FindNextFileW(h, &fd));
+            } while (FindNextFileW(h, &fd) != 0);
             FindClose(h);
         }
     }
@@ -111,7 +111,8 @@ std::wstring steamAppIdFor(const std::wstring &gameDir) {
     if (s1 == std::wstring::npos) {
         return L"";
     }
-    const std::wstring folder = d.substr(s1 + 1), common = d.substr(0, s1);
+    const std::wstring folder = d.substr(s1 + 1);
+    const std::wstring common = d.substr(0, s1);
     const size_t s2 = common.find_last_of(L"\\/");
     if (s2 == std::wstring::npos) {
         return L"";
@@ -128,12 +129,12 @@ std::wstring steamAppIdFor(const std::wstring &gameDir) {
             }
             std::string txt;
             char buf[8192];
-            size_t n;
+            size_t n = 0;
             while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
                 txt.append(buf, n);
             }
             fclose(f);
-            auto val = [&](const char *key) -> std::string {
+            auto const val = [&](const char *key) -> std::string {
                 const std::string k = std::string("\"") + key + "\"";
                 size_t p = txt.find(k);
                 if (p == std::string::npos) {
@@ -150,7 +151,7 @@ std::wstring steamAppIdFor(const std::wstring &gameDir) {
                 id = widen(val("appid"));
                 break;
             }
-        } while (FindNextFileW(h, &fd));
+        } while (FindNextFileW(h, &fd) != 0);
         FindClose(h);
     }
     if (id.empty()) {
@@ -175,8 +176,9 @@ static void homeCopyTree(const std::wstring &src, const std::wstring &dst, int &
         if (fd.cFileName[0] == L'.' && (fd.cFileName[1] == 0 || (fd.cFileName[1] == L'.' && fd.cFileName[2] == 0))) {
             continue;
         }
-        const std::wstring s = src + fd.cFileName, t = dst + fd.cFileName;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+        const std::wstring s = src + fd.cFileName;
+        const std::wstring t = dst + fd.cFileName;
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0u) {
             homeCopyTree(s + L"\\", t + L"\\", copied, kept);
             continue;
         }
@@ -187,17 +189,17 @@ static void homeCopyTree(const std::wstring &src, const std::wstring &dst, int &
             kept++;
             continue;
         }
-        if (CopyFileW(s.c_str(), t.c_str(), TRUE)) {
+        if (CopyFileW(s.c_str(), t.c_str(), TRUE) != 0) {
             copied++;
         }
-    } while (FindNextFileW(h, &fd));
+    } while (FindNextFileW(h, &fd) != 0);
     FindClose(h);
 }
 
 static void homeMigrate(const std::wstring &gameDir, int &copied, int &kept) {
     copied = kept = 0;
     wchar_t app[MAX_PATH] = L"";
-    if (!GetEnvironmentVariableW(L"APPDATA", app, MAX_PATH)) {
+    if (GetEnvironmentVariableW(L"APPDATA", app, MAX_PATH) == 0u) {
         return;
     }
     const std::wstring base = std::wstring(app) + L"\\Dirt Town\\";
@@ -208,11 +210,11 @@ static void homeMigrate(const std::wstring &gameDir, int &copied, int &kept) {
         return;
     }
     do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') {
+        if (((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0u) || fd.cFileName[0] == L'.') {
             continue;
         }
         homeCopyTree(gameDir + L"out\\home\\" + fd.cFileName + L"\\", base + fd.cFileName + L"\\", copied, kept);
-    } while (FindNextFileW(h, &fd));
+    } while (FindNextFileW(h, &fd) != 0);
     FindClose(h);
 }
 
@@ -220,7 +222,8 @@ bool removeOurAppId(const std::wstring &gameDir, bool tell) {
     if (!fileExists(gameDir + L"vrprobe_appid.created")) {
         return false;
     }
-    int copied = 0, kept = 0;
+    int copied = 0;
+    int kept = 0;
     homeMigrate(gameDir, copied, kept);  // first, so the saves are where the game will look once the file is gone
     DeleteFileW((gameDir + L"steam_appid.txt").c_str());
     DeleteFileW((gameDir + L"vrprobe_appid.created").c_str());
@@ -229,7 +232,8 @@ bool removeOurAppId(const std::wstring &gameDir, bool tell) {
     }
     wchar_t app[MAX_PATH] = L"";
     GetEnvironmentVariableW(L"APPDATA", app, MAX_PATH);
-    const std::wstring normal = std::wstring(app) + L"\\Dirt Town\\", moved = gameDir + L"out\\home\\";
+    const std::wstring normal = std::wstring(app) + L"\\Dirt Town\\";
+    const std::wstring moved = gameDir + L"out\\home\\";
     std::wstring msg =
         L"Older versions of this mod put a steam_appid.txt file in the game folder. With it the game kept its saves and settings in\n\n" +
         moved + L"\n\ninstead of its normal folder\n\n" + normal + L"\n\nThe file is removed now. " +
@@ -275,7 +279,7 @@ void doUninstall() {
     bool ok = true;
     const wchar_t *files[] = {L"vrprobe.dll", L"SDL3_real.dll", L"openvr_api.dll"};
     for (auto f : files) {
-        if (fileExists(g_gameDir + f) && !DeleteFileW((g_gameDir + f).c_str())) {
+        if (fileExists(g_gameDir + f) && (DeleteFileW((g_gameDir + f).c_str()) == 0)) {
             ok = false;
         }
     }
@@ -284,10 +288,10 @@ void doUninstall() {
         HANDLE h = FindFirstFileW((g_gameDir + L"simhub\\*").c_str(), &fd);
         if (h != INVALID_HANDLE_VALUE) {
             do {
-                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0u) {
                     DeleteFileW((g_gameDir + L"simhub\\" + fd.cFileName).c_str());
                 }
-            } while (FindNextFileW(h, &fd));
+            } while (FindNextFileW(h, &fd) != 0);
             FindClose(h);
         }
         RemoveDirectoryW((g_gameDir + L"simhub").c_str());

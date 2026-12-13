@@ -6,8 +6,9 @@
 
 // ---------------------------------------------------------------- window
 static int hit(int px, int py) {
-    const float x = px / g_scale, y = py / g_scale;
-    for (auto &b : g_btns) {
+    const float x = static_cast<float>(px) / g_scale;
+    const float y = static_cast<float>(py) / g_scale;
+    for (auto const &b : g_btns) {
         if (x >= b.r.X && x <= b.r.X + b.r.Width && y >= b.r.Y && y <= b.r.Y + b.r.Height) {
             return b.id;
         }
@@ -33,7 +34,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             return 0;
         case WM_MOUSEMOVE: {
-            const int id = hit((short)LOWORD(l), (short)HIWORD(l));
+            const int id = hit(static_cast<short> LOWORD(l), static_cast<short> HIWORD(l));
             if (id != g_hover) {
                 g_hover = id;
                 SetCursor(LoadCursorW(nullptr, id >= 0 ? MAKEINTRESOURCEW(32649) : MAKEINTRESOURCEW(32512)));
@@ -48,7 +49,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             break;
         case WM_LBUTTONDOWN: {
-            const int id = hit((short)LOWORD(l), (short)HIWORD(l));
+            const int id = hit(static_cast<short> LOWORD(l), static_cast<short> HIWORD(l));
             if (id < 0) {
                 if (g_capture >= 0) {
                     g_capture = -1;
@@ -174,14 +175,14 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
 #ifdef DT_FLAT
         case WM_RBUTTONDOWN: {  // one step down
-            const int id = hit((short)LOWORD(l), (short)HIWORD(l));
+            const int id = hit(static_cast<short> LOWORD(l), static_cast<short> HIWORD(l));
             if (id >= 0 && flatClick(id, -1)) {
                 InvalidateRect(h, nullptr, FALSE);
             }
             return 0;
         }
         case WM_MOUSEWHEEL: {
-            POINT pt = {(short)LOWORD(l), (short)HIWORD(l)};
+            POINT pt = {static_cast<short> LOWORD(l), static_cast<short> HIWORD(l)};
             ScreenToClient(h, &pt);
             const int id = hit(pt.x, pt.y);
             bool ok = id >= B_FX0 && id < B_FX0 + 80;
@@ -202,7 +203,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (g_capture < 0) {
                 break;
             }
-            const int vk = (int)w;
+            const int vk = static_cast<int>(w);
             if (vk == VK_ESCAPE) {
                 g_capture = -1;
                 setStatus(L"Cancelled.");
@@ -237,14 +238,16 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
     SetProcessDPIAware();
     CoInitialize(nullptr);
-    GdiplusStartupInput gin;
+    GdiplusStartupInput const gin;
     ULONG_PTR tok = 0;
     GdiplusStartup(&tok, &gin, nullptr);
     {
-        FontFamily famP(L"Bahnschrift"), monoP(L"Consolas");
-        g_fam = famP.IsAvailable() ? &famP : nullptr;
-        g_mono = monoP.IsAvailable() ? &monoP : nullptr;
-        FontFamily segoe(L"Segoe UI"), courier(L"Courier New");
+        FontFamily famP(L"Bahnschrift");
+        FontFamily monoP(L"Consolas");
+        g_fam = (famP.IsAvailable() != 0) ? &famP : nullptr;
+        g_mono = (monoP.IsAvailable() != 0) ? &monoP : nullptr;
+        FontFamily segoe(L"Segoe UI");
+        FontFamily courier(L"Courier New");
         if (!g_fam) {
             g_fam = &segoe;
         }
@@ -254,20 +257,20 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
 
         wchar_t exe[MAX_PATH];
         GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        std::wstring e = exe;
+        std::wstring const e = exe;
         g_exeDir = e.substr(0, e.find_last_of(L'\\') + 1);
         g_pkgDir = dirExists(g_exeDir + L"mod") && hasModFiles(g_exeDir + L"mod\\") ? g_exeDir + L"mod\\" : g_exeDir;
 
         HDC sdc = GetDC(nullptr);
-        g_scale = (float)GetDeviceCaps(sdc, LOGPIXELSX) / 96.0f;
+        g_scale = static_cast<float>(GetDeviceCaps(sdc, LOGPIXELSX)) / 96.0f;
         ReleaseDC(nullptr, sdc);
         if (g_scale < 1.0f) {
             g_scale = 1.0f;
         }
         {  // v0.9.98: shrink to fit the screen's work area (the window is taller than a 1080p screen at 100 %)
             RECT wa;
-            if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
-                const float avail = (float)(wa.bottom - wa.top) - 48.0f;  // room for the title bar and frame
+            if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0) != 0) {
+                const float avail = static_cast<float>(wa.bottom - wa.top) - 48.0f;  // room for the title bar and frame
                 if (avail > 400.0f && H * g_scale > avail) {
                     g_scale = avail / H;
                 }
@@ -278,7 +281,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
         g_forceXr = GetPrivateProfileIntW(L"launcher", L"force_steamvr_openxr", 1, launcherIni().c_str()) != 0;
         wchar_t gd[MAX_PATH] = L"";
         GetPrivateProfileStringW(L"launcher", L"game_dir", L"", gd, MAX_PATH, launcherIni().c_str());
-        if (gd[0] && fileExists(slash(gd) + L"dirttown.exe")) {
+        if ((gd[0] != 0u) && fileExists(slash(gd) + L"dirttown.exe")) {
             g_gameDir = slash(gd);
         } else if (fileExists(g_exeDir + L"dirttown.exe")) {
             g_gameDir = g_exeDir;  // launcher placed in the game folder
@@ -313,7 +316,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
             wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
         }
         RegisterClassW(&wc);
-        RECT r = {0, 0, (LONG)(W * g_scale), (LONG)(H * g_scale)};
+        RECT r = {0, 0, static_cast<LONG>(W * g_scale), static_cast<LONG>(H * g_scale)};
         const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         AdjustWindowRect(&r, style, FALSE);
         g_hwnd = CreateWindowW(wc.lpszClassName, APP_TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,

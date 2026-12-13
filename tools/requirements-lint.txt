@@ -1,0 +1,5 @@
+# Lint tools for tools/lint.py (C++ and Markdown), pinned so CI and every contributor get the same findings:
+#   python -m pip install -r tools/requirements-lint.txt
+clang-tidy==23.1.6
+clang-format==23.1.5
+pymarkdownlnt==0.9.42

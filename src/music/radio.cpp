@@ -1,6 +1,7 @@
 // radio.cpp - internet radio: HTTP helpers, playlist resolving, and the download thread that feeds a RadioStream.
 // Part of the music module (see music.h); state shared between its files is declared in music_internal.h.
 #include "music_internal.h"
+#include "../common/parse.h"
 #include "radio_stream.h"
 
 namespace music {
@@ -10,14 +11,16 @@ namespace music {
 bool crack(const std::wstring &url, Url &u) {
     URL_COMPONENTS c{};
     c.dwStructSize = sizeof c;
-    wchar_t host[256] = L"", path[2048] = L"", extra[2048] = L"";
+    wchar_t host[256] = L"";
+    wchar_t path[2048] = L"";
+    wchar_t extra[2048] = L"";
     c.lpszHostName = host;
     c.dwHostNameLength = 256;
     c.lpszUrlPath = path;
     c.dwUrlPathLength = 2048;
     c.lpszExtraInfo = extra;
     c.dwExtraInfoLength = 2048;
-    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &c)) {
+    if (WinHttpCrackUrl(url.c_str(), 0, 0, &c) == 0) {
         return false;
     }
     u.https = c.nScheme == INTERNET_SCHEME_HTTPS;
@@ -60,11 +63,11 @@ static bool httpGetSmall(const std::wstring &url, std::string &body) {
     HINTERNET r = WinHttpOpenRequest(c, L"GET", u.path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                      WINHTTP_DEFAULT_ACCEPT_TYPES, u.https ? WINHTTP_FLAG_SECURE : 0);
     bool ok = false;
-    if (r && WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        WinHttpReceiveResponse(r, nullptr)) {
+    if (r && (WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) != 0) &&
+        (WinHttpReceiveResponse(r, nullptr) != 0)) {
         char b[4096];
         DWORD n = 0;
-        while (body.size() < 65536 && WinHttpReadData(r, b, sizeof b, &n) && n > 0) {
+        while (body.size() < 65536 && (WinHttpReadData(r, b, sizeof b, &n) != 0) && n > 0) {
             body.append(b, n);
         }
         ok = !body.empty();
@@ -128,7 +131,8 @@ std::wstring resolvePlaylist(const std::wstring &url) {
 // The download: headers (content type, icy-metaint, station name), then the audio with the ICY title blocks taken out.
 void radioThread(RadioStream *rs, const std::wstring &url) {
     Url u;
-    HINTERNET c = nullptr, r = nullptr;
+    HINTERNET c = nullptr;
+    HINTERNET r = nullptr;
     std::string err;
     for (;;) {
         if (!crack(url, u) || !session()) {
@@ -147,16 +151,17 @@ void radioThread(RadioStream *rs, const std::wstring &url) {
             break;
         }
         rs->setReq(r);
-        WinHttpAddRequestHeaders(r, L"Icy-MetaData: 1\r\n", (DWORD)-1L, WINHTTP_ADDREQ_FLAG_ADD);
+        WinHttpAddRequestHeaders(r, L"Icy-MetaData: 1\r\n", static_cast<DWORD>(-1L), WINHTTP_ADDREQ_FLAG_ADD);
         if (rs->isAborted()) {
             break;
         }
-        if (!WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-            !WinHttpReceiveResponse(r, nullptr)) {
+        if ((WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) == 0) ||
+            (WinHttpReceiveResponse(r, nullptr) == 0)) {
             err = "no answer from the station (error " + std::to_string(GetLastError()) + ")";
             break;
         }
-        DWORD code = 0, sz = sizeof code;
+        DWORD code = 0;
+        DWORD sz = sizeof code;
         WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                             &code, &sz, WINHTTP_NO_HEADER_INDEX);
         if (code != 200) {
@@ -167,12 +172,14 @@ void radioThread(RadioStream *rs, const std::wstring &url) {
         WinHttpQueryHeaders(r, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, nullptr, &sz,
                             WINHTTP_NO_HEADER_INDEX);
         std::wstring raw(sz / sizeof(wchar_t) + 1, L'\0');
-        if (sz) {
+        if (sz != 0u) {
             WinHttpQueryHeaders(r, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, &raw[0], &sz,
                                 WINHTTP_NO_HEADER_INDEX);
         }
-        std::string ct, name;
-        int metaint = 0, br = 0;
+        std::string ct;
+        std::string name;
+        int metaint = 0;
+        int br = 0;
         {
             const std::string h =
                 u8(raw.c_str());  // NOLINT(readability-redundant-string-cstr): stops at the buffer's NUL padding
@@ -196,25 +203,26 @@ void radioThread(RadioStream *rs, const std::wstring &url) {
                 if (k == "content-type") {
                     ct = lowerA(v);
                 } else if (k == "icy-metaint") {
-                    metaint = atoi(v.c_str());
+                    metaint = static_cast<int>(dtvr::parseLong(v.c_str(), 0));
                 } else if (k == "icy-name") {
                     name = v;
                 } else if (k == "icy-br") {
-                    br = atoi(v.c_str());
+                    dtvr::parseList(v.c_str(), ',', &br, 1);  // "128" or "128,128"
                 }
             }
         }
         logf("music: radio connected, content type '%s', bitrate %d, title interval %d, station name '%s'", ct.c_str(),
              br, metaint, name.c_str());
         rs->setHeaders(ct, name, br);
-        std::vector<uint8_t> buf(16384), audio;
+        std::vector<uint8_t> buf(16384);
+        std::vector<uint8_t> audio;
         audio.reserve(16384);
         int toMeta = metaint;  // audio bytes until the next title block
         int metaLen = -1;      // -1: next byte is the length byte (when toMeta == 0)
         std::string meta;
         for (;;) {
             DWORD n = 0;
-            if (!WinHttpReadData(r, buf.data(), (DWORD)buf.size(), &n)) {
+            if (WinHttpReadData(r, buf.data(), static_cast<DWORD>(buf.size()), &n) == 0) {
                 if (!rs->isAborted()) {
                     err = "connection lost";
                 }
@@ -231,10 +239,10 @@ void radioThread(RadioStream *rs, const std::wstring &url) {
                     break;
                 }
                 if (toMeta > 0) {
-                    const DWORD k = (std::min)((DWORD)toMeta, n - i);
+                    const DWORD k = (std::min)(static_cast<DWORD>(toMeta), n - i);
                     audio.insert(audio.end(), buf.begin() + i, buf.begin() + i + k);
                     i += k;
-                    toMeta -= (int)k;
+                    toMeta -= static_cast<int>(k);
                     continue;
                 }
                 if (metaLen < 0) {
@@ -246,10 +254,10 @@ void radioThread(RadioStream *rs, const std::wstring &url) {
                     }
                     continue;
                 }
-                const DWORD k = (std::min)((DWORD)(metaLen - (int)meta.size()), n - i);
-                meta.append((const char *)&buf[i], k);
+                const DWORD k = (std::min)(static_cast<DWORD>(metaLen - static_cast<int>(meta.size())), n - i);
+                meta.append(reinterpret_cast<const char *>(&buf[i]), k);
                 i += k;
-                if ((int)meta.size() >= metaLen) {
+                if (static_cast<int>(meta.size()) >= metaLen) {
                     const size_t p = meta.find("StreamTitle='");
                     if (p != std::string::npos) {
                         const size_t s0 = p + 13;

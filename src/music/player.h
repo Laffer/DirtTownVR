@@ -6,36 +6,36 @@
 namespace music {
 
 // ------------------------------------------------------------------------------------------------ audio output
-struct VoiceCb : public IXAudio2VoiceCallback {
+struct VoiceCb final : public IXAudio2VoiceCallback {
     HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
-    void STDMETHODCALLTYPE OnBufferEnd(void *) override {
+    void STDMETHODCALLTYPE OnBufferEnd(void *) noexcept override {
         SetEvent(ev);
     }
 
-    void STDMETHODCALLTYPE OnStreamEnd() override {}
+    void STDMETHODCALLTYPE OnStreamEnd() noexcept override {}
 
-    void STDMETHODCALLTYPE OnVoiceProcessingPassEnd() override {}
+    void STDMETHODCALLTYPE OnVoiceProcessingPassEnd() noexcept override {}
 
-    void STDMETHODCALLTYPE OnVoiceProcessingPassStart(UINT32) override {}
+    void STDMETHODCALLTYPE OnVoiceProcessingPassStart(UINT32) noexcept override {}
 
-    void STDMETHODCALLTYPE OnBufferStart(void *) override {}
+    void STDMETHODCALLTYPE OnBufferStart(void *) noexcept override {}
 
-    void STDMETHODCALLTYPE OnLoopEnd(void *) override {}
+    void STDMETHODCALLTYPE OnLoopEnd(void *) noexcept override {}
 
-    void STDMETHODCALLTYPE OnVoiceError(void *, HRESULT) override {}
+    void STDMETHODCALLTYPE OnVoiceError(void *, HRESULT) noexcept override {}
 };
 
-struct EngineCb : public IXAudio2EngineCallback {
+struct EngineCb final : public IXAudio2EngineCallback {
     std::atomic<bool> lost{false};
 
-    void STDMETHODCALLTYPE OnProcessingPassStart() override {}
+    void STDMETHODCALLTYPE OnProcessingPassStart() noexcept override {}
 
-    void STDMETHODCALLTYPE OnProcessingPassEnd() override {}
+    void STDMETHODCALLTYPE OnProcessingPassEnd() noexcept override {}
 
-    void STDMETHODCALLTYPE OnCriticalError(HRESULT) override {
-        lost = true;
-    }  // e.g. the audio device went away
+    void STDMETHODCALLTYPE OnCriticalError(HRESULT) noexcept override {
+        lost = true;  // e.g. the audio device went away
+    }
 };
 
 // ------------------------------------------------------------------------------------------------ the player
@@ -44,8 +44,8 @@ struct Player {
     std::wstring folder, stationsPath;
     std::vector<std::wstring> files;
     std::vector<int> order;
-    int orderPos = 0;
     std::vector<Station> stations;
+    int orderPos = 0;
     int station = 0;
     int source = SRC_LOCAL;
     int volume = 60;
@@ -55,26 +55,26 @@ struct Player {
     IXAudio2 *xa = nullptr;
     IXAudio2MasteringVoice *mv = nullptr;
     IXAudio2SourceVoice *sv = nullptr;
+    WAVEFORMATEX *wfx = nullptr;
+    UINT64 baseSamples = 0;
     VoiceCb vcb;
     EngineCb ecb;
-    WAVEFORMATEX *wfx = nullptr;
-    UINT32 wfxSize = 0;
     std::vector<uint8_t> bufs[4];
+    UINT32 wfxSize = 0;
     int nextBuf = 0;
-    UINT64 baseSamples = 0;
     // input
     IMFSourceReader *rd = nullptr;
     IMFMediaSource *src = nullptr;
     RadioStream *rs = nullptr;
     IMFTransform *mft = nullptr;  // radio: the MP3 / AAC decoder
-    bool radioAac = false;
+    ULONGLONG retryAt = 0;
     std::vector<uint8_t> acc;  // radio: received bytes not yet fed to the decoder
     std::vector<uint8_t> pcmOut;
     unsigned titleGen = 0;
-    bool eos = false;
     int failStreak = 0;
-    ULONGLONG retryAt = 0;
-    std::mt19937 rng{(unsigned)GetTickCount64()};
+    bool radioAac = false;
+    bool eos = false;
+    std::mt19937 rng{static_cast<unsigned>(GetTickCount64())};
 
     void setInfo(const std::function<void(Info &)> &f, bool changed);
     void setState(int st, const std::wstring &err = std::wstring());

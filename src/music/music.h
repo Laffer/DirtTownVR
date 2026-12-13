@@ -3,16 +3,17 @@
 // Output: XAudio2 on the default Windows audio device. Radio: HTTP / HTTPS (WinHTTP) MP3 or AAC streams with ICY
 // titles. Everything runs on its own threads; the functions below only queue commands or copy the current state.
 #pragma once
+#include <cstdint>
 #include <string>
 
 namespace music {
 
-enum {
+enum : std::uint8_t {
     SRC_LOCAL = 0,
     SRC_RADIO = 1
 };
 
-enum {
+enum : std::uint8_t {
     ST_STOPPED = 0,
     ST_PLAYING,
     ST_PAUSED,

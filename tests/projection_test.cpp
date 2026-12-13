@@ -1,4 +1,6 @@
 #include "test.h"
+
+#include <cmath>
 #include "mod/projection.h"
 
 using namespace dtvr;
@@ -15,7 +17,10 @@ TEST(projection_symmetric_frustum_takes_the_wider_side) {
 
 TEST(projection_symmetric_frustum_covers_the_headset_view) {
     const EyeFrustum e = eyeFrustum(L, R, U, D);
-    float a, c, sx, sy;
+    float a = NAN;
+    float c = NAN;
+    float sx = NAN;
+    float sy = NAN;
     projectionParams(e, false, a, c, sx, sy);
     CHECK(sx == 0.0f && sy == 0.0f);
     // every edge of the headset's view lands inside the rendered image (-1..1)
@@ -25,7 +30,10 @@ TEST(projection_symmetric_frustum_covers_the_headset_view) {
 
 TEST(projection_matched_frustum_maps_edges_exactly) {
     const EyeFrustum e = eyeFrustum(L, R, U, D);
-    float a, c, sx, sy;
+    float a = NAN;
+    float c = NAN;
+    float sx = NAN;
+    float sy = NAN;
     projectionParams(e, true, a, c, sx, sy);
     CHECK_NEAR(a * L + sx, -1.0f, 1e-5);
     CHECK_NEAR(a * R + sx, 1.0f, 1e-5);

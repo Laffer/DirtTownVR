@@ -3,7 +3,7 @@
 #include "launcher_internal.h"
 
 static int CALLBACK simdefBrowseCb(HWND wnd, UINT msg, LPARAM, LPARAM data) {
-    if (msg == BFFM_INITIALIZED && data) {
+    if (msg == BFFM_INITIALIZED && (data != 0)) {
         SendMessageW(wnd, BFFM_SETSELECTIONW, TRUE, data);
     }
     return 0;
@@ -13,7 +13,7 @@ static int CALLBACK simdefBrowseCb(HWND wnd, UINT msg, LPARAM, LPARAM data) {
 // user picks. v0.9.99 music player: the folder with your music, and the radio station list (radio.txt next to
 // vrprobe.ini)
 static int CALLBACK musBrowseCb(HWND h, UINT m, LPARAM, LPARAM data) {
-    if (m == BFFM_INITIALIZED && data) {
+    if (m == BFFM_INITIALIZED && (data != 0)) {
         SendMessageW(h, BFFM_SETSELECTIONW, TRUE, data);
     }
     return 0;
@@ -33,7 +33,7 @@ void doMusicFolder() {
         return;
     }
     wchar_t path[MAX_PATH];
-    if (SHGetPathFromIDListW(pidl, path)) {
+    if (SHGetPathFromIDListW(pidl, path) != 0) {
         g_musFolder = path;
         WritePrivateProfileStringW(L"vr", L"music_folder", g_musFolder.c_str(), modIni().c_str());
         setStatus(L"Music folder: " + g_musFolder +
@@ -95,7 +95,7 @@ void doSimDef() {
     }
     std::wstring start;
     wchar_t la[MAX_PATH];
-    if (GetEnvironmentVariableW(L"LOCALAPPDATA", la, MAX_PATH)) {
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", la, MAX_PATH) != 0u) {
         start = slash(la) + L"SimHub\\ExternalSims";
         if (!dirExists(start)) {
             start = slash(la) + L"SimHub";
@@ -117,7 +117,7 @@ void doSimDef() {
         return;
     }
     wchar_t path[MAX_PATH];
-    if (SHGetPathFromIDListW(pidl, path)) {
+    if (SHGetPathFromIDListW(pidl, path) != 0) {
         const std::wstring d = slash(path);
         const bool ok = copyFile(src + L"Dirt Town.simdef", d + L"Dirt Town.simdef");
         if (fileExists(src + L"icon.jpg")) {

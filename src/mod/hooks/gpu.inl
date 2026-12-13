@@ -6,37 +6,42 @@
 static void logDevice(SDL_GPUDevice *dev) {
     g_device = dev;
     const char *drv = dev ? g_real.SDL_GetGPUDeviceDriver(dev) : "(null)";
-    g_isD3D12 = drv && strcmp(drv, "direct3d12") == 0;
+    g_isD3D12 = (drv != nullptr) && strcmp(drv, "direct3d12") == 0;
     logf("GPU device created, driver=%s", drv ? drv : "?");
 }
 
 static SDL_GPUDevice *SDLCALL H_SDL_CreateGPUDevice(SDL_GPUShaderFormat a, bool b, const char *c) {
     SDL_GPUDevice *d = g_real.SDL_CreateGPUDevice(a, b, c);
-    Lock l;
+    Lock const l;
     logDevice(d);
     return d;
 }
 
 static SDL_GPUDevice *SDLCALL H_SDL_CreateGPUDeviceWithProperties(SDL_PropertiesID a) {
     SDL_GPUDevice *d = g_real.SDL_CreateGPUDeviceWithProperties(a);
-    Lock l;
+    Lock const l;
     logDevice(d);
     return d;
 }
 
 static SDL_GPUTexture *SDLCALL H_SDL_CreateGPUTexture(SDL_GPUDevice *a, const SDL_GPUTextureCreateInfo *b) {
     SDL_GPUTexture *t = g_real.SDL_CreateGPUTexture(a, b);
-    Lock l;
+    Lock const l;
     if (t && b) {
-        TexInfo ti{b->width,       b->height,        b->layer_count_or_depth,
-                   b->num_levels,  (Uint32)b->usage, (Uint32)b->sample_count,
-                   (int)b->format, (int)b->type};
+        TexInfo const ti{b->width,
+                         b->height,
+                         b->layer_count_or_depth,
+                         b->num_levels,
+                         static_cast<Uint32>(b->usage),
+                         static_cast<Uint32>(b->sample_count),
+                         static_cast<int>(b->format),
+                         static_cast<int>(b->type)};
         g_tex[t] = ti;
         g_texCI[t] = *b;
         if (g_texLogged < 250) {
             g_texLogged++;
-            logf("texture %p: %ux%u layers/depth=%u mips=%u fmt=%d type=%d usage=0x%x samples=%u", (void *)t, ti.w,
-                 ti.h, ti.layers, ti.levels, ti.fmt, ti.type, ti.usage, ti.samples);
+            logf("texture %p: %ux%u layers/depth=%u mips=%u fmt=%d type=%d usage=0x%x samples=%u",
+                 reinterpret_cast<void *>(t), ti.w, ti.h, ti.layers, ti.levels, ti.fmt, ti.type, ti.usage, ti.samples);
         }
     }
     return t;
@@ -45,10 +50,10 @@ static SDL_GPUTexture *SDLCALL H_SDL_CreateGPUTexture(SDL_GPUDevice *a, const SD
 static void SDLCALL H_SDL_ReleaseGPUTexture(SDL_GPUDevice *a, SDL_GPUTexture *b) {
     SDL_GPUTexture *twin = nullptr;
     {
-        Lock l;
+        Lock const l;
         g_tex.erase(b);
         g_texCI.erase(b);
-        auto it = g_clone.find(b);
+        auto const it = g_clone.find(b);
         if (it != g_clone.end()) {
             twin = it->second;
             g_clone.erase(it);
@@ -62,13 +67,14 @@ static void SDLCALL H_SDL_ReleaseGPUTexture(SDL_GPUDevice *a, SDL_GPUTexture *b)
 
 static SDL_GPUCommandBuffer *SDLCALL H_SDL_AcquireGPUCommandBuffer(SDL_GPUDevice *a) {
     SDL_GPUCommandBuffer *c = g_real.SDL_AcquireGPUCommandBuffer(a);
-    Lock l;
+    Lock const l;
     g_cmd[c] = CmdState{};
     return c;
 }
 
-static void noteSwap(SDL_GPUCommandBuffer *a, SDL_Window *w, SDL_GPUTexture **c, Uint32 *d, Uint32 *e) {
-    Lock l;
+static void noteSwap(SDL_GPUCommandBuffer *a, SDL_Window *w, SDL_GPUTexture *const *c, Uint32 const *d,
+                     Uint32 const *e) {
+    Lock const l;
     g_window = w;
     g_cmd[a].acquiredSwap = true;
     if (c && *c) {
@@ -83,7 +89,7 @@ static void noteSwap(SDL_GPUCommandBuffer *a, SDL_Window *w, SDL_GPUTexture **c,
     }
 }
 
-static void scaleSwapReport(SDL_GPUTexture **c, Uint32 *d,
+static void scaleSwapReport(SDL_GPUTexture *const *c, Uint32 *d,
                             Uint32 *e) {  // render scale: tell the game the swapchain is smaller/larger
     if (!(c && *c)) {
         return;
@@ -107,7 +113,7 @@ static void scaleSwapReport(SDL_GPUTexture **c, Uint32 *d,
 static bool SDLCALL H_SDL_AcquireGPUSwapchainTexture(SDL_GPUCommandBuffer *a, SDL_Window *b, SDL_GPUTexture **c,
                                                      Uint32 *d, Uint32 *e) {
     const double t0 = qpcNow();
-    bool r = g_real.SDL_AcquireGPUSwapchainTexture(a, b, c, d, e);
+    bool const r = g_real.SDL_AcquireGPUSwapchainTexture(a, b, c, d, e);
     g_tfAcq += qpcToMs(qpcNow() - t0);
     if (r) {
         scaleSwapReport(c, d, e);
@@ -120,7 +126,7 @@ static bool SDLCALL H_SDL_AcquireGPUSwapchainTexture(SDL_GPUCommandBuffer *a, SD
 static bool SDLCALL H_SDL_WaitAndAcquireGPUSwapchainTexture(SDL_GPUCommandBuffer *a, SDL_Window *b, SDL_GPUTexture **c,
                                                             Uint32 *d, Uint32 *e) {
     const double t0 = qpcNow();
-    bool r = g_real.SDL_WaitAndAcquireGPUSwapchainTexture(a, b, c, d, e);
+    bool const r = g_real.SDL_WaitAndAcquireGPUSwapchainTexture(a, b, c, d, e);
     g_tfAcq += qpcToMs(qpcNow() - t0);
     if (r) {
         scaleSwapReport(c, d, e);
@@ -162,27 +168,27 @@ static SDL_GPURenderPass *SDLCALL H_SDL_BeginGPURenderPass(SDL_GPUCommandBuffer 
         }
     }
     SDL_GPURenderPass *p = g_real.SDL_BeginGPURenderPass(a, use, c, d);
-    Lock l;
+    Lock const l;
     if (uiRedirect) {
         g_uiPassesThisFrame++;
         g_uiPassPtr = p;
         g_hudN = 0;
-        g_uiScis = SDL_Rect{0, 0, (int)g_swapW, (int)g_swapH};
+        g_uiScis = SDL_Rect{0, 0, static_cast<int>(g_swapW), static_cast<int>(g_swapH)};
     } else if (observeOnly() && b && c == 1 && !d && b[0].texture == g_swapTex &&
                b[0].load_op ==
                    SDL_GPU_LOADOP_LOAD) {  // flat edition: watch the HUD (vehicle panel), leave it on screen
         g_uiPassPtr = p;
         g_hudN = 0;
-        g_uiScis = SDL_Rect{0, 0, (int)g_swapW, (int)g_swapH};
+        g_uiScis = SDL_Rect{0, 0, static_cast<int>(g_swapW), static_cast<int>(g_swapH)};
     }
     PassRec rec;
     rec.cmd = a;
-    rec.index = (int)g_passes.size();
+    rec.index = static_cast<int>(g_passes.size());
     rec.ncolor = c;
     if (c > 0 && b) {
         rec.swapTarget = (b[0].texture == g_swapTex);
-        rec.loadOp = (int)b[0].load_op;
-        auto it = g_tex.find(b[0].texture);
+        rec.loadOp = static_cast<int>(b[0].load_op);
+        auto const it = g_tex.find(b[0].texture);
         if (it != g_tex.end()) {
             rec.w = it->second.w;
             rec.h = it->second.h;
@@ -194,7 +200,7 @@ static SDL_GPURenderPass *SDLCALL H_SDL_BeginGPURenderPass(SDL_GPUCommandBuffer 
     }
     if (d) {
         rec.hasDepth = true;
-        auto it = g_tex.find(d->texture);
+        auto const it = g_tex.find(d->texture);
         if (it != g_tex.end()) {
             rec.depthFmt = it->second.fmt;
         }
@@ -217,24 +223,25 @@ static SDL_GPURenderPass *SDLCALL H_SDL_BeginGPURenderPass(SDL_GPUCommandBuffer 
         for (int st = 0; st < 2; st++) {  // uniform state the pass starts with
             for (int sl = 0; sl < 4; sl++) {
                 if (!cs.last[st][sl].empty()) {
-                    RecOp &o = recOp(rp, st ? OP_PUSH_F : OP_PUSH_V);
+                    RecOp &o = recOp(rp, (st != 0) ? OP_PUSH_F : OP_PUSH_V);
                     o.a = sl;
-                    o.n = (uint32_t)cs.last[st][sl].size();
+                    o.n = static_cast<uint32_t>(cs.last[st][sl].size());
                     o.off = arenaPut(rp, cs.last[st][sl].data(), o.n);
                 }
             }
         }
         g_replay.push_back(std::move(rp));
-        g_recByPass[p] = (int)g_replay.size() - 1;
-        cs.recIdx = (int)g_replay.size() - 1;
+        g_recByPass[p] = static_cast<int>(g_replay.size()) - 1;
+        cs.recIdx = static_cast<int>(g_replay.size()) - 1;
     }
     if (p && vrsActive() && !g_flat && !uiRedirect && !rec.swapTarget && rec.hasDepth && passIsSceneSized(rec) &&
-        vrxr::vrsImage(g_eye & 1) && g_vrsSet(a, vrxr::vrsImage(g_eye & 1))) {
+        vrxr::vrsImage(g_eye & 1) && (g_vrsSet(a, vrxr::vrsImage(g_eye & 1)) != 0)) {
         g_vrsPass[p] = a;
     }
     if (traceOn()) {
-        tracef("BEGIN_PASS %d cmd=%p color0=%ux%u fmt=%d%s ncolor=%u load=%d depth=%d", rec.index, (void *)a, rec.w,
-               rec.h, rec.fmt, rec.swapTarget ? " [SWAPCHAIN]" : "", c, rec.loadOp, rec.hasDepth);
+        tracef("BEGIN_PASS %d cmd=%p color0=%ux%u fmt=%d%s ncolor=%u load=%d depth=%d", rec.index,
+               reinterpret_cast<void *>(a), rec.w, rec.h, rec.fmt, rec.swapTarget ? " [SWAPCHAIN]" : "", c, rec.loadOp,
+               static_cast<int>(rec.hasDepth));
     }
     return p;
 }
@@ -243,12 +250,12 @@ static void SDLCALL H_SDL_EndGPURenderPass(SDL_GPURenderPass *a) {
     int ridx = -1;
     void *rcmd = nullptr;
     if (g_collect || g_dual) {
-        Lock l;
+        Lock const l;
         if (traceOn()) {
             tracef("END_PASS");
         }
         if (g_dual) {
-            auto it = g_recByPass.find(a);
+            auto const it = g_recByPass.find(a);
             if (it != g_recByPass.end()) {
                 ridx = it->second;
                 g_recByPass.erase(it);
@@ -256,8 +263,8 @@ static void SDLCALL H_SDL_EndGPURenderPass(SDL_GPURenderPass *a) {
                     g_recPassPtr = nullptr;
                     g_recIdx = -1;
                 }
-                auto pi = g_passByPtr.find(a);
-                if (pi != g_passByPtr.end() && pi->second < (int)g_passes.size()) {
+                auto const pi = g_passByPtr.find(a);
+                if (pi != g_passByPtr.end() && pi->second < static_cast<int>(g_passes.size())) {
                     rcmd = g_passes[pi->second].cmd;
                     g_cmd[rcmd].recIdx = -1;
                 }
@@ -268,8 +275,8 @@ static void SDLCALL H_SDL_EndGPURenderPass(SDL_GPURenderPass *a) {
     if (!g_vrsPass.empty()) {
         SDL_GPUCommandBuffer *vc = nullptr;
         {
-            Lock l;
-            auto vi = g_vrsPass.find(a);
+            Lock const l;
+            auto const vi = g_vrsPass.find(a);
             if (vi != g_vrsPass.end()) {
                 vc = vi->second;
                 g_vrsPass.erase(vi);
@@ -280,10 +287,10 @@ static void SDLCALL H_SDL_EndGPURenderPass(SDL_GPURenderPass *a) {
         }
     }
     if (ridx >= 0 && rcmd) {
-        Lock l;
-        if (ridx < (int)g_replay.size()) {
+        Lock const l;
+        if (ridx < static_cast<int>(g_replay.size())) {
             const double t0 = qpcNow();
-            replayOne((SDL_GPUCommandBuffer *)rcmd, g_replay[ridx]);
+            replayOne(static_cast<SDL_GPUCommandBuffer *>(rcmd), g_replay[ridx]);
             g_tfRep += qpcToMs(qpcNow() - t0);
         }
     }
@@ -312,8 +319,8 @@ static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SD
                 const long n = ftell(fp);
                 fseek(fp, 0, SEEK_SET);
                 if (n > 0 && n < (1 << 24)) {
-                    files[i].resize((size_t)n);
-                    if (fread(files[i].data(), 1, (size_t)n, fp) != (size_t)n) {
+                    files[i].resize(static_cast<size_t>(n));
+                    if (fread(files[i].data(), 1, static_cast<size_t>(n), fp) != static_cast<size_t>(n)) {
                         files[i].clear();
                     }
                 }
@@ -323,7 +330,7 @@ static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SD
     }
     for (int i = 0; i < 4; i++) {
         if (files[i].size() == ci->code_size && memcmp(files[i].data(), ci->code, ci->code_size) == 0) {
-            Lock l;
+            Lock const l;
             g_waterFs.insert(sh);
             logf("water: shader %s recognised", kWater[i]);
             break;
@@ -336,10 +343,10 @@ static SDL_GPUGraphicsPipeline *SDLCALL H_SDL_CreateGPUGraphicsPipeline(SDL_GPUD
                                                                         const SDL_GPUGraphicsPipelineCreateInfo *ci) {
     SDL_GPUGraphicsPipeline *pl = g_real.SDL_CreateGPUGraphicsPipeline(dev, ci);
     if (pl && ci) {
-        Lock l;
-        if (g_waterFs.count(ci->fragment_shader)) {
+        Lock const l;
+        if (g_waterFs.count(ci->fragment_shader) != 0u) {
             g_waterPipe.insert(pl);
-            logf("water: pipeline %p uses a water shader", (void *)pl);
+            logf("water: pipeline %p uses a water shader", reinterpret_cast<void *>(pl));
         }
     }
     return pl;
@@ -347,19 +354,19 @@ static SDL_GPUGraphicsPipeline *SDLCALL H_SDL_CreateGPUGraphicsPipeline(SDL_GPUD
 
 static void SDLCALL H_SDL_BindGPUGraphicsPipeline(SDL_GPURenderPass *a, SDL_GPUGraphicsPipeline *b) {
     if (g_collect) {
-        Lock l;
-        auto it = g_passByPtr.find(a);
+        Lock const l;
+        auto const it = g_passByPtr.find(a);
         if (it != g_passByPtr.end()) {
             g_passes[it->second].pipelineBinds++;
         }
         if (traceOn()) {
-            tracef("  PIPELINE %p", (void *)b);
+            tracef("  PIPELINE %p", reinterpret_cast<void *>(b));
         }
     }
     if (g_dual) {
-        Lock l;
+        Lock const l;
         if (RecPass *rp = recFor(a)) {
-            recOp(*rp, OP_PIPE).p = (void *)b;
+            recOp(*rp, OP_PIPE).p = reinterpret_cast<void *>(b);
         }
     }
     g_real.SDL_BindGPUGraphicsPipeline(a, b);
@@ -367,18 +374,18 @@ static void SDLCALL H_SDL_BindGPUGraphicsPipeline(SDL_GPURenderPass *a, SDL_GPUG
     // Draws that push no draw block (water, trees, instanced parts) were skipped too when the game drew them right
     // after the character (water vanished at random). A pipeline the character has never been drawn with ends the
     // hiding.
-    g_lastPipe = (void *)b;
-    if (g_fpSkip && !g_skinPipe.count((void *)b)) {
+    g_lastPipe = reinterpret_cast<void *>(b);
+    if (g_fpSkip && (g_skinPipe.count(reinterpret_cast<void *>(b)) == 0u)) {
         g_fpSkip = false;
     }
     if (g_stereo &&
         (!g_waterPipe
               .empty())) {  // water: rebase the fragment camera block onto the eye while a water pipeline is bound
-        Lock l;
-        auto pit = g_passByPtr.find(a);
-        if (pit != g_passByPtr.end() && pit->second < (int)g_passes.size()) {
-            SDL_GPUCommandBuffer *cmd = (SDL_GPUCommandBuffer *)g_passes[pit->second].cmd;
-            auto cit = g_cmd.find(cmd);
+        Lock const l;
+        auto const pit = g_passByPtr.find(a);
+        if (pit != g_passByPtr.end() && pit->second < static_cast<int>(g_passes.size())) {
+            SDL_GPUCommandBuffer *cmd = static_cast<SDL_GPUCommandBuffer *>(g_passes[pit->second].cmd);
+            auto const cit = g_cmd.find(cmd);
             const bool w = g_waterPipe.count(b) != 0;
             const std::vector<float> &fc = g_fragCam[g_eye & 1];
             if (cit != g_cmd.end() && !fc.empty() && g_xrOk && g_xrFrameValid && (w || cit->second.waterOn)) {
@@ -388,7 +395,7 @@ static void SDLCALL H_SDL_BindGPUGraphicsPipeline(SDL_GPURenderPass *a, SDL_GPUG
                 } else {
                     memcpy(wb, fc.data(), fc.size() * sizeof(float));
                 }
-                g_real.SDL_PushGPUFragmentUniformData(cmd, 0, wb, (Uint32)(fc.size() * sizeof(float)));
+                g_real.SDL_PushGPUFragmentUniformData(cmd, 0, wb, static_cast<Uint32>(fc.size() * sizeof(float)));
             }
             if (cit != g_cmd.end()) {
                 cit->second.waterOn = w && !fc.empty();
@@ -396,7 +403,7 @@ static void SDLCALL H_SDL_BindGPUGraphicsPipeline(SDL_GPURenderPass *a, SDL_GPUG
         }
     }
     if (!g_waterPipe.empty()) {
-        if (g_waterPipe.count(b)) {
+        if (g_waterPipe.count(b) != 0u) {
             g_waterPass = a;
             g_fpSkip = false;  // never the character (see above)
         } else if (g_waterPass == a) {
@@ -407,8 +414,8 @@ static void SDLCALL H_SDL_BindGPUGraphicsPipeline(SDL_GPURenderPass *a, SDL_GPUG
 
 static void SDLCALL H_SDL_SetGPUViewport(SDL_GPURenderPass *a, const SDL_GPUViewport *b) {
     if (g_collect) {
-        Lock l;
-        auto it = g_passByPtr.find(a);
+        Lock const l;
+        auto const it = g_passByPtr.find(a);
         if (b && it != g_passByPtr.end()) {
             PassRec &p = g_passes[it->second];
             p.vp[0] = b->x;
@@ -423,15 +430,15 @@ static void SDLCALL H_SDL_SetGPUViewport(SDL_GPURenderPass *a, const SDL_GPUView
         }
     }
     if (g_scaleApplied < 100 && b &&
-        g_swapW) {  // safety net: the game ignored the reported (smaller) size -> back to 100 %
-        Lock l;
-        auto it = g_passByPtr.find(a);
-        if (it != g_passByPtr.end() && it->second < (int)g_passes.size() && g_passes[it->second].swapTarget &&
-            b->w > (float)g_swapW * 1.05f) {
+        (g_swapW != 0u)) {  // safety net: the game ignored the reported (smaller) size -> back to 100 %
+        Lock const l;
+        auto const it = g_passByPtr.find(a);
+        if (it != g_passByPtr.end() && it->second < static_cast<int>(g_passes.size()) &&
+            g_passes[it->second].swapTarget && b->w > static_cast<float>(g_swapW) * 1.05f) {
             if (++g_scaleMiss >= 3) {
                 logf(
                     "render scale: the game still renders at %.0f px wide (reported %u) - ignoring the scale, back to 100 %%",
-                    b->w, (unsigned)g_swapW);
+                    b->w, static_cast<unsigned>(g_swapW));
                 g_scaleApplied = 100;
                 g_renderScale = 100;
                 g_dynOn = false;
@@ -442,7 +449,7 @@ static void SDLCALL H_SDL_SetGPUViewport(SDL_GPURenderPass *a, const SDL_GPUView
         }
     }
     if (g_dual && b) {
-        Lock l;
+        Lock const l;
         if (RecPass *rp = recFor(a)) {
             RecOp &o = recOp(*rp, OP_VP);
             o.off = arenaPut(*rp, b, sizeof *b);
@@ -456,7 +463,7 @@ static void SDLCALL H_SDL_SetGPUScissor(SDL_GPURenderPass *a, const SDL_Rect *b)
         g_uiScis = *b;
     }
     if (g_dual && b) {
-        Lock l;
+        Lock const l;
         if (RecPass *rp = recFor(a)) {
             RecOp &o = recOp(*rp, OP_SCISSOR);
             o.off = arenaPut(*rp, b, sizeof *b);
@@ -467,7 +474,7 @@ static void SDLCALL H_SDL_SetGPUScissor(SDL_GPURenderPass *a, const SDL_Rect *b)
 
 static void SDLCALL H_SDL_SetGPUBlendConstants(SDL_GPURenderPass *a, SDL_FColor b) {
     if (g_dual) {
-        Lock l;
+        Lock const l;
         if (RecPass *rp = recFor(a)) {
             RecOp &o = recOp(*rp, OP_BLEND);
             o.off = arenaPut(*rp, &b, sizeof b);
@@ -478,7 +485,7 @@ static void SDLCALL H_SDL_SetGPUBlendConstants(SDL_GPURenderPass *a, SDL_FColor 
 
 static void SDLCALL H_SDL_SetGPUStencilReference(SDL_GPURenderPass *a, Uint8 b) {
     if (g_dual) {
-        Lock l;
+        Lock const l;
         if (RecPass *rp = recFor(a)) {
             recOp(*rp, OP_STENCIL).a = b;
         }
@@ -488,17 +495,17 @@ static void SDLCALL H_SDL_SetGPUStencilReference(SDL_GPURenderPass *a, Uint8 b) 
 
 static void SDLCALL H_SDL_BindGPUVertexBuffers(SDL_GPURenderPass *a, Uint32 b, const SDL_GPUBufferBinding *c,
                                                Uint32 d) {
-    recArr(a, OP_VBUF, b, c, d, sizeof *c);
+    recArr(a, OP_VBUF, b, static_cast<const void *>(c), d, sizeof *c);
     g_real.SDL_BindGPUVertexBuffers(a, b, c, d);
 }
 
 static void SDLCALL H_SDL_BindGPUIndexBuffer(SDL_GPURenderPass *a, const SDL_GPUBufferBinding *b,
                                              SDL_GPUIndexElementSize c) {
     if (g_dual && b) {
-        Lock l;
+        Lock const l;
         if (RecPass *rp = recFor(a)) {
             RecOp &o = recOp(*rp, OP_IBUF);
-            o.a = (uint32_t)c;
+            o.a = static_cast<uint32_t>(c);
             o.off = arenaPut(*rp, b, sizeof *b);
         }
     }
@@ -507,33 +514,33 @@ static void SDLCALL H_SDL_BindGPUIndexBuffer(SDL_GPURenderPass *a, const SDL_GPU
 
 static void SDLCALL H_SDL_BindGPUVertexSamplers(SDL_GPURenderPass *a, Uint32 b, const SDL_GPUTextureSamplerBinding *c,
                                                 Uint32 d) {
-    recArr(a, OP_SAMP_V, b, c, d, sizeof *c);
+    recArr(a, OP_SAMP_V, b, static_cast<const void *>(c), d, sizeof *c);
     g_real.SDL_BindGPUVertexSamplers(a, b, c, d);
 }
 
 static void SDLCALL H_SDL_BindGPUFragmentSamplers(SDL_GPURenderPass *a, Uint32 b, const SDL_GPUTextureSamplerBinding *c,
                                                   Uint32 d) {
-    recArr(a, OP_SAMP_F, b, c, d, sizeof *c);
+    recArr(a, OP_SAMP_F, b, static_cast<const void *>(c), d, sizeof *c);
     g_real.SDL_BindGPUFragmentSamplers(a, b, c, d);
 }
 
 static void SDLCALL H_SDL_BindGPUVertexStorageTextures(SDL_GPURenderPass *a, Uint32 b, SDL_GPUTexture *const *c,
                                                        Uint32 d) {
-    recArr(a, OP_STEX_V, b, c, d, sizeof *c);
+    recArr(a, OP_STEX_V, b, static_cast<const void *>(c), d, sizeof *c);
     g_real.SDL_BindGPUVertexStorageTextures(a, b, c, d);
 }
 
 static void SDLCALL H_SDL_BindGPUFragmentStorageTextures(SDL_GPURenderPass *a, Uint32 b, SDL_GPUTexture *const *c,
                                                          Uint32 d) {
-    recArr(a, OP_STEX_F, b, c, d, sizeof *c);
+    recArr(a, OP_STEX_F, b, static_cast<const void *>(c), d, sizeof *c);
     g_real.SDL_BindGPUFragmentStorageTextures(a, b, c, d);
 }
 
 static void SDLCALL H_SDL_BindGPUVertexStorageBuffers(SDL_GPURenderPass *a, Uint32 b, SDL_GPUBuffer *const *c,
                                                       Uint32 d) {
-    recArr(a, OP_SBUF_V, b, c, d, sizeof *c);
+    recArr(a, OP_SBUF_V, b, static_cast<const void *>(c), d, sizeof *c);
     if (b == 0 && d > 0 && c) {
-        Lock l;
+        Lock const l;
         g_lastVsb = c[0];
     }
     g_real.SDL_BindGPUVertexStorageBuffers(a, b, c, d);

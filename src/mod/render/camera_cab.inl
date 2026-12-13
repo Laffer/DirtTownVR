@@ -32,7 +32,8 @@ static void cabFromThisFramesParts(bool jump, float (&Rcb)[9], const float (&Rcb
                                    bool &tkOk, bool &cfUsed) {
     static unsigned long long cfF = ~0ull;
     static bool cfOk = false;
-    static float cfR[9], cfG[3];
+    static float cfR[9];
+    static float cfG[3];
     if (cfF != g_frame) {
         cfF = g_frame;
         int nU = 0;
@@ -56,7 +57,8 @@ static void cabFromThisFramesParts(bool jump, float (&Rcb)[9], const float (&Rcb
         }
     }
     if (!jump && cfOk) {
-        float Rrt[9], Rt2[9];
+        float Rrt[9];
+        float Rt2[9];
         memcpy(tkR, cfR, sizeof tkR);
         for (int i = 0; i < 3; i++) {
             tkD[i] = cfG[i] + tkR[i * 3 + 0] * g_lockO[0] + tkR[i * 3 + 1] * g_lockO[1] + tkR[i * 3 + 2] * g_lockO[2];
@@ -89,7 +91,8 @@ static void cabFromStepPrediction(bool jump, float (&Rcb)[9], const float (&Rcb0
         }
         float pos[3] = {g_tkPos[0], g_tkPos[1], g_tkPos[2]};
         if (g_tickNow) {
-            float fP[3], uP[3];
+            float fP[3];
+            float uP[3];
             for (int k = 0; k < 3; k++) {
                 fP[k] = tkR[0 * 3 + k] * g_tkFwdFrame[0] + tkR[1 * 3 + k] * g_tkFwdFrame[1] +
                         tkR[2 * 3 + k] * g_tkFwdFrame[2];
@@ -110,7 +113,8 @@ static void cabFromStepPrediction(bool jump, float (&Rcb)[9], const float (&Rcb0
             tkD[i] = tkR[i * 3 + 0] * (g_lockO[0] - pos[0]) + tkR[i * 3 + 1] * (g_lockO[1] - pos[1]) +
                      tkR[i * 3 + 2] * (g_lockO[2] - pos[2]);
         }
-        float Rrt[9], Rt2[9];
+        float Rrt[9];
+        float Rt2[9];
         m3tr(g_lockRrel, Rrt);
         m3mul(tkR, Rrt, Rt2);  // the game camera this cab implies (head coupling removed)
         tkOk = matAngle(Rt2, Rcb0) <
@@ -121,7 +125,7 @@ static void cabFromStepPrediction(bool jump, float (&Rcb)[9], const float (&Rcb0
         if (tkOk &&
             g_cabNowF != g_frame) {  // v0.10.1: the predicted cab for this frame (its rows are not uploaded yet)
             memcpy(g_cabNowR, tkR, sizeof g_cabNowR);
-            for (int i = 0; i < 3; i++) {
+            for (std::size_t i = 0; i < 3; i++) {
                 g_cabNowG[i] = -(tkR[i * 3] * pos[0] + tkR[i * 3 + 1] * pos[1] + tkR[i * 3 + 2] * pos[2]);
             }
             g_cabNowF = g_frame;
@@ -158,7 +162,10 @@ static void cabMeasuredBlend(int eye, bool jump, bool cfUsed, float (&Rcb)[9]) {
         g_lockDbgW = wMeas;
     }
     if (!jump && wMeas > 0.001f && !cfUsed) {
-        float Rrt[9], Rm[9], qa[4], qb[4];
+        float Rrt[9];
+        float Rm[9];
+        float qa[4];
+        float qb[4];
         m3tr(g_lockRrel, Rrt);
         m3mul(g_refExt, Rrt, Rm);
         matToQuat(Rcb, qa);
@@ -180,11 +187,12 @@ static void cabMeasuredBlend(int eye, bool jump, bool cfUsed, float (&Rcb)[9]) {
 // boxes lined up with the vehicle), whatever the game camera's own heading in the cab was.
 static void seatSnap(const float (&up)[3], const float (&z)[3], float (&Ro)[9]) {
     g_seatSnapReq = false;
-    float bz[3] = {z[0], z[1], z[2]}, bd = -2.0f;
+    float bz[3] = {z[0], z[1], z[2]};
+    float bd = -2.0f;
     for (int a = 0; a < 3; a++) {
         for (int sg = -1; sg <= 1; sg += 2) {
             float c[3] = {0, 0, 0};
-            c[a] = (float)sg;
+            c[a] = static_cast<float>(sg);
             const float cu = c[0] * up[0] + c[1] * up[1] + c[2] * up[2];
             for (int k = 0; k < 3; k++) {
                 c[k] -= cu * up[k];
@@ -285,7 +293,8 @@ static void cabLevelView(int eye, float (&Ro)[9]) {
 // Cab rotation lock: view rotation = cab orientation * slow camera-in-cab average. The game camera (turned by the head
 // coupling, only needed for culling) no longer decides what you see, so coupling errors and lag cannot turn the world.
 static void cabRotationLock(int eye, const float (&Rcb)[9], float (&Vg)[3][3]) {
-    float Ro[9], Rb[9];
+    float Ro[9];
+    float Rb[9];
     quatToMat(g_lockQoff, Ro);
     m3mul(Rcb, g_lockRrel, g_refPred.R);  // the cab now
     if (g_cabLevel) {
@@ -305,7 +314,7 @@ static void cabRotationLock(int eye, const float (&Rcb)[9], float (&Vg)[3][3]) {
 // Cockpit position lock: hold the eye at the camera's slow-average spot in the cab (removes shake and sway).
 static void cabPositionLock(int eye, const float *f, const float (&Vg)[3][3], const float (&Rcb0)[9],
                             const float (&tkD)[3], bool &tkOk, bool cfUsed, float (&dp)[3], float (&ev)[3]) {
-    const float lam = (float)g_posLock * 0.01f;
+    const float lam = static_cast<float>(g_posLock) * 0.01f;
     for (int j = 0; j < 3; j++) {
         dp[j] *= 1.0f - lam;  // the lock's spot already includes the swing-back
     }
@@ -314,7 +323,9 @@ static void cabPositionLock(int eye, const float *f, const float (&Vg)[3][3], co
         dW[i] = Rcb0[i * 3 + 0] * g_lockD[0] + Rcb0[i * 3 + 1] * g_lockD[1] + Rcb0[i * 3 + 2] * g_lockD[2];
     }
     if (tkOk) {  // v0.9.84: the step-predicted eye, unless it is far (5 cm) from the carried one
-        const float ex = tkD[0] - dW[0], ey = tkD[1] - dW[1], ez = tkD[2] - dW[2];
+        const float ex = tkD[0] - dW[0];
+        const float ey = tkD[1] - dW[1];
+        const float ez = tkD[2] - dW[2];
         if (ex * ex + ey * ey + ez * ez < 0.0025f) {
             memcpy(dW, tkD, sizeof dW);
         } else {

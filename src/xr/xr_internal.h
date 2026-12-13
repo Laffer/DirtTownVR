@@ -148,7 +148,7 @@ bool ovrBeginFrame();
 
 // openvr/openvr_overlays.cpp
 bool ovrEnsureTex(OvrTex &t, uint32_t w, uint32_t h, int fmt);
-void ovrCopyTex(OvrTex &t, ID3D12Resource *src);
+void ovrCopyTex(OvrTex const &t, ID3D12Resource *src);
 bool ovrOvEnsure(OvrOv &o, const char *key, const char *name, uint32_t sort);
 void ovrOvHide(OvrOv &o);
 void ovrOvShow(OvrOv &o, const Quad &q);

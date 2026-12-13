@@ -26,7 +26,7 @@ inline bool isCameraBlock(const float *f) {
         std::fabs(f[59]) > 1e-3f) {
         return false;
     }
-    for (int c = 0; c < 3; c++) {
+    for (std::size_t c = 0; c < 3; c++) {
         const float *v = f + 48 + 4 * c;
         if (std::fabs(std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) - 1.0f) > 0.02f) {
             return false;

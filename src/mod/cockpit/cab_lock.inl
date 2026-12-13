@@ -11,7 +11,8 @@ static void cabStepState(const RefPose &cur) {
         g_tkPos[k] = -(R[0 * 3 + k] * cur.t[0] + R[1 * 3 + k] * cur.t[1] + R[2 * 3 + k] * cur.t[2]);
     }
     if (g_tickNow) {  // the measured frame was a game step (g_tickNow still describes it here)
-        float fP[3], uP[3];
+        float fP[3];
+        float uP[3];
         for (int k = 0; k < 3; k++) {
             fP[k] = R[0 * 3 + k] * g_tkFwdFrame[0] + R[1 * 3 + k] * g_tkFwdFrame[1] + R[2 * 3 + k] * g_tkFwdFrame[2];
             uP[k] = R[1 * 3 + k];  // world up in the part frame
@@ -28,7 +29,8 @@ static void cabStepState(const RefPose &cur) {
             g_tkFwdOk = true;
         }
         if (havePrev && prevF + 1 == g_frame) {
-            float Rt[9], dR[9];
+            float Rt[9];
+            float dR[9];
             m3tr(Rprev, Rt);
             m3mul(R, Rt, dR);
             if (matAngle(R, Rprev) < 0.05f) {
@@ -47,7 +49,9 @@ static void cabStepState(const RefPose &cur) {
 static void cabStillness(bool haveCab) {
     static float prevW[3] = {0, 0, 0};
     static bool havePrevW = false;
-    const float dx = g_refWorld[0] - prevW[0], dy = g_refWorld[1] - prevW[1], dz = g_refWorld[2] - prevW[2];
+    const float dx = g_refWorld[0] - prevW[0];
+    const float dy = g_refWorld[1] - prevW[1];
+    const float dz = g_refWorld[2] - prevW[2];
     const float v = havePrevW && haveCab ? std::sqrt(dx * dx + dy * dy + dz * dz) * 90.0f : 1.0f;
     const float w = (havePrevW && haveCab ? matAngle(g_refPrev.R, g_refPrev2.R) : 1.0f) * 90.0f;  // rad/s
     g_cabSpdE = 0.9f * g_cabSpdE + 0.1f * (v > 20.0f ? 20.0f : v);
@@ -64,9 +68,10 @@ static void cabStillness(bool haveCab) {
 static void cabLearnOffsets(float (&q)[4], const float (&o)[3]) {
     const bool still = g_cabStillN >= 45;
     {
-        static int lastStill = -1, nLog = 0;
-        if ((int)still != lastStill) {
-            lastStill = still;
+        static int lastStill = -1;
+        static int nLog = 0;
+        if (static_cast<int>(still) != lastStill) {
+            lastStill = static_cast<int>(still);
             if (nLog++ < 20) {
                 logf("cab lock: eye-in-cab learning %s (vehicle %s)", still ? "on" : "paused",
                      still ? "standing still" : "moving");
@@ -124,7 +129,9 @@ static void cabLearnOffsets(float (&q)[4], const float (&o)[3]) {
     quatNormalize(g_lockQoff);
     {  // v0.9.76: the eye-spot learning also only absorbs small differences (the loader's game camera shifts in the cab
        // when it bends)
-        const float ddx = o[0] - g_lockO[0], ddy = o[1] - g_lockO[1], ddz = o[2] - g_lockO[2];
+        const float ddx = o[0] - g_lockO[0];
+        const float ddy = o[1] - g_lockO[1];
+        const float ddz = o[2] - g_lockO[2];
         const float dd = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
         float alO = al;
         const bool loaderO =
@@ -150,7 +157,10 @@ static void cabLearnOffsets(float (&q)[4], const float (&o)[3]) {
 // The game camera in the cab: its pose relative to the cab (carried into the next frame), and the slow camera-in-cab
 // calibration (rotation and eye spot), taken at lock-in and learnt from then on.
 static void cabCalibration(const RefPose &cur) {
-    float Rcam[9], Rrt[9], Roff[9], q[4];
+    float Rcam[9];
+    float Rrt[9];
+    float Roff[9];
+    float q[4];
     for (int i = 0; i < 3; i++) {
         for (int j = 0; j < 3; j++) {
             Rcam[i * 3 + j] =
@@ -194,7 +204,8 @@ static void cabLockOutput() {
     g_simVehOk = g_lockUse;
     if (g_lockUse) {  // backup: the measured cab pose carried one frame on (used only when the game camera jumps
                       // against the cab)
-        float Rt[9], dR[9];
+        float Rt[9];
+        float dR[9];
         m3tr(g_refPrev2.R, Rt);
         m3mul(g_refPrev.R, Rt, dR);
         m3mul(dR, g_refPrev.R, g_refExt);
@@ -254,7 +265,7 @@ static void labFrame() {
     }
     if (pick >= 0) {
         g_refLost = 0;
-        RefPose cur;
+        RefPose cur{};
         if (haveCab) {
             cur = cab;
         } else {

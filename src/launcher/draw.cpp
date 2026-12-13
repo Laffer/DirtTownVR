@@ -8,9 +8,9 @@ Color cPaper(255, 238, 231, 208), cInk(255, 38, 34, 30), cGrey(255, 118, 110, 98
 
 FontFamily *g_fam, *g_mono;
 
-void text(Graphics &g, const std::wstring &s, FontFamily *fam, float px, int style, const Color &c, float x, float y,
-          float w, StringAlignment al, bool path) {
-    Font f(fam, px, style, UnitPixel);
+void text(Graphics &g, const std::wstring &s, FontFamily const *fam, float px, int style, const Color &c, float x,
+          float y, float w, StringAlignment al, bool path) {
+    Font const f(fam, px, style, UnitPixel);
     SolidBrush b(c);
     StringFormat sf;
     sf.SetAlignment(al);
@@ -22,7 +22,7 @@ void text(Graphics &g, const std::wstring &s, FontFamily *fam, float px, int sty
 // Small option hint: wraps onto at most two lines inside its box (clipped there), so a long hint never runs past the
 // window.
 void hint(Graphics &g, const std::wstring &s, const Color &c, float x, float y, float w, bool bold) {
-    Font f(g_fam, 11.5f, bold ? FontStyleBold : FontStyleRegular, UnitPixel);
+    Font const f(g_fam, 11.5f, bold ? FontStyleBold : FontStyleRegular, UnitPixel);
     SolidBrush b(c);
     StringFormat sf;
     sf.SetTrimming(StringTrimmingEllipsisWord);
@@ -48,12 +48,12 @@ void stampButton(Graphics &g, int id, const wchar_t *label, float x, float y, fl
         SolidBrush fb(Color(solid && !filled && hot ? 235 : 255, 188, 50, 44));
         g.FillPath(&fb, &p);
     }
-    Pen pen(cRed, filled ? 3.0f : 2.4f);
+    Pen const pen(cRed, filled ? 3.0f : 2.4f);
     g.DrawPath(&pen, &p);
     if (!filled) {
         GraphicsPath p2;
         roundRect(p2, x + 4, y + 4, w - 8, h - 8, 3);
-        Pen p3(cRed, 1.0f);
+        Pen const p3(cRed, 1.0f);
         g.DrawPath(&p3, &p2);
     }
     text(g, label, g_fam, filled ? 20.0f : 15.0f, FontStyleBold, solid ? cPaper : cRed, x,

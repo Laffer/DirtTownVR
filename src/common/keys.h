@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include "parse.h"
 
 namespace dtvr {
 
@@ -32,29 +33,29 @@ inline int textToVk(const char *s, int def) {
     while (*s == ' ') {
         s++;
     }
-    if (!*s) {
+    if ((*s) == 0) {
         return def;
     }
-    if (!_strnicmp(s, "none", 4)) {
+    if (_strnicmp(s, "none", 4) == 0) {
         return 0;
     }
-    if ((s[0] == 'F' || s[0] == 'f') && isdigit((unsigned char)s[1])) {
-        const int n = atoi(s + 1);
+    if ((s[0] == 'F' || s[0] == 'f') && (isdigit(static_cast<unsigned char>(s[1])) != 0)) {
+        const long n = parseLong(s + 1, 0);
         if (n >= 1 && n <= 24) {
-            return VK_F1 + n - 1;
+            return VK_F1 + static_cast<int>(n) - 1;
         }
     }
     // NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): s[3] is only read once "Num" matched 3 characters
-    if (!_strnicmp(s, "Num", 3) && isdigit((unsigned char)s[3])) {
+    if ((_strnicmp(s, "Num", 3) == 0) && (isdigit(static_cast<unsigned char>(s[3])) != 0)) {
         return VK_NUMPAD0 + (s[3] - '0');
     }
-    if (s[1] == 0 && isalnum((unsigned char)s[0])) {
-        return toupper((unsigned char)s[0]);
+    if (s[1] == 0 && (isalnum(static_cast<unsigned char>(s[0])) != 0)) {
+        return toupper(static_cast<unsigned char>(s[0]));
     }
     char *e = nullptr;
     const long v = strtol(s, &e, 0);
     if (e != s && v > 0 && v < 255) {
-        return (int)v;
+        return static_cast<int>(v);
     }
     return def;
 }

@@ -21,13 +21,13 @@ void Player::scan(const std::wstring &dir, int depth) {
         if (n == L"." || n == L"..") {
             continue;
         }
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0u) {
             continue;
         }
         std::wstring path = dir;
         path += L'\\';
         path += n;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0u) {
             scan(path, depth + 1);
             continue;
         }
@@ -42,14 +42,14 @@ void Player::scan(const std::wstring &dir, int depth) {
                 break;
             }
         }
-    } while (FindNextFileW(h, &fd) && files.size() < 50000);
+    } while ((FindNextFileW(h, &fd) != 0) && files.size() < 50000);
     FindClose(h);
 }
 
 void Player::makeOrder(int keepFile) {
     order.resize(files.size());
     for (size_t i = 0; i < order.size(); i++) {
-        order[i] = (int)i;
+        order[i] = static_cast<int>(i);
     }
     if (shuffle && order.size() > 1) {
         std::shuffle(order.begin(), order.end(), rng);
@@ -63,7 +63,7 @@ void Player::makeOrder(int keepFile) {
         }
         orderPos = 0;
     } else {
-        orderPos = (keepFile >= 0 && keepFile < (int)files.size()) ? keepFile : 0;
+        orderPos = (keepFile >= 0 && keepFile < static_cast<int>(files.size())) ? keepFile : 0;
     }
 }
 
@@ -122,13 +122,13 @@ void Player::loadStations() {
     if (f) {
         std::string all;
         char b[4096];
-        size_t n;
+        size_t n = 0;
         while ((n = fread(b, 1, sizeof b, f)) > 0) {
             all.append(b, n);
         }
         fclose(f);
-        if (all.size() >= 3 && (unsigned char)all[0] == 0xEF && (unsigned char)all[1] == 0xBB &&
-            (unsigned char)all[2] == 0xBF) {
+        if (all.size() >= 3 && static_cast<unsigned char>(all[0]) == 0xEF &&
+            static_cast<unsigned char>(all[1]) == 0xBB && static_cast<unsigned char>(all[2]) == 0xBF) {
             all.erase(0, 3);
         }
         size_t i = 0;
@@ -161,7 +161,7 @@ void Player::loadStations() {
             stations.push_back(s);
         }
     }
-    if (station >= (int)stations.size()) {
+    if (station >= static_cast<int>(stations.size())) {
         station = 0;
     }
     logf("music: %zu radio stations in %s", stations.size(), u8(stationsPath).c_str());
@@ -170,7 +170,7 @@ void Player::loadStations() {
 void Player::tags(const std::wstring &path, std::wstring &title, std::wstring &artist, std::wstring &album) {
     IPropertyStore *ps = nullptr;
     if (SUCCEEDED(SHGetPropertyStoreFromParsingName(path.c_str(), nullptr, GPS_DEFAULT, IID_PPV_ARGS(&ps))) && ps) {
-        auto get = [&](REFPROPERTYKEY k) -> std::wstring {
+        auto const get = [&](REFPROPERTYKEY k) -> std::wstring {
             PROPVARIANT v;
             PropVariantInit(&v);
             std::wstring out;
@@ -193,7 +193,7 @@ void Player::tags(const std::wstring &path, std::wstring &title, std::wstring &a
         ps->Release();
     }
     if (title.empty()) {
-        size_t s = path.find_last_of(L"\\/");
+        size_t const s = path.find_last_of(L"\\/");
         title = s == std::wstring::npos ? path : path.substr(s + 1);
         const size_t dot = title.find_last_of(L'.');
         if (dot != std::wstring::npos) {

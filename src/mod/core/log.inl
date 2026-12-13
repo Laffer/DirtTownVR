@@ -24,7 +24,7 @@ static void logf(const char *fmt, ...) {
     if (!g_log) {
         return;
     }
-    va_list ap;
+    va_list ap = nullptr;
     va_start(ap, fmt);
     vfprintf(g_log, fmt, ap);
     va_end(ap);
@@ -36,12 +36,12 @@ static void tracef(const char *fmt, ...) {
     if (!g_trace || g_traceBytes > (40u << 20)) {
         return;
     }
-    va_list ap;
+    va_list ap = nullptr;
     va_start(ap, fmt);
-    int n = vfprintf(g_trace, fmt, ap);
+    int const n = vfprintf(g_trace, fmt, ap);
     va_end(ap);
     fputc('\n', g_trace);
     if (n > 0) {
-        g_traceBytes += (size_t)n + 1;
+        g_traceBytes += static_cast<size_t>(n) + 1;
     }
 }

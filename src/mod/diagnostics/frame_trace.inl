@@ -26,11 +26,13 @@ static const char *classify(const float *m, char *extra, size_t extraSize) {
     }
 
     // Rigid transform (view or model): orthonormal 3x3 rows.
-    const float *r0 = m, *r1 = m + 4, *r2 = m + 8;
-    auto len = [](const float *v) {
+    const float *r0 = m;
+    const float *r1 = m + 4;
+    const float *r2 = m + 8;
+    auto const len = [](const float *v) {
         return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
     };
-    auto dot = [](const float *a, const float *b) {
+    auto const dot = [](const float *a, const float *b) {
         return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     };
     if (nearf(len(r0), 1, 0.02f) && nearf(len(r1), 1, 0.02f) && nearf(len(r2), 1, 0.02f) &&
@@ -50,7 +52,7 @@ static const char *classify(const float *m, char *extra, size_t extraSize) {
 }
 
 static void dumpMat(FILE *f, const float *m) {
-    for (int r = 0; r < 4; r++) {
+    for (std::size_t r = 0; r < 4; r++) {
         fprintf(f, "      %10.4f %10.4f %10.4f %10.4f\n", m[r * 4], m[r * 4 + 1], m[r * 4 + 2], m[r * 4 + 3]);
     }
 }
@@ -61,15 +63,15 @@ static void dumpRaw(const void *data, Uint32 len) {
     if (!g_trace) {
         return;
     }
-    const float *f = (const float *)data;
-    const Uint32 *u = (const Uint32 *)data;
+    const float *f = static_cast<const float *>(data);
+    const Uint32 *u = static_cast<const Uint32 *>(data);
     const Uint32 words = len / 4;
     for (Uint32 i = 0; i + 4 <= words; i += 4) {
         fprintf(g_trace, "    [%4u] %12.5g %12.5g %12.5g %12.5g | %08x %08x %08x %08x\n", i * 4, f[i], f[i + 1],
                 f[i + 2], f[i + 3], u[i], u[i + 1], u[i + 2], u[i + 3]);
         g_traceBytes += 120;
     }
-    if (words % 4) {  // tail
+    if ((words % 4) != 0u) {  // tail
         for (Uint32 i = words & ~3u; i < words; i++) {
             fprintf(g_trace, "    [%4u] %12.5g | %08x\n", i * 4, f[i], u[i]);
         }
@@ -81,12 +83,13 @@ static void scanUniform(const char *stage, void *cmd, Uint32 slot, const void *d
     snprintf(sig, sizeof sig, "%s slot=%u len=%u", stage, slot, len);
     g_uniformSigs[sig]++;
 
-    auto it = g_cmd.find(cmd);
+    auto const it = g_cmd.find(cmd);
     PassRec *pr = (it != g_cmd.end() && it->second.curPass >= 0) ? &g_passes[it->second.curPass] : nullptr;
 
     if (traceOn()) {
         tracef("  PUSH %s", sig);
-        const uint64_t k = hash64(sig, strlen(sig)) ^ (uint64_t)(pr ? pr->index + 1 : 0) * 0x9E3779B97F4A7C15ull;
+        const uint64_t k =
+            hash64(sig, strlen(sig)) ^ static_cast<uint64_t>(pr ? pr->index + 1 : 0) * 0x9E3779B97F4A7C15ull;
         if (g_dumpCount[k]++ < 2) {
             dumpRaw(data, len);  // first 2 pushes of each kind per pass, raw
         }
@@ -95,7 +98,7 @@ static void scanUniform(const char *stage, void *cmd, Uint32 slot, const void *d
     if (len < 256) {
         return;  // per-draw / small blocks: no matrix guessing, raw dump above is enough
     }
-    const unsigned char *bytes = (const unsigned char *)data;
+    const unsigned char *bytes = static_cast<const unsigned char *>(data);
     for (Uint32 off = 0; off + 64 <= len; off += 16) {
         float m[16];
         memcpy(m, bytes + off, 64);
@@ -116,11 +119,11 @@ static void scanUniform(const char *stage, void *cmd, Uint32 slot, const void *d
             }
         }
 
-        uint64_t key = hash64(m, 64) ^ ((uint64_t)slot << 56) ^ ((uint64_t)off << 40);
+        uint64_t const key = hash64(m, 64) ^ (static_cast<uint64_t>(slot) << 56) ^ (static_cast<uint64_t>(off) << 40);
         if (g_seenMats.size() < 200000 && g_seenMats.insert(key).second && g_candLogged < 300) {
             g_candLogged++;
-            logf("[frame %llu] CANDIDATE %s slot=%u offset=%u pass=%d : %s %s", (unsigned long long)g_frame, stage,
-                 slot, off, pr ? pr->index : -1, cls, extra);
+            logf("[frame %llu] CANDIDATE %s slot=%u offset=%u pass=%d : %s %s",
+                 static_cast<unsigned long long>(g_frame), stage, slot, off, pr ? pr->index : -1, cls, extra);
             if (g_log) {
                 dumpMat(g_log, m);
                 fflush(g_log);

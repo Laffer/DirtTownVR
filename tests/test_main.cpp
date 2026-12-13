@@ -11,6 +11,7 @@ int main() {
         }
         std::printf("%s %s\n", ok ? "PASS" : "FAIL", c.name);
     }
-    std::printf("%d of %d tests passed\n", (int)test::cases().size() - failedCases, (int)test::cases().size());
-    return failedCases ? 1 : 0;
+    std::printf("%d of %d tests passed\n", static_cast<int>(test::cases().size()) - failedCases,
+                static_cast<int>(test::cases().size()));
+    return (failedCases != 0) ? 1 : 0;
 }

@@ -29,7 +29,7 @@ static int musCabSlot() {  // which saved spot: the vehicle chosen by hand or de
     if (v >= 0 && v < kVehN) {
         return v;
     }
-    if (g_vehEnterT && GetTickCount64() - g_vehEnterT > 4000) {
+    if ((g_vehEnterT != 0u) && GetTickCount64() - g_vehEnterT > 4000) {
         return kVehN;
     }
     return -1;
@@ -49,21 +49,25 @@ static void musCab(float R[9], float G[3]) {
 }
 
 static void camRelToXr(int e, const float Pr[3], float X[3]) {  // camera-relative world point -> headset LOCAL
-    float d[3], v[3], Rq[9];
+    float d[3];
+    float v[3];
+    float Rq[9];
     for (int i = 0; i < 3; i++) {
         d[i] = Pr[i] - g_vwOff[e][i];
     }
-    for (int i = 0; i < 3; i++) {
+    for (std::size_t i = 0; i < 3; i++) {
         v[i] = (g_vwVe[e][i * 3] * d[0] + g_vwVe[e][i * 3 + 1] * d[1] + g_vwVe[e][i * 3 + 2] * d[2]) / g_xrScale;
     }
     quatToMat(g_vwEyeQ[e], Rq);
-    for (int i = 0; i < 3; i++) {
+    for (std::size_t i = 0; i < 3; i++) {
         X[i] = g_vwEyeP[e][i] + Rq[i * 3] * v[0] + Rq[i * 3 + 1] * v[1] + Rq[i * 3 + 2] * v[2];
     }
 }
 
 static void xrToCamRel(int e, const float X[3], float Pr[3]) {  // headset LOCAL -> camera-relative world point
-    float d[3], v[3], Rq[9];
+    float d[3];
+    float v[3];
+    float Rq[9];
     quatToMat(g_vwEyeQ[e], Rq);
     for (int i = 0; i < 3; i++) {
         d[i] = X[i] - g_vwEyeP[e][i];
@@ -77,14 +81,18 @@ static void xrToCamRel(int e, const float X[3], float Pr[3]) {  // headset LOCAL
 }
 
 static void worldRotToXr(int e, const float Rw[9], float Rx[9]) {  // Rx = rot(eyeQ) * Ve * Rw
-    float Rq[9], t[9];
+    float Rq[9];
+    float t[9];
     quatToMat(g_vwEyeQ[e], Rq);
     m3mul(g_vwVe[e], Rw, t);
     m3mul(Rq, t, Rx);
 }
 
 static void xrRotToWorld(int e, const float Rx[9], float Rw[9]) {  // Rw = Ve^T * rot(eyeQ)^T * Rx
-    float Rq[9], Rqt[9], Vt[9], t[9];
+    float Rq[9];
+    float Rqt[9];
+    float Vt[9];
+    float t[9];
     quatToMat(g_vwEyeQ[e], Rq);
     m3tr(Rq, Rqt);
     m3tr(g_vwVe[e], Vt);
@@ -114,7 +122,8 @@ static void musCabPoints(const float Rc[9], std::vector<float> &out) {
             if (d > 2.0f) {
                 continue;
             }
-            float l[3], Rr[9];
+            float l[3];
+            float Rr[9];
             for (int j = 0; j < 3; j++) {
                 l[j] = std::sqrt(r[j] * r[j] + r[4 + j] * r[4 + j] + r[8 + j] * r[8 + j]);
             }
@@ -129,7 +138,7 @@ static void musCabPoints(const float Rc[9], std::vector<float> &out) {
             if (matAngle(Rr, Rc) > 0.05f) {
                 continue;  // turns against the cab (levers, wheels, the excavator's tracks)
             }
-            P q;
+            P q{};
             q.d = d;
             const float t[3] = {r[3], r[7], r[11]};
             for (int k = 0; k < 3; k++) {
@@ -158,20 +167,23 @@ static void musCabPoints(const float Rc[9], std::vector<float> &out) {
 // How many saved parts the current ones match (within 2 cm) after the best shift T (the camera's place in the cab
 // varies a little).
 static int musAlign(const std::vector<float> &sv, const std::vector<float> &cu, float T[3]) {
-    const int ns = (int)sv.size() / 3, nc = (int)cu.size() / 3;
+    const int ns = static_cast<int>(sv.size()) / 3;
+    const int nc = static_cast<int>(cu.size()) / 3;
     int best = 0;
     T[0] = T[1] = T[2] = 0.0f;
     const float tol2 = 0.02f * 0.02f;
-    auto count = [&](const float t[3], float *sum) {
+    auto const count = [&](const float t[3], float *sum) {
         int n = 0;
         for (int k = 0; k < ns; k++) {
             for (int m = 0; m < nc; m++) {
-                const float dx = sv[k * 3] + t[0] - cu[m * 3], dy = sv[k * 3 + 1] + t[1] - cu[m * 3 + 1],
-                            dz = sv[k * 3 + 2] + t[2] - cu[m * 3 + 2];
+                const float dx = sv[static_cast<std::size_t>(k) * 3] + t[0] - cu[static_cast<std::size_t>(m) * 3];
+                const float dy =
+                    sv[static_cast<std::size_t>(k) * 3 + 1] + t[1] - cu[static_cast<std::size_t>(m) * 3 + 1];
+                const float dz = sv[k * 3 + 2] + t[2] - cu[m * 3 + 2];
                 if (dx * dx + dy * dy + dz * dz < tol2) {
                     n++;
                     if (sum) {
-                        sum[0] += cu[m * 3] - sv[k * 3];
+                        sum[0] += cu[static_cast<std::size_t>(m) * 3] - sv[static_cast<std::size_t>(k) * 3];
                         sum[1] += cu[m * 3 + 1] - sv[k * 3 + 1];
                         sum[2] += cu[m * 3 + 2] - sv[k * 3 + 2];
                     }
@@ -183,7 +195,9 @@ static int musAlign(const std::vector<float> &sv, const std::vector<float> &cu, 
     };
     for (int a = 0; a < ns && a < 10; a++) {
         for (int b = 0; b < nc; b++) {
-            const float t[3] = {cu[b * 3] - sv[a * 3], cu[b * 3 + 1] - sv[a * 3 + 1], cu[b * 3 + 2] - sv[a * 3 + 2]};
+            const float t[3] = {cu[static_cast<std::size_t>(b) * 3] - sv[static_cast<std::size_t>(a) * 3],
+                                cu[static_cast<std::size_t>(b) * 3 + 1] - sv[static_cast<std::size_t>(a) * 3 + 1],
+                                cu[static_cast<std::size_t>(b) * 3 + 2] - sv[static_cast<std::size_t>(a) * 3 + 2]};
             if (t[0] * t[0] + t[1] * t[1] + t[2] * t[2] > 0.36f) {
                 continue;  // the camera does not move 60 cm in a cab
             }
@@ -199,7 +213,7 @@ static int musAlign(const std::vector<float> &sv, const std::vector<float> &cu, 
         const int n = count(T, sum);
         if (n > 0) {
             for (int k = 0; k < 3; k++) {
-                T[k] = sum[k] / (float)n;
+                T[k] = sum[k] / static_cast<float>(n);
             }
         }
     }
@@ -224,18 +238,21 @@ static void musLogNearParts(const float Pr[3], const float Rc[9]) {
         const size_t n = pb.rows.size() / 24;
         for (size_t i = 0; i < n; i++) {
             const float *r = &pb.rows[i * 24];
-            const float dx = r[3] - Pr[0], dy = r[7] - Pr[1], dz = r[11] - Pr[2],
-                        d = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const float dx = r[3] - Pr[0];
+            const float dy = r[7] - Pr[1];
+            const float dz = r[11] - Pr[2];
+            const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (d < 0.8f && (r[0] * r[0] + r[4] * r[4] + r[8] * r[8]) > 0.01f) {
-                np.push_back({d, b, (int)i});  // unused rows are all zero
+                np.push_back({d, b, static_cast<int>(i)});  // unused rows are all zero
             }
         }
     }
     std::sort(np.begin(), np.end(), [](const NP &a, const NP &b) { return a.d < b.d; });
     logf("music: cab parts near the placed spot (%zu within 0.8 m; offsets and box axes in cab axes, m):", np.size());
     for (size_t k = 0; k < np.size() && k < 14; k++) {
-        const float *r = &g_pb[np[k].b].rows[(size_t)np[k].r * 24];
-        float o[3], ax[3][3];
+        const float *r = &g_pb[np[k].b].rows[static_cast<size_t>(np[k].r) * 24];
+        float o[3];
+        float ax[3][3];
         const float t[3] = {r[3] - Pr[0], r[7] - Pr[1], r[11] - Pr[2]};
         for (int i = 0; i < 3; i++) {
             o[i] = Rc[i] * t[0] + Rc[3 + i] * t[1] + Rc[6 + i] * t[2];
@@ -256,8 +273,10 @@ static void musLogNearParts(const float Pr[3], const float Rc[9]) {
 
 // The card in front of the eyes while placing: g_musPlaceD ahead along the view, upright, facing you.
 static void musHeadCard(float X[3], float Rx[9]) {
-    const vrxr::Eye &a = vrxr::eye(0), &b = vrxr::eye(1);
-    float q[4], R[9];
+    const vrxr::Eye &a = vrxr::eye(0);
+    const vrxr::Eye &b = vrxr::eye(1);
+    float q[4];
+    float R[9];
     const float dd = a.q[0] * b.q[0] + a.q[1] * b.q[1] + a.q[2] * b.q[2] + a.q[3] * b.q[3];
     for (int k = 0; k < 4; k++) {
         q[k] = a.q[k] + (dd >= 0 ? b.q[k] : -b.q[k]);
@@ -268,7 +287,8 @@ static void musHeadCard(float X[3], float Rx[9]) {
     for (int i = 0; i < 3; i++) {
         X[i] = 0.5f * (a.p[i] + b.p[i]) + g_musPlaceD * fwd[i];
     }
-    float z[3] = {-fwd[0], -fwd[1], -fwd[2]}, x[3] = {z[2], 0.0f, -z[0]};  // x = up cross z (up = LOCAL y)
+    float const z[3] = {-fwd[0], -fwd[1], -fwd[2]};
+    float x[3] = {z[2], 0.0f, -z[0]};  // x = up cross z (up = LOCAL y)
     float l = std::sqrt(x[0] * x[0] + x[2] * x[2]);
     if (l < 1e-3f) {
         x[0] = R[0];
@@ -280,7 +300,7 @@ static void musHeadCard(float X[3], float Rx[9]) {
         x[i] /= l;
     }
     const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
-    for (int i = 0; i < 3; i++) {
+    for (std::size_t i = 0; i < 3; i++) {
         Rx[i * 3] = x[i];
         Rx[i * 3 + 1] = y[i];
         Rx[i * 3 + 2] = z[i];
@@ -311,7 +331,8 @@ static void musicPlaceStart() {
 
 // Where the card goes this frame. Returns 0 = no special place, 1 = placing (follows the view), 2 = in the cab.
 static int musCardPose(float X[3], float q[4], float &w) {
-    static float lastX[3], lastR[9];
+    static float lastX[3];
+    static float lastR[9];
     static bool haveLast = false;
     const ULONGLONG now = GetTickCount64();
     if (g_musPlaceSlot >= 0) {
@@ -322,25 +343,30 @@ static int musCardPose(float X[3], float q[4], float &w) {
             memcpy(lastX, X, sizeof lastX);
             memcpy(lastR, Rx, sizeof lastR);
             haveLast = true;
-            g_musPlaceSec = (int)((g_musPlaceUntil - now + 999) / 1000);
+            g_musPlaceSec = static_cast<int>((g_musPlaceUntil - now + 999) / 1000);
             w = g_musCabW;
             return 1;
         }
         // time is up: keep the spot, in the cab's axes relative to the game camera
-        const int e = musViewEye(), slot = g_musPlaceSlot;
+        const int e = musViewEye();
+        const int slot = g_musPlaceSlot;
         g_musPlaceSlot = -1;
         g_musPlaceSec = 0;
         if (haveLast && e >= 0 && musCabOk()) {
-            float Pr[3], Rw[9], Rct[9], Rl[9];
+            float Pr[3];
+            float Rw[9];
+            float Rct[9];
+            float Rl[9];
             xrToCamRel(e, lastX, Pr);
             xrRotToWorld(e, lastR, Rw);
-            float Rc[9], Gc[3];
+            float Rc[9];
+            float Gc[3];
             musCab(Rc, Gc);
             m3tr(Rc, Rct);
             (void)slot;
             MusSpot sp;
             sp.W = g_musCabW;
-            for (int i = 0; i < 3; i++) {
+            for (std::size_t i = 0; i < 3; i++) {
                 sp.A[i] = Rct[i * 3] * Pr[0] + Rct[i * 3 + 1] * Pr[1] + Rct[i * 3 + 2] * Pr[2];
             }
             m3mul(Rct, Rw, Rl);
@@ -351,15 +377,15 @@ static int musCardPose(float X[3], float q[4], float &w) {
             if (sp.pts.size() < 18) {
                 logf("music: place in cab: only %zu cab parts seen, nothing saved", sp.pts.size() / 3);
             } else {
-                const bool known = g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size();
+                const bool known = g_musSpotCur >= 0 && g_musSpotCur < static_cast<int>(g_musSpots.size());
                 if (known) {
                     g_musSpots[g_musSpotCur] = sp;
                 } else if (g_musSpots.size() < 32) {
                     g_musSpots.push_back(sp);
-                    g_musSpotCur = (int)g_musSpots.size() - 1;
+                    g_musSpotCur = static_cast<int>(g_musSpots.size()) - 1;
                 } else {
                     g_musSpots.back() = sp;
-                    g_musSpotCur = (int)g_musSpots.size() - 1;
+                    g_musSpotCur = static_cast<int>(g_musSpots.size()) - 1;
                 }
                 g_musMatchNeed = true;
                 logf(
@@ -384,7 +410,8 @@ static int musCardPose(float X[3], float q[4], float &w) {
     if (!musCabOk() || e < 0) {
         return 0;
     }
-    float Rc[9], Gc[3];
+    float Rc[9];
+    float Gc[3];
     musCab(Rc, Gc);
     // Which saved cab this is (by its parts), and the spot as an offset from the cab reference part: then it follows
     // the cab exactly, camera wobble included. Done on getting in, when the reference part changes, and every 2 s while
@@ -398,13 +425,15 @@ static int musCardPose(float X[3], float q[4], float &w) {
         nextTry = now + 2000;
         std::vector<float> cur;
         musCabPoints(Rc, cur);
-        int best = -1, bestN = 0;
+        int best = -1;
+        int bestN = 0;
         float bestT[3] = {0, 0, 0};
-        for (int k = 0; k < (int)g_musSpots.size(); k++) {
+        for (int k = 0; k < static_cast<int>(g_musSpots.size()); k++) {
             float T[3];
             const int n = musAlign(g_musSpots[k].pts, cur, T);
             const int need =
-                (std::max)(6, (int)(0.4f * (float)(std::min)(g_musSpots[k].pts.size(), cur.size()) / 3.0f));
+                (std::max)(6, static_cast<int>(
+                                  0.4f * static_cast<float>((std::min)(g_musSpots[k].pts.size(), cur.size())) / 3.0f));
             if (n >= need && n > bestN) {
                 best = k;
                 bestN = n;
@@ -423,12 +452,15 @@ static int musCardPose(float X[3], float q[4], float &w) {
             }
         }
     }
-    if (g_musCab == 0 || g_musSpotCur < 0 || g_musSpotCur >= (int)g_musSpots.size()) {
+    if (g_musCab == 0 || g_musSpotCur < 0 || g_musSpotCur >= static_cast<int>(g_musSpots.size())) {
         return 0;
     }
     const int slot = g_musSpotCur;
-    float Pr[3], Rl[9], Rw[9], Rx[9];
-    for (int i = 0; i < 3; i++) {
+    float Pr[3];
+    float Rl[9];
+    float Rw[9];
+    float Rx[9];
+    for (std::size_t i = 0; i < 3; i++) {
         Pr[i] = Gc[i] + Rc[i * 3] * Apart[0] + Rc[i * 3 + 1] * Apart[1] + Rc[i * 3 + 2] * Apart[2];
     }
     if (Pr[0] * Pr[0] + Pr[1] * Pr[1] + Pr[2] * Pr[2] > 9.0f * g_xrScale * g_xrScale) {

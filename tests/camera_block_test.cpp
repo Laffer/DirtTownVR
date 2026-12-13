@@ -8,7 +8,8 @@ using namespace dtvr;
 // A scene-constants block the way the game writes it, for a camera turned by yaw and pitch (degrees).
 static std::vector<float> gameBlock(float yawDeg, float pitchDeg) {
     std::vector<float> f(kCamMax / 4, 0.0f);
-    const float y = yawDeg * 3.14159265f / 180.0f, p = pitchDeg * 3.14159265f / 180.0f;
+    const float y = yawDeg * 3.14159265f / 180.0f;
+    const float p = pitchDeg * 3.14159265f / 180.0f;
     const float fwd[3] = {std::sin(y) * std::cos(p), std::sin(p), -std::cos(y) * std::cos(p)};
     const float right[3] = {std::cos(y), 0.0f, std::sin(y)};
     const float back[3] = {-fwd[0], -fwd[1], -fwd[2]};
@@ -45,9 +46,9 @@ TEST(camera_block_sizes) {
 }
 
 TEST(camera_block_recognised_at_any_angle) {
-    for (float yaw = -180.0f; yaw <= 180.0f; yaw += 30.0f) {
-        for (float pitch = -80.0f; pitch <= 80.0f; pitch += 20.0f) {
-            CHECK(isCameraBlock(gameBlock(yaw, pitch).data()));
+    for (int yaw = -180; yaw <= 180; yaw += 30) {
+        for (int pitch = -80; pitch <= 80; pitch += 20) {
+            CHECK(isCameraBlock(gameBlock(static_cast<float>(yaw), static_cast<float>(pitch)).data()));
         }
     }
 }

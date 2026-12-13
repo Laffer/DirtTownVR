@@ -18,7 +18,7 @@ void logf(const char *fmt, ...) {
         return;
     }
     char b[1024];
-    va_list ap;
+    va_list ap = nullptr;
     va_start(ap, fmt);
     vsnprintf(b, sizeof b, fmt, ap);
     va_end(ap);
@@ -29,9 +29,9 @@ std::string u8(const std::wstring &w) {
     if (w.empty()) {
         return std::string();
     }
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s((size_t)n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), &s[0], n, nullptr, nullptr);
     return s;
 }
 
@@ -39,27 +39,27 @@ std::wstring fromBytes(const std::string &s) {  // UTF-8 if valid, else Windows-
     if (s.empty()) {
         return std::wstring();
     }
-    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(), (int)s.size(), nullptr, 0);
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
     UINT cp = CP_UTF8;
     DWORD fl = MB_ERR_INVALID_CHARS;
     if (n <= 0) {
         cp = 1252;
         fl = 0;
-        n = MultiByteToWideChar(cp, 0, s.c_str(), (int)s.size(), nullptr, 0);
+        n = MultiByteToWideChar(cp, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
     }
-    std::wstring w((size_t)(n > 0 ? n : 0), L'\0');
+    std::wstring w(static_cast<size_t>(n > 0 ? n : 0), L'\0');
     if (n > 0) {
-        MultiByteToWideChar(cp, fl, s.c_str(), (int)s.size(), &w[0], n);
+        MultiByteToWideChar(cp, fl, s.c_str(), static_cast<int>(s.size()), &w[0], n);
     }
     return w;
 }
 
 std::wstring trimW(std::wstring s) {
-    while (!s.empty() && iswspace(s.back())) {
+    while (!s.empty() && (iswspace(s.back()) != 0)) {
         s.pop_back();
     }
     size_t i = 0;
-    while (i < s.size() && iswspace(s[i])) {
+    while (i < s.size() && (iswspace(s[i]) != 0)) {
         i++;
     }
     return s.substr(i);
@@ -67,14 +67,14 @@ std::wstring trimW(std::wstring s) {
 
 std::string lowerA(std::string s) {
     for (char &c : s) {
-        c = (char)tolower((unsigned char)c);
+        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
     }
     return s;
 }
 
 std::wstring lowerW(std::wstring s) {
     for (wchar_t &c : s) {
-        c = (wchar_t)towlower(c);
+        c = static_cast<wchar_t>(towlower(c));
     }
     return s;
 }
@@ -98,7 +98,7 @@ static void push(CmdType t, int v = 0, const std::wstring &s = std::wstring()) {
         return;
     }
     {
-        std::lock_guard<std::mutex> l(g_mx);
+        std::lock_guard<std::mutex> const l(g_mx);
         // these must not wait for a radio read that is blocked on the network
         if (g_curRadio && (t == C_NEXT || t == C_PREV || t == C_SOURCE || t == C_PAUSE || t == C_QUIT ||
                            (t == C_TOGGLE && g_info.state != ST_PAUSED && g_info.state != ST_STOPPED))) {
@@ -118,7 +118,7 @@ void start(const std::wstring &folder, const std::wstring &stations, int source,
         !LoadLibraryW(L"xaudio2_9.dll")) {  // delay-loaded: check before the first call
         logf(
             "music: Media Foundation / XAudio2 not found (Windows N edition without the Media Feature Pack?), the player is off");
-        std::lock_guard<std::mutex> l(g_mx);
+        std::lock_guard<std::mutex> const l(g_mx);
         g_info.started = true;
         g_info.state = ST_ERROR;
         g_info.error = L"Windows Media Feature Pack is not installed";
@@ -136,7 +136,7 @@ void start(const std::wstring &folder, const std::wstring &stations, int source,
     p.station = lastStation;
     p.wantPlay = autoplay;
     {
-        std::lock_guard<std::mutex> l(g_mx);
+        std::lock_guard<std::mutex> const l(g_mx);
         g_info.started = true;
         g_info.source = p.source;
         g_info.volume = p.volume;
@@ -182,7 +182,7 @@ void setSource(int src) {
 void setVolume(int pct) {
     pct = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
     {
-        std::lock_guard<std::mutex> l(g_mx);
+        std::lock_guard<std::mutex> const l(g_mx);
         g_info.volume = pct;
     }
     push(C_VOLUME, pct);
@@ -190,7 +190,7 @@ void setVolume(int pct) {
 
 void setShuffle(bool on) {
     {
-        std::lock_guard<std::mutex> l(g_mx);
+        std::lock_guard<std::mutex> const l(g_mx);
         g_info.shuffle = on;
     }
     push(C_SHUFFLE, on ? 1 : 0);
@@ -205,7 +205,7 @@ void reloadStations() {
 }
 
 Info info() {
-    std::lock_guard<std::mutex> l(g_mx);
+    std::lock_guard<std::mutex> const l(g_mx);
     return g_info;
 }
 

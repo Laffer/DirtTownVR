@@ -7,7 +7,7 @@ static int dgElevation(HANDLE proc, bool *denied) {
         *denied = false;
     }
     HANDLE tok = nullptr;
-    if (!OpenProcessToken(proc, TOKEN_QUERY, &tok)) {
+    if (OpenProcessToken(proc, TOKEN_QUERY, &tok) == 0) {
         if (denied && GetLastError() == ERROR_ACCESS_DENIED) {
             *denied = true;
         }
@@ -15,7 +15,8 @@ static int dgElevation(HANDLE proc, bool *denied) {
     }
     TOKEN_ELEVATION te{};
     DWORD n = 0;
-    const int r = GetTokenInformation(tok, TokenElevation, &te, sizeof te, &n) ? (te.TokenIsElevated ? 1 : 0) : -1;
+    const int r =
+        (GetTokenInformation(tok, TokenElevation, &te, sizeof te, &n) != 0) ? ((te.TokenIsElevated != 0u) ? 1 : 0) : -1;
     CloseHandle(tok);
     return r;
 }
@@ -45,7 +46,7 @@ static void logCompat() {
         any = true;
         std::wstring v(val);
         for (auto &c : v) {
-            c = (wchar_t)towupper(c);
+            c = static_cast<wchar_t>(towupper(c));
         }
         char vv[512];
         WideCharToMultiByte(CP_UTF8, 0, val, -1, vv, sizeof vv, nullptr, nullptr);
@@ -78,7 +79,7 @@ static void logElevation(const char *when) {
     PROCESSENTRY32W pe;
     pe.dwSize = sizeof pe;
     bool seen[8] = {false, false, false, false, false, false, false, false};
-    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+    for (BOOL ok = Process32FirstW(snap, &pe); ok != 0; ok = Process32NextW(snap, &pe)) {
         for (int i = 0; i < 8; i++) {
             char nm[64];
             WideCharToMultiByte(CP_UTF8, 0, pe.szExeFile, -1, nm, sizeof nm, nullptr, nullptr);
@@ -98,7 +99,7 @@ static void logElevation(const char *when) {
             if (el < 0 && denied && me == 0) {
                 el = 1;  // a normal process cannot open an elevated one
             }
-            logf("  %s (pid %lu): %s", names[i], (unsigned long)pe.th32ProcessID,
+            logf("  %s (pid %lu): %s", names[i], static_cast<unsigned long>(pe.th32ProcessID),
                  el == 1 ? "ADMINISTRATOR" : (el == 0 ? "normal" : "unknown"));
             others[el == 1 ? 1 : (el == 0 ? 0 : 2)]++;
         }

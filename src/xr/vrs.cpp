@@ -19,13 +19,13 @@ int vrsSupport(int *tileW, int *tileH, int *additionalRates) {
         return 0;
     }
     if (tileW) {
-        *tileW = (int)o.tile;
+        *tileW = static_cast<int>(o.tile);
     }
     if (tileH) {
-        *tileH = (int)o.tile;
+        *tileH = static_cast<int>(o.tile);
     }
     if (additionalRates) {
-        *additionalRates = o.additional ? 1 : 0;
+        *additionalRates = (o.additional != 0) ? 1 : 0;
     }
     return o.tier;
 }
@@ -114,7 +114,8 @@ static bool vrsUpload(VrsEye &E, const std::vector<uint8_t> &px, bool first) {
         WaitForSingleObject(g_vrsEv, 2000);
     }
     for (UINT y = 0; y < E.ih; y++) {
-        memcpy(sl.map + E.fp.Offset + (size_t)y * E.fp.Footprint.RowPitch, &px[(size_t)y * E.iw], E.iw);
+        memcpy(sl.map + E.fp.Offset + static_cast<size_t>(y) * E.fp.Footprint.RowPitch,
+               &px[static_cast<size_t>(y) * E.iw], E.iw);
     }
     if (FAILED(sl.al->Reset()) || FAILED(sl.cl->Reset(sl.al, nullptr))) {
         return false;
@@ -124,11 +125,12 @@ static bool vrsUpload(VrsEye &E, const std::vector<uint8_t> &px, bool first) {
     b.Transition.pResource = E.img;
     b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     if (!first) {
-        b.Transition.StateBefore = (D3D12_RESOURCE_STATES)0x1000000;  // SHADING_RATE_SOURCE
+        b.Transition.StateBefore = static_cast<D3D12_RESOURCE_STATES>(0x1000000);  // SHADING_RATE_SOURCE
         b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
         sl.cl->ResourceBarrier(1, &b);
     }
-    D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+    D3D12_TEXTURE_COPY_LOCATION dst{};
+    D3D12_TEXTURE_COPY_LOCATION src{};
     dst.pResource = E.img;
     dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     src.pResource = sl.up;
@@ -136,12 +138,12 @@ static bool vrsUpload(VrsEye &E, const std::vector<uint8_t> &px, bool first) {
     src.PlacedFootprint = E.fp;
     sl.cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-    b.Transition.StateAfter = (D3D12_RESOURCE_STATES)0x1000000;
+    b.Transition.StateAfter = static_cast<D3D12_RESOURCE_STATES>(0x1000000);
     sl.cl->ResourceBarrier(1, &b);
     if (FAILED(sl.cl->Close())) {
         return false;
     }
-    ID3D12CommandList *lists[1] = {sl.cl};
+    ID3D12CommandList *const lists[1] = {sl.cl};
     g_queue->ExecuteCommandLists(1, lists);
     sl.fv = ++g_vrsFv;
     g_queue->Signal(g_vrsFence, sl.fv);
@@ -154,18 +156,24 @@ static bool vrsUpload(VrsEye &E, const std::vector<uint8_t> &px, bool first) {
 
 void *vrsBuild(int eye, const VrsParams &p) {
     VrsEye &E = g_vrsEye[eye & 1];
-    int tw = 0, th = 0, add = 0;
+    int tw = 0;
+    int th = 0;
+    int add = 0;
     if (!g_dev || !g_queue || vrsSupport(&tw, &th, &add) < 2 || tw <= 0 || th <= 0 || p.w == 0 || p.h == 0) {
         return nullptr;
     }
-    const UINT iw = (p.w + tw - 1) / tw, ih = (p.h + th - 1) / th;
-    std::vector<uint8_t> px((size_t)iw * ih);
+    const UINT iw = (p.w + tw - 1) / tw;
+    const UINT ih = (p.h + th - 1) / th;
+    std::vector<uint8_t> px(static_cast<size_t>(iw) * ih);
     for (UINT ty = 0; ty < ih; ty++) {
         for (UINT tx = 0; tx < iw; tx++) {
-            const float nx = (((tx + 0.5f) * tw) / (float)p.w - p.cx) * 2.0f,
-                        ny = (((ty + 0.5f) * th) / (float)p.h - p.cy) * 2.0f;
+            const float nx =
+                (((static_cast<float>(tx) + 0.5f) * static_cast<float>(tw)) / static_cast<float>(p.w) - p.cx) * 2.0f;
+            const float ny =
+                (((static_cast<float>(ty) + 0.5f) * static_cast<float>(th)) / static_cast<float>(p.h) - p.cy) * 2.0f;
             const float r = sqrtf(nx * nx + ny * ny);
-            px[(size_t)ty * iw + tx] = (uint8_t)(r < p.inner ? 0 : (r < p.outer ? p.midRate : p.outRate));
+            px[static_cast<size_t>(ty) * iw + tx] =
+                static_cast<uint8_t>(r < p.inner ? 0 : (r < p.outer ? p.midRate : p.outRate));
         }
     }
     if (!g_vrsFence) {
@@ -189,8 +197,7 @@ void *vrsBuild(int eye, const VrsParams &p) {
         rd.Format = DXGI_FORMAT_R8_UINT;
         rd.SampleDesc.Count = 1;
         rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-        D3D12_HEAP_PROPERTIES hp{};
-        hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_HEAP_PROPERTIES const hp{D3D12_HEAP_TYPE_DEFAULT};
         if (FAILED(g_dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST,
                                                   nullptr, IID_PPV_ARGS(&E.img)))) {
             logf("VRS: could not create the %ux%u shading-rate image", iw, ih);
@@ -210,17 +217,16 @@ void *vrsBuild(int eye, const VrsParams &p) {
         bd.MipLevels = 1;
         bd.SampleDesc.Count = 1;
         bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        D3D12_HEAP_PROPERTIES up{};
-        up.Type = D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_HEAP_PROPERTIES const up{D3D12_HEAP_TYPE_UPLOAD};
         bool ok = true;
         for (auto &sl : E.slot) {
             ok = ok &&
                  SUCCEEDED(g_dev->CreateCommittedResource(
                      &up, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&sl.up)));
-            D3D12_RANGE none{0, 0};
+            D3D12_RANGE const none{0, 0};
             void *m = nullptr;
-            ok = ok && sl.up && SUCCEEDED(sl.up->Map(0, &none, &m));
-            sl.map = (uint8_t *)m;
+            ok = ok && (sl.up != nullptr) && SUCCEEDED(sl.up->Map(0, &none, &m));
+            sl.map = static_cast<uint8_t *>(m);
             ok = ok && SUCCEEDED(g_dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&sl.al))) &&
                  SUCCEEDED(
                      g_dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, sl.al, nullptr, IID_PPV_ARGS(&sl.cl)));

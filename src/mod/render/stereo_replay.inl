@@ -59,14 +59,14 @@ static SDL_GPUTexture *cloneOf(SDL_GPUTexture *t, bool create) {
     if (!t) {
         return t;
     }
-    auto it = g_clone.find(t);
+    auto const it = g_clone.find(t);
     if (it != g_clone.end()) {
         return it->second;
     }
     if (!create || !g_device) {
         return t;
     }
-    auto ci = g_texCI.find(t);
+    auto const ci = g_texCI.find(t);
     if (ci == g_texCI.end()) {
         return t;
     }
@@ -79,8 +79,8 @@ static SDL_GPUTexture *cloneOf(SDL_GPUTexture *t, bool create) {
     }
     g_clone[t] = c;
     if (g_cloneLogged++ < 40) {
-        logf("right-eye twin of %p -> %p (%ux%u fmt=%d)", (void *)t, (void *)c, info.width, info.height,
-             (int)info.format);
+        logf("right-eye twin of %p -> %p (%ux%u fmt=%d)", reinterpret_cast<void *>(t), reinterpret_cast<void *>(c),
+             info.width, info.height, static_cast<int>(info.format));
     }
     return c;
 }
@@ -94,19 +94,20 @@ static RecOp &recOp(RecPass &rp, uint8_t op) {
 }
 
 static uint32_t arenaPut(RecPass &rp, const void *p, size_t n) {
-    const uint32_t off = (uint32_t)rp.arena.size();
-    if (p && n) {
-        rp.arena.insert(rp.arena.end(), (const unsigned char *)p, (const unsigned char *)p + n);
+    const uint32_t off = static_cast<uint32_t>(rp.arena.size());
+    if (p && (n != 0u)) {
+        rp.arena.insert(rp.arena.end(), static_cast<const unsigned char *>(p),
+                        static_cast<const unsigned char *>(p) + n);
     }
     return off;
 }
 
 static RecPass *recFor(void *pass) {  // lock held
-    if (pass == g_recPassPtr && g_recIdx >= 0 && g_recIdx < (int)g_replay.size()) {
+    if (pass == g_recPassPtr && g_recIdx >= 0 && g_recIdx < static_cast<int>(g_replay.size())) {
         return &g_replay[g_recIdx];
     }
-    auto it = g_recByPass.find(pass);
-    if (it == g_recByPass.end() || it->second >= (int)g_replay.size()) {
+    auto const it = g_recByPass.find(pass);
+    if (it == g_recByPass.end() || it->second >= static_cast<int>(g_replay.size())) {
         return nullptr;
     }
     g_recPassPtr = pass;
@@ -118,7 +119,7 @@ static void recArr(void *pass, uint8_t op, Uint32 first, const void *data, Uint3
     if (!g_dual || n > 16) {
         return;
     }
-    Lock l;
+    Lock const l;
     RecPass *rp = recFor(pass);
     if (!rp) {
         return;
@@ -134,10 +135,11 @@ static void recPush(void *cmd, int stage, Uint32 slot, const void *data, Uint32 
         return;
     }
     CmdState &cs = g_cmd[cmd];
-    cs.last[stage][slot].assign((const unsigned char *)data, (const unsigned char *)data + len);
-    if (cs.recIdx >= 0 && cs.recIdx < (int)g_replay.size()) {
+    cs.last[stage][slot].assign(static_cast<const unsigned char *>(data),
+                                static_cast<const unsigned char *>(data) + len);
+    if (cs.recIdx >= 0 && cs.recIdx < static_cast<int>(g_replay.size())) {
         RecPass &rp = g_replay[cs.recIdx];
-        RecOp &o = recOp(rp, stage ? OP_PUSH_F : OP_PUSH_V);
+        RecOp &o = recOp(rp, (stage != 0) ? OP_PUSH_F : OP_PUSH_V);
         o.a = slot;
         o.n = len;
         o.off = arenaPut(rp, data, len);
@@ -197,14 +199,15 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
     }
     SDL_GPURenderPass *p = g_real.SDL_BeginGPURenderPass(cmd, ct, rp.ncol, rp.hasDepth ? &ds : nullptr);
     g_replayWater = false;
-    const bool vrsOn = p && rp.hasDepth && vrsActive() && vrxr::vrsImage(1) && g_vrsSet(cmd, vrxr::vrsImage(1)) != 0;
+    const bool vrsOn = (p != nullptr) && rp.hasDepth && vrsActive() && (vrxr::vrsImage(1) != nullptr) &&
+                       g_vrsSet(cmd, vrxr::vrsImage(1)) != 0;
     if (p) {
         for (const RecOp &o : rp.ops) {
             const unsigned char *d = rp.arena.data() + o.off;
             switch (o.op) {
                 case OP_PIPE: {
-                    g_real.SDL_BindGPUGraphicsPipeline(p, (SDL_GPUGraphicsPipeline *)o.p);
-                    const bool w = g_waterPipe.count((SDL_GPUGraphicsPipeline *)o.p) != 0;
+                    g_real.SDL_BindGPUGraphicsPipeline(p, static_cast<SDL_GPUGraphicsPipeline *>(o.p));
+                    const bool w = g_waterPipe.count(static_cast<SDL_GPUGraphicsPipeline *>(o.p)) != 0;
                     const std::vector<float> &fc = g_fragCam[1];
                     if (!fc.empty() && (w || g_replayWater)) {
                         float wb[kCamMax / 4];
@@ -213,7 +216,8 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
                         } else {
                             memcpy(wb, fc.data(), fc.size() * sizeof(float));
                         }
-                        g_real.SDL_PushGPUFragmentUniformData(cmd, 0, wb, (Uint32)(fc.size() * sizeof(float)));
+                        g_real.SDL_PushGPUFragmentUniformData(cmd, 0, wb,
+                                                              static_cast<Uint32>(fc.size() * sizeof(float)));
                     }
                     g_replayWater = w;
                     break;
@@ -237,24 +241,24 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
                     break;
                 }
                 case OP_STENCIL:
-                    g_real.SDL_SetGPUStencilReference(p, (Uint8)o.a);
+                    g_real.SDL_SetGPUStencilReference(p, static_cast<Uint8>(o.a));
                     break;
                 case OP_VBUF: {
                     SDL_GPUBufferBinding v[16];
-                    memcpy(v, d, o.n * sizeof v[0]);
+                    memcpy(static_cast<void *>(v), d, o.n * sizeof v[0]);
                     g_real.SDL_BindGPUVertexBuffers(p, o.a, v, o.n);
                     break;
                 }
                 case OP_IBUF: {
                     SDL_GPUBufferBinding v;
                     memcpy(&v, d, sizeof v);
-                    g_real.SDL_BindGPUIndexBuffer(p, &v, (SDL_GPUIndexElementSize)o.a);
+                    g_real.SDL_BindGPUIndexBuffer(p, &v, static_cast<SDL_GPUIndexElementSize>(o.a));
                     break;
                 }
                 case OP_SAMP_V:
                 case OP_SAMP_F: {
                     SDL_GPUTextureSamplerBinding v[16];
-                    memcpy(v, d, o.n * sizeof v[0]);
+                    memcpy(static_cast<void *>(v), d, o.n * sizeof v[0]);
                     for (uint32_t i = 0; i < o.n; i++) {
                         v[i].texture = cloneOf(v[i].texture, false);
                     }
@@ -268,7 +272,7 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
                 case OP_STEX_V:
                 case OP_STEX_F: {
                     SDL_GPUTexture *v[16];
-                    memcpy(v, d, o.n * sizeof v[0]);
+                    memcpy(static_cast<void *>(v), d, o.n * sizeof v[0]);
                     for (uint32_t i = 0; i < o.n; i++) {
                         v[i] = cloneOf(v[i], false);
                     }
@@ -281,13 +285,13 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
                 }
                 case OP_SBUF_V: {
                     SDL_GPUBuffer *v[16];
-                    memcpy(v, d, o.n * sizeof v[0]);
+                    memcpy(static_cast<void *>(v), d, o.n * sizeof v[0]);
                     g_real.SDL_BindGPUVertexStorageBuffers(p, o.a, v, o.n);
                     break;
                 }
                 case OP_SBUF_F: {
                     SDL_GPUBuffer *v[16];
-                    memcpy(v, d, o.n * sizeof v[0]);
+                    memcpy(static_cast<void *>(v), d, o.n * sizeof v[0]);
                     g_real.SDL_BindGPUFragmentStorageBuffers(p, o.a, v, o.n);
                     break;
                 }
@@ -295,13 +299,13 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
                     g_real.SDL_DrawGPUPrimitives(p, o.a, o.b, o.c, o.d);
                     break;
                 case OP_DRAWI:
-                    g_real.SDL_DrawGPUIndexedPrimitives(p, o.a, o.b, o.c, (Sint32)o.d, o.e);
+                    g_real.SDL_DrawGPUIndexedPrimitives(p, o.a, o.b, o.c, static_cast<Sint32>(o.d), o.e);
                     break;
                 case OP_DRAWIND:
-                    g_real.SDL_DrawGPUPrimitivesIndirect(p, (SDL_GPUBuffer *)o.p, o.a, o.b);
+                    g_real.SDL_DrawGPUPrimitivesIndirect(p, static_cast<SDL_GPUBuffer *>(o.p), o.a, o.b);
                     break;
                 case OP_DRAWIIND:
-                    g_real.SDL_DrawGPUIndexedPrimitivesIndirect(p, (SDL_GPUBuffer *)o.p, o.a, o.b);
+                    g_real.SDL_DrawGPUIndexedPrimitivesIndirect(p, static_cast<SDL_GPUBuffer *>(o.p), o.a, o.b);
                     break;
                 case OP_PUSH_V:
                 case OP_PUSH_F:
@@ -316,7 +320,7 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
             g_vrsSet(cmd, nullptr);
         }
         g_statPasses++;
-        g_statOps += (unsigned)rp.ops.size();
+        g_statOps += static_cast<unsigned>(rp.ops.size());
     }
 
     // Leave the command buffer's uniform state and our matrices exactly as the left eye's stream expects them.
@@ -324,7 +328,7 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
     memcpy(g_Mnew, savedMnew, sizeof g_Mnew);
     g_haveM = savedHave;
     g_replayWater = false;
-    auto cs = g_cmd.find(cmd);
+    auto const cs = g_cmd.find(cmd);
     if (cs != g_cmd.end()) {
         cs->second.waterOn = false;  // slot data below is the plain block again
     }
@@ -337,23 +341,24 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
                 }
                 float buf[kCamMax / 4];
                 const void *use = last.data();
-                if (isCamLen((Uint32)last.size()) || last.size() == 240 || (last.size() == 80 && st == 0)) {
+                if (isCamLen(static_cast<Uint32>(last.size())) || last.size() == 240 ||
+                    (last.size() == 80 && st == 0)) {
                     memcpy(buf, last.data(), last.size());
                     const bool ok =
-                        isCamLen((Uint32)last.size())
+                        isCamLen(static_cast<Uint32>(last.size()))
                             ? patchCameraBlockXR(buf, 0, !rp.hasDepth)
                             : (last.size() == 80 ? patchPartBlockXR(buf) : (g_haveM && patchDrawBlockXR(buf)));
                     if (ok) {
                         use = buf;
                     }
                 }
-                if (use == buf && st == 1 && sl == 0 && isCamLen((Uint32)last.size())) {
-                    fragCamStore(0, buf, (Uint32)last.size());
+                if (use == buf && st == 1 && sl == 0 && isCamLen(static_cast<Uint32>(last.size()))) {
+                    fragCamStore(0, buf, static_cast<Uint32>(last.size()));
                 }
                 if (st == 0) {
-                    g_real.SDL_PushGPUVertexUniformData(cmd, sl, use, (Uint32)last.size());
+                    g_real.SDL_PushGPUVertexUniformData(cmd, sl, use, static_cast<Uint32>(last.size()));
                 } else {
-                    g_real.SDL_PushGPUFragmentUniformData(cmd, sl, use, (Uint32)last.size());
+                    g_real.SDL_PushGPUFragmentUniformData(cmd, sl, use, static_cast<Uint32>(last.size()));
                 }
             }
         }
@@ -369,8 +374,8 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
 // Called with the lock held. Finds the player's character (skinned draw nearest to where the chase camera looks, then
 // tracked in world space) and hides it in the colour passes.
 static void fpOnSkinned(SDL_GPUCommandBuffer *cmd) {
-    auto it = g_cmd.find(cmd);
-    if (it == g_cmd.end() || it->second.curPass < 0 || it->second.curPass >= (int)g_passes.size()) {
+    auto const it = g_cmd.find(cmd);
+    if (it == g_cmd.end() || it->second.curPass < 0 || it->second.curPass >= static_cast<int>(g_passes.size())) {
         return;
     }
     const PassRec &pass = g_passes[it->second.curPass];
@@ -441,8 +446,9 @@ static void fpCommit() {
         }
     }
     if (g_fpOn && (g_frame % 120) == 0) {
-        logf("  fp detect: have=%d world=(%.2f %.2f %.2f) along=%.2f lat=%.2f skinned draws seen=%u", (int)g_fpHave,
-             g_fpWorld[0], g_fpWorld[1], g_fpWorld[2], g_fpCandAlong, g_fpCandLat, g_fpCandN);
+        logf("  fp detect: have=%d world=(%.2f %.2f %.2f) along=%.2f lat=%.2f skinned draws seen=%u",
+             static_cast<int>(g_fpHave), g_fpWorld[0], g_fpWorld[1], g_fpWorld[2], g_fpCandAlong, g_fpCandLat,
+             g_fpCandN);
     }
     g_fpCandOk = false;
     g_fpCandScore = 1e9f;
@@ -453,14 +459,14 @@ static const void *maybePatch(SDL_GPUCommandBuffer *cmd, const void *data, Uint3
                               Uint32 slot = 99) {
     if (observeOnly()) {  // flat edition / flat mode: read the camera, part and draw blocks as in VR (vehicle, cab
                           // parts), hand the game its own data
-        if (!data || stage != 0 && !isCamLen(len)) {
+        if (!data || (stage != 0 && !isCamLen(len))) {
             return data;
         }
         if (!isCamLen(len) && len != 240 && len != 80) {
             return data;
         }
-        auto it = g_cmd.find(cmd);
-        if (it == g_cmd.end() || it->second.curPass < 0 || it->second.curPass >= (int)g_passes.size()) {
+        auto const it = g_cmd.find(cmd);
+        if (it == g_cmd.end() || it->second.curPass < 0 || it->second.curPass >= static_cast<int>(g_passes.size())) {
             return data;
         }
         const PassRec &pass = g_passes[it->second.curPass];
@@ -494,8 +500,8 @@ static const void *maybePatch(SDL_GPUCommandBuffer *cmd, const void *data, Uint3
     if (!g_stereo || !data || !g_eyeTex[0] || (!isCamLen(len) && len != 240 && !(len == 80 && stage == 0))) {
         return data;
     }
-    auto it = g_cmd.find(cmd);
-    if (it == g_cmd.end() || it->second.curPass < 0 || it->second.curPass >= (int)g_passes.size()) {
+    auto const it = g_cmd.find(cmd);
+    if (it == g_cmd.end() || it->second.curPass < 0 || it->second.curPass >= static_cast<int>(g_passes.size())) {
         return data;
     }
     const PassRec &pass = g_passes[it->second.curPass];
@@ -540,7 +546,8 @@ static const void *maybePatch(SDL_GPUCommandBuffer *cmd, const void *data, Uint3
         g_fail240[stage]++;
         if (traceOn() && g_failDumps < 12) {  // show what the blocks that do NOT look like M*Model contain
             g_failDumps++;
-            tracef("  UNPATCHED 240-byte block (%s, pass %d, scene-sized pass):", stage ? "FRAG" : "VERT", pass.index);
+            tracef("  UNPATCHED 240-byte block (%s, pass %d, scene-sized pass):", (stage != 0) ? "FRAG" : "VERT",
+                   pass.index);
             dumpRaw(data, len);
         }
         return data;
@@ -554,7 +561,7 @@ static Uint32 scaledDim(Uint32 v) {
     if (g_scaleApplied == 100 || v == 0) {
         return v;
     }
-    Uint32 r = (Uint32)std::lround((double)v * (double)g_scaleApplied / 100.0);
+    Uint32 r = static_cast<Uint32>(std::lround(static_cast<double>(v) * static_cast<double>(g_scaleApplied) / 100.0));
     r &= ~1u;
     return r < 64 ? 64 : r;
 }
@@ -573,9 +580,9 @@ static void compositeSBS(SDL_GPUCommandBuffer *cmd) {
         bi.source.texture = g_eyeTex[g_eye];
         bi.source.w = g_swapW;
         bi.source.h = g_swapH;
-        bi.destination.texture = (SDL_GPUTexture *)g_swapTex;
-        bi.destination.w = g_realSwapW ? g_realSwapW : g_swapW;
-        bi.destination.h = g_realSwapH ? g_realSwapH : g_swapH;
+        bi.destination.texture = static_cast<SDL_GPUTexture *>(g_swapTex);
+        bi.destination.w = (g_realSwapW != 0u) ? g_realSwapW : g_swapW;
+        bi.destination.h = (g_realSwapH != 0u) ? g_realSwapH : g_swapH;
         bi.load_op = SDL_GPU_LOADOP_DONT_CARE;
         bi.flip_mode = SDL_FLIP_NONE;
         bi.filter = SDL_GPU_FILTER_LINEAR;
@@ -588,8 +595,9 @@ static void compositeSBS(SDL_GPUCommandBuffer *cmd) {
         bi.source.texture = g_eyeTex[e];
         bi.source.w = g_swapW;
         bi.source.h = g_swapH;
-        bi.destination.texture = (SDL_GPUTexture *)g_swapTex;
-        const Uint32 dw = g_realSwapW ? g_realSwapW : g_swapW, dh = g_realSwapH ? g_realSwapH : g_swapH;
+        bi.destination.texture = static_cast<SDL_GPUTexture *>(g_swapTex);
+        const Uint32 dw = g_realSwapW ? g_realSwapW : g_swapW;
+        const Uint32 dh = g_realSwapH ? g_realSwapH : g_swapH;
         bi.destination.x = e * (dw / 2);
         bi.destination.w = dw / 2;
         bi.destination.h = dh;

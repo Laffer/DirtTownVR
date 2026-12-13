@@ -9,7 +9,7 @@ The repository builds four things. Each part has its own folder under `src`, and
 libraries linked into the mod:
 
 | Output | Source | What it is |
-|---|---|---|
+| --- | --- | --- |
 | `mod\vrprobe.dll` | `src/mod`, `src/xr`, `src/music` | The mod. The game loads it in place of SDL. |
 | `mod\SDL3_real.dll` | SDL 3.4.0 (fetched), plus a small patch from `CMakeLists.txt` | The real SDL, which the mod forwards to. |
 | `DirtTown vr launcher.exe` | `src/launcher` | The installer and launcher for VR. |
@@ -20,9 +20,9 @@ libraries linked into the mod:
 
 ## How the mod gets into the game
 
-`dirttown.exe` links SDL3 statically, with SDL's *dynamic API* left on. When the environment variable
-`SDL3_DYNAMIC_API` names a DLL, SDL calls that DLL's `SDL_DYNAPI_entry` to fill the game's table of SDL functions. The
-launcher sets the variable and starts the game. Nothing is injected and no game file is changed.
+`dirttown.exe` links SDL3 statically, with SDL's *dynamic API* left on. When the environment variable `SDL3_DYNAMIC_API`
+names a DLL, SDL calls that DLL's `SDL_DYNAPI_entry` to fill the game's table of SDL functions. The launcher sets the
+variable and starts the game. Nothing is injected and no game file is changed.
 
 `SDL_DYNAPI_entry` (end of `src/mod/vrprobe.cpp`):
 
@@ -48,12 +48,12 @@ The game renders with SDL_GPU on Direct3D 12. The mod follows its calls:
    can be shown as a floating panel.
 3. **Uniform pushes** (`H_SDL_PushGPUVertexUniformData` / `Fragment`, then `maybePatch`). The game's scene-constants
    block (1744 bytes in the demo, 2128 in the full game) is recognised by its layout (`isCameraBlock`).
-   `patchCameraBlockXR` then rebuilds its view and projection from the headset pose. The same function applies the
-   head coupling, the cockpit position and rotation lock, first person, and the level view. Per-draw blocks are patched
-   to match (`patchDrawBlockXR`, `patchPartBlockXR`).
-4. **Both eyes every frame** (the "record / replay" section). Scene-sized passes are recorded: every state and draw call,
-   deep-copied. At submit they are replayed into the other eye's texture with that eye's camera block (`replayOne`).
-   With this off, the eyes alternate between frames.
+   `patchCameraBlockXR` then rebuilds its view and projection from the headset pose. The same function applies the head
+   coupling, the cockpit position and rotation lock, first person, and the level view. Per-draw blocks are patched to
+   match (`patchDrawBlockXR`, `patchPartBlockXR`).
+4. **Both eyes every frame** (the "record / replay" section). Scene-sized passes are recorded: every state and draw
+   call, deep-copied. At submit they are replayed into the other eye's texture with that eye's camera block
+   (`replayOne`). With this off, the eyes alternate between frames.
 5. **Submit** (`H_SDL_SubmitGPUCommandBuffer`, then `onFrameSubmitted`). When the swapchain command buffer is submitted,
    `xrFrameEnd` sends both eye images and all layers to the headset (`vrxr::endFrame`). Then `endFrame` does the
    per-frame bookkeeping and `xrFrameStart` waits for the headset's next frame (`vrxr::beginFrame`). It also reads the
@@ -65,13 +65,13 @@ The headset therefore paces the game. `xrWaitFrame` blocks inside the game's sub
 ### Camera and coordinate conventions
 
 - OpenXR LOCAL space: x right, y up, -z forward, metres. `vrxr::Eye` holds each eye's pose and FOV tangents.
-- `g_qref` / `g_pref`: the recentred head reference. `XrEyeData::Q` / `ev`: each eye's rotation and position relative
-  to it (`ev` scaled by world scale).
+- `g_qref` / `g_pref`: the recentred head reference. `XrEyeData::Q` / `ev`: each eye's rotation and position relative to
+  it (`ev` scaled by world scale).
 - Rendering uses a symmetric frustum per eye (`tanH` / `tanV`, the larger tangent of each side). With "Match headset
   projection" on (`match_headset_fov`), it uses the runtime's asymmetric tangents instead (`frustumParams`).
-- The game culls with its own camera. The *head-coupled camera* (`coupleStep`) feeds small mouse movements into the
-  game (`H_SDL_GetRelativeMouseState`, `H_SDL_PollEvent`) so the game camera follows the head and culls what you see.
-  That injected turn is then removed again from the view.
+- The game culls with its own camera. The *head-coupled camera* (`coupleStep`) feeds small mouse movements into the game
+  (`H_SDL_GetRelativeMouseState`, `H_SDL_PollEvent`) so the game camera follows the head and culls what you see. That
+  injected turn is then removed again from the view.
 - Matrices in the mod are row-major 3x3 (`m3mul`, `m3tr`). Quaternions are x, y, z, w.
 
 ### Cockpit lock ("lab" code)
@@ -79,13 +79,13 @@ The headset therefore paces the game. `xrWaitFrame` blocks inside the game's sub
 The game draws vehicle parts as rigid instances. `labSample`, `partFeed` and `labFrame` find the rigid draws near the
 camera, group the ones that move together (`CabMember`, the "cab"), and solve the cab's pose every frame
 (`cabNowSolve`). The cockpit position lock pins the eye to the cab. The rotation lock takes the view rotation from the
-cab. The level view (`cab_level_view`) keeps only the game camera's heading and levels the view against the cab's own
-up axis, so the view still tilts with the vehicle.
+cab. The level view (`cab_level_view`) keeps only the game camera's heading and levels the view against the cab's own up
+axis, so the view still tilts with the vehicle.
 
 ## Threads
 
 | Thread | Started in | Does |
-|---|---|---|
+| --- | --- | --- |
 | Game thread | the game | All SDL hooks, the camera patching, and the OpenXR frame calls. Most of the mod's state is guarded by one `SRWLOCK` (`Lock`). |
 | `simThread` | `SDL_DYNAPI_entry` | Sends SimHub UDP packets at about 100 Hz from `SimShared`. |
 | `ffbThread` | `SDL_DYNAPI_entry` | Runs the force-feedback effects on the wheel and joystick (SDL haptic). |
@@ -99,13 +99,13 @@ up axis, so the view still tilts with the vehicle.
 ### `src/mod`: the mod
 
 `vrprobe.cpp` is the only file compiled for the mod. It holds the includes and `SDL_DYNAPI_entry`, and includes the
-section files below in this order, as one translation unit. The sections share about 560 file-level `g_*` variables
-and many helpers declared in earlier sections, so a section file only compiles in its place in that list (an IDE
-opening one on its own will report errors). Turning sections into separately compiled modules with their own
-interfaces is the next step of the cleanup.
+section files below in this order, as one translation unit. The sections share about 560 file-level `g_*` variables and
+many helpers declared in earlier sections, so a section file only compiles in its place in that list (an IDE opening one
+on its own will report errors). Turning sections into separately compiled modules with their own interfaces is the next
+step of the cleanup.
 
 | Folder | Files (`.inl`) | What |
-|---|---|---|
+| --- | --- | --- |
 | `core/` | `jump_table`, `log`, `frame_state` | the SDL function table (`g_real`), the lock and log, per-frame pass state |
 | `core/` | `settings_state`, `settings_io` | every setting and feature's state; `vrprobe.ini` read and write |
 | `core/` | `frame_end`, `frame_flow` | vehicle detection from the HUD, `endFrame`; flat mode, `onFrameSubmitted` |
@@ -122,8 +122,8 @@ interfaces is the next step of the cleanup.
 | `hooks/` | `gpu`, `draw_submit`, `game_clock`, `gamepad`, `ffb_diagnostics`, `input`, `render_path_diagnostics` | the `H_SDL_*` functions that replace SDL's |
 | `diagnostics/` | `frame_trace`, `elevation`, `frame_timing`, `tool_probe` | one-frame trace (F9), administrator checks, frame timing, tool probe |
 
-The pure helpers (maths, camera block, projection, SimHub packet) are headers in `src/mod`, see "Shared and pure
-code" below.
+The pure helpers (maths, camera block, projection, SimHub packet) are headers in `src/mod`, see "Shared and pure code"
+below.
 
 ### `src/xr`: the headset backend
 
@@ -133,7 +133,7 @@ files share are declared in `xr_internal.h`, which is not part of the public int
 stays `static` in that file.
 
 | File | What |
-|---|---|
+| --- | --- |
 | `vrxr.cpp` | backend choice, logging, the shared state, the small public getters |
 | `openxr/openxr_session.cpp` | `init()` for both backends, OpenXR instance and session, event polling, `beginFrame()` |
 | `openxr/openxr_swapchain.cpp` | swapchains, the D3D12 copy command list, image uploads, quad layer setup |
@@ -154,7 +154,7 @@ Local files and internet radio behind `music.h` (`namespace music`). Commands go
 `music::info()` returns a copy of the state. Shared helpers and state are declared in `music_internal.h`.
 
 | File | What |
-|---|---|
+| --- | --- |
 | `music.cpp` | logging and text helpers, the state shared with the player thread, the public API |
 | `player.h` | the `Player` class (runs on the music thread) and the XAudio2 callbacks |
 | `player.cpp` | command handling, play state, the main loop |
@@ -175,7 +175,7 @@ effects tabs, and reads the running game's `vrprobe_status.txt`.
 Shared state and helpers are declared in `launcher_internal.h`; the flat-edition parts are inside `#ifdef DT_FLAT`.
 
 | File | What |
-|---|---|
+| --- | --- |
 | `main.cpp` | `WinMain` and the window procedure (clicks, keys, timers) |
 | `state.cpp` | the launcher's state: key rows, checklist, options read from `vrprobe.ini`, buttons |
 | `helpers.cpp` | file, path and text helpers, the launcher's own ini, elevation and compatibility checks |
@@ -192,19 +192,19 @@ Shared state and helpers are declared in `launcher_internal.h`; the flat-edition
 
 ## Settings
 
-All settings live in `[vr]` of `vrprobe.ini`, next to `vrprobe.dll`. About 88 keys are read and 85 written. The VR
-menu writes them when it closes. The launcher writes some directly, and the flat-edition launcher's changes are picked
-up by the running game within a second (`loadSimFfb`). A `settings_rev` key lets a release reset changed defaults once.
+All settings live in `[vr]` of `vrprobe.ini`, next to `vrprobe.dll`. About 88 keys are read and 85 written. The VR menu
+writes them when it closes. The launcher writes some directly, and the flat-edition launcher's changes are picked up by
+the running game within a second (`loadSimFfb`). A `settings_rev` key lets a release reset changed defaults once.
 
 ## Files written at run time (game folder)
 
-`vrprobe.log`, `vrprobe_couple_trace.csv` (head coupling), `vrprobe_perf.csv` (frame times),
-`vrprobe_frame_N.txt` (one-frame trace), `vrprobe_dump_*` (image dump), `screenshots\`, `vrprobe_status.txt` and
-`vrprobe_ffbtest.req` (flat edition), and `radio.txt`.
+`vrprobe.log`, `vrprobe_couple_trace.csv` (head coupling), `vrprobe_perf.csv` (frame times), `vrprobe_frame_N.txt`
+(one-frame trace), `vrprobe_dump_*` (image dump), `screenshots\`, `vrprobe_status.txt` and `vrprobe_ffbtest.req` (flat
+edition), and `radio.txt`.
 
 ## Build
 
-```
+```text
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ```
@@ -215,7 +215,7 @@ The first configure downloads SDL 3.4.0, the OpenXR SDK 1.1.63 and OpenVR 2.15.6
 ## Debug keys and outputs
 
 | Key | Action |
-|---|---|
+| --- | --- |
 | F9 | Trace one frame to `vrprobe_frame_N.txt` (the game also uses F9, to start a recording) |
 | F11 | Swap eyes |
 | F5 / F6 | UI panel smaller / larger |
@@ -226,8 +226,9 @@ The first configure downloads SDL 3.4.0, the OpenXR SDK 1.1.63 and OpenVR 2.15.6
 Code without game, headset or Windows-window state lives in headers that the unit tests include directly:
 
 | Header | Contents |
-|---|---|
+| --- | --- |
 | `src/common/keys.h` | key names as written in `vrprobe.ini` (mod and launchers) |
+| `src/common/parse.h` | number parsing with error checks for settings, HTTP headers and key names |
 | `src/mod/mathutil.h` | quaternion and 3x3 matrix helpers, angles, soft limit |
 | `src/mod/history.h` | per-frame value histories (head coupling) |
 | `src/mod/camera_block.h` | recognising the game's camera block, with its field layout |
@@ -238,13 +239,31 @@ Code without game, headset or Windows-window state lives in headers that the uni
 
 ## Tests
 
-`tests/` holds unit tests for those headers, with a small built-in harness (`tests/test.h`, no dependencies). They
-build with the rest (`DTVR_BUILD_TESTS`, on by default) and run with:
+`tests/` holds unit tests for those headers, with a small built-in harness (`tests/test.h`, no dependencies). They build
+with the rest (`DTVR_BUILD_TESTS`, on by default) and run with:
 
-```
+```text
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-CI (`.github/workflows/build.yml`) builds everything, runs the tests and uploads the release layout on every push and
-pull request. What needs the game or a headset is checked by playing. `vrprobe.log` reports what the mod found
-(camera-block layout, cab lock, coupling calibration) and is the first thing to read when something breaks.
+## Lint and validation
+
+`python tools/lint.py` runs four checks (install the pinned tools once with `python -m pip install -r
+tools/requirements-lint.txt`):
+
+- `tools/check_repo.py`: file sizes, the mod's include list, CMake source lists, file headers, documentation drift
+  (every source file in the source map above, every path the documents name exists), text hygiene;
+- `clang-format` (`.clang-format`) on every C++ file;
+- `pymarkdown` (`.pymarkdown.json`) on the Markdown documents;
+- `clang-tidy` (`.clang-tidy`) on every source file, through a Ninja build in `build-lint/`. Findings the code already
+  had are recorded per file and check in `tools/lint_baseline.txt`; a count may only go down.
+
+Editors format on save (`.vscode/settings.json`, `.editorconfig`), Claude Code formats every file it edits
+(`.claude/settings.json`, `tools/hooks/format_edited.py`), and the pre-commit hook (`tools/hooks/pre-commit`, installed
+with `git config core.hooksPath tools/hooks`) checks formatting and the repository rules before each commit. The
+project's own targets build at `/W4`; `-DDTVR_WARNINGS_AS_ERRORS=ON` turns warnings into errors.
+
+CI (`.github/workflows/build.yml`) builds everything with warnings as errors, runs the tests and the lint, and uploads
+the release layout on every push and pull request. What needs the game or a headset is checked by playing. `vrprobe.log`
+reports what the mod found (camera-block layout, cab lock, coupling calibration) and is the first thing to read when
+something breaks.

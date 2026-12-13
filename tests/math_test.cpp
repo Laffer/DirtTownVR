@@ -60,7 +60,13 @@ TEST(math_quat_to_mat) {
 }
 
 TEST(math_quat_mul_matches_matrix_product) {
-    float a[4], b[4], ab[4], ma[9], mb[9], mab[9], prod[9];
+    float a[4];
+    float b[4];
+    float ab[4];
+    float ma[9];
+    float mb[9];
+    float mab[9];
+    float prod[9];
     axisAngle(0, 1, 0, 30, a);
     axisAngle(0.6f, 0, 0.8f, -50, b);
     quatMul(a, b, ab);
@@ -75,7 +81,9 @@ TEST(math_mat_to_quat_round_trip_all_branches) {
     // trace > 0, and the three 180 degree turns that take the other branches
     const float axes[][4] = {{0, 1, 0, 40}, {1, 0, 0, 180}, {0, 1, 0, 180}, {0, 0, 1, 180}, {0.48f, 0.6f, 0.64f, 170}};
     for (const auto &a : axes) {
-        float q[4], m[9], back[4];
+        float q[4];
+        float m[9];
+        float back[4];
         axisAngle(a[0], a[1], a[2], a[3], q);
         quatToMat(q, m);
         matToQuat(m, back);
@@ -84,7 +92,10 @@ TEST(math_mat_to_quat_round_trip_all_branches) {
 }
 
 TEST(math_transpose_inverts_rotation) {
-    float q[4], m[9], t[9], p[9];
+    float q[4];
+    float m[9];
+    float t[9];
+    float p[9];
     axisAngle(0.48f, 0.6f, 0.64f, 33, q);
     quatToMat(q, m);
     m3tr(m, t);
@@ -96,7 +107,10 @@ TEST(math_transpose_inverts_rotation) {
 }
 
 TEST(math_angle_between_orientations) {
-    float qa[4], qb[4], ma[9], mb[9];
+    float qa[4];
+    float qb[4];
+    float ma[9];
+    float mb[9];
     axisAngle(0, 0, 1, 10, qa);
     axisAngle(0, 0, 1, 40, qb);
     quatToMat(qa, ma);
@@ -117,7 +131,9 @@ TEST(math_quat_normalize) {
 TEST(math_soft_limit) {
     CHECK(softLimit(10.0f, 60.0f) == 10.0f);  // linear below 70 %
     CHECK(softLimit(-42.0f, 60.0f) == -42.0f);
-    const float a = softLimit(50.0f, 60.0f), b = softLimit(100.0f, 60.0f), c = softLimit(1000.0f, 60.0f);
+    const float a = softLimit(50.0f, 60.0f);
+    const float b = softLimit(100.0f, 60.0f);
+    const float c = softLimit(1000.0f, 60.0f);
     CHECK(a > 42.0f && a < b && b < c && c <= 60.0f);  // eases toward the limit, never past it
     CHECK(softLimit(-100.0f, 60.0f) == -b);
 }

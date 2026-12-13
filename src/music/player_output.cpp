@@ -44,7 +44,7 @@ void Player::dropVoice() {
 
 void Player::applyVolume() {
     if (sv) {
-        const float v = volume / 100.0f;
+        const float v = static_cast<float>(volume) / 100.0f;
         sv->SetVolume(v * v);
     }
 }

@@ -19,14 +19,15 @@ static void vehDetect() {
         hudLogged = false;
         return;
     }
-    if (!g_vehEnterT) {
+    if (g_vehEnterT == 0u) {
         g_vehEnterT = now;
     }
     if (!hudLogged &&
         now - g_vehEnterT > 2500) {  // full game: learn its HUD panel sizes (the demo's sizes do not show up there)
         hudLogged = true;
         char b[1024];
-        int o = 0, k = 0;
+        int o = 0;
+        int k = 0;
         for (int i = 0; i < g_hudN && o < 960 && k < 24; i++) {
             const SDL_Rect &r = g_hud[i].r;
             if (r.w <= 0 || r.h <= 0) {
@@ -43,8 +44,8 @@ static void vehDetect() {
             k++;
         }
         b[o] = 0;
-        logf("vehicle: HUD rects this frame (%d draws, render %dx%d):%s", g_hudN, (int)g_swapW, (int)g_swapH,
-             o ? b : " none");
+        logf("vehicle: HUD rects this frame (%d draws, render %dx%d):%s", g_hudN, static_cast<int>(g_swapW),
+             static_cast<int>(g_swapH), (o != 0) ? b : " none");
     }
     // The swing check (cab turning on its tracks) only decides when no panel is recognised: it also fired on the dozer.
     if (g_excavSeen && g_vehCand == -1 && now - g_vehEnterT > 1500) {
@@ -63,18 +64,21 @@ static void vehDetect() {
     // 281x75. The loader and excavator differ by 3 px, so the closest size wins, not the first within the tolerance.
     static const int sz[][3] = {{627, 167, 3}, {400, 167, 1}, {385, 133, 2}, {374, 165, 4},
                                 {371, 165, 1}, {277, 141, 2}, {456, 117, 3}, {281, 75, 0}};
-    const int nSz = (int)(sizeof sz / sizeof sz[0]);
-    const double sc = (double)g_swapH / 2160.0;
-    const int tol = (int)std::fmax(2.0, 6.0 * sc + 0.5);
-    int cand = -1, cw = 0, ch = 0, bestE = 1 << 30;
+    const int nSz = static_cast<int>(sizeof sz / sizeof sz[0]);
+    const double sc = static_cast<double>(g_swapH) / 2160.0;
+    const int tol = static_cast<int>(std::fmax(2.0, 6.0 * sc + 0.5));
+    int cand = -1;
+    int cw = 0;
+    int ch = 0;
+    int bestE = 1 << 30;
     for (int i = 0; i < g_hudN; i++) {
         const SDL_Rect &r = g_hud[i].r;
-        if (r.x > (int)(60.0 * sc) || r.y < (int)(g_swapH / 2)) {
+        if (r.x > static_cast<int>(60.0 * sc) || r.y < static_cast<int>(g_swapH / 2)) {
             continue;  // bottom-left corner only
         }
         for (int k = 0; k < nSz; k++) {
-            const int ew = std::abs(r.w - (int)std::lround(sz[k][0] * sc)),
-                      eh = std::abs(r.h - (int)std::lround(sz[k][1] * sc));
+            const int ew = std::abs(r.w - static_cast<int>(std::lround(sz[k][0] * sc)));
+            const int eh = std::abs(r.h - static_cast<int>(std::lround(sz[k][1] * sc)));
             if (ew <= tol && eh <= tol && ew + eh < bestE) {
                 bestE = ew + eh;
                 cand = sz[k][2];
@@ -88,12 +92,12 @@ static void vehDetect() {
         if (cand < 0 && loggedEnter != g_vehEnterT && now - g_vehEnterT > 2500) {
             for (int i = 0; i < g_hudN; i++) {
                 const SDL_Rect &r = g_hud[i].r;
-                if (r.x > (int)(60.0 * sc) || r.y < (int)(g_swapH / 2)) {
+                if (r.x > static_cast<int>(60.0 * sc) || r.y < static_cast<int>(g_swapH / 2)) {
                     continue;
                 }
                 loggedEnter = g_vehEnterT;
                 logf("vehicle: unknown HUD panel %dx%d at %d,%d (render %dx%d): reported as %s", r.w, r.h, r.x, r.y,
-                     (int)g_swapW, (int)g_swapH, kVehName[0]);
+                     static_cast<int>(g_swapW), static_cast<int>(g_swapH), kVehName[0]);
                 break;
             }
         }
@@ -138,27 +142,27 @@ static void endFrame() {
             2.0 * std::atan(1.0 / g_obsF5) * 57.29578, 2.0 * std::atan(1.0 / g_obsF0) * 57.29578, g_obsF5, g_obsF0,
             g_cplMode, g_camF27);
     }
-    if ((g_frame % 600) == 0 && (g_padAxisCalls || g_padBtnCalls)) {
+    if ((g_frame % 600) == 0 && ((g_padAxisCalls != 0u) || (g_padBtnCalls != 0u))) {
         logf("gamepad: the game read %llu axes and %llu buttons in the last 600 frames", g_padAxisCalls, g_padBtnCalls);
         g_padAxisCalls = g_padBtnCalls = 0;
     }
     const bool summarize = (g_frame <= 60) || (g_frame % 300 == 0) || g_tracing;
     if (summarize) {
-        logf("=== frame %llu: %zu passes (swapchain %ux%u) ===", (unsigned long long)g_frame, g_passes.size(), g_swapW,
-             g_swapH);
+        logf("=== frame %llu: %zu passes (swapchain %ux%u) ===", static_cast<unsigned long long>(g_frame),
+             g_passes.size(), g_swapW, g_swapH);
         for (const PassRec &p : g_passes) {
             logf(
                 "  pass %d: color0=%ux%u fmt=%d%s ncolor=%u load=%d depth=%s(fmt %d) pipelines=%u draws=%u matrices=%u",
                 p.index, p.w, p.h, p.fmt, p.swapTarget ? " [SWAPCHAIN]" : "", p.ncolor, p.loadOp,
                 p.hasDepth ? "yes" : "no", p.depthFmt, p.pipelineBinds, p.draws, p.matrices);
         }
-        for (auto &kv : g_uniformSigs) {
+        for (auto const &kv : g_uniformSigs) {
             logf("  uniform: %s x%u", kv.first.c_str(), kv.second);
         }
     }
     if (summarize && g_stereo) {
         logf("  stereo: eye=%d camera_blocks=%u draw_blocks=%u total_camera=%llu ipd=%.1fmm xr=%s", g_eye,
-             g_patchedThisFrame, g_patchedDrawsThisFrame, (unsigned long long)g_patchedTotal, g_ipd * 1000.0f,
+             g_patchedThisFrame, g_patchedDrawsThisFrame, g_patchedTotal, g_ipd * 1000.0f,
              (g_xrOk && g_xrFrameValid) ? "ON" : (g_xrOk ? "waiting" : "off"));
     }
     if (summarize && g_stereo) {
@@ -170,8 +174,8 @@ static void endFrame() {
         logf("  xr ui: ui_passes=%u", g_uiPassesThisFrame);
     }
     if (summarize && g_fpAct) {
-        logf("  first person: valid=%d camera f[27]=%.3f pivot=(%.2f %.2f %.2f) hidden draws so far=%u", (int)g_fpValid,
-             g_fpDist, g_fpPiv[0], g_fpPiv[1], g_fpPiv[2], g_fpHidden);
+        logf("  first person: valid=%d camera f[27]=%.3f pivot=(%.2f %.2f %.2f) hidden draws so far=%u",
+             static_cast<int>(g_fpValid), g_fpDist, g_fpPiv[0], g_fpPiv[1], g_fpPiv[2], g_fpHidden);
     }
     if (summarize && g_dual) {
         logf("  dual eye: replayed passes=%u ops=%u right-eye image=%s", g_statPasses, g_statOps,
@@ -222,7 +226,7 @@ static void endFrame() {
 
     if (g_flatOnly) {
     } else if (g_xrOk) {  // v0.9.97: VR <-> flat on the monitor (v0.9.98: rebindable key, default F10)
-        if (g_keyFlat && !g_rebind && keyEdge(g_keyFlat, g_keyFlatState)) {
+        if ((g_keyFlat != 0) && !g_rebind && keyEdge(g_keyFlat, g_keyFlatState)) {
             g_flatReq = !g_flat;
             logf("flat mode: %s requested (key %s)", g_flatReq ? "on" : "off", vkToText(g_keyFlat).c_str());
         }
@@ -232,12 +236,13 @@ static void endFrame() {
     }  // no headset: side-by-side preview on/off
     if (!g_flatOnly && keyEdge(VK_F11, g_keyF11)) {
         g_swapEyes = !g_swapEyes;
-        logf("eyes swapped=%d", (int)g_swapEyes);
+        logf("eyes swapped=%d", static_cast<int>(g_swapEyes));
     }
     // Hold PgUp/PgDn: eye separation grows/shrinks about 2x per second (from 64 mm up to several metres).
     // F8: jump between 64 mm / 1 m / 3 m (1 m and 3 m make the left/right difference unmistakable). F12: 64 mm.
     {
-        const bool up = (GetAsyncKeyState(VK_PRIOR) & 0x8000) != 0, dn = (GetAsyncKeyState(VK_NEXT) & 0x8000) != 0;
+        const bool up = (GetAsyncKeyState(VK_PRIOR) & 0x8000) != 0;
+        const bool dn = (GetAsyncKeyState(VK_NEXT) & 0x8000) != 0;
         if (g_xrOk) {  // headset mode: PgUp/PgDn scale the head movement/IPD relative to the game world
             if (up) {
                 g_xrScale *= 1.01f;
@@ -248,12 +253,12 @@ static void endFrame() {
             if ((up || dn) && (g_frame % 20 == 0)) {
                 logf("xr world scale=%.3f", g_xrScale);
             }
-            if (g_keyRecenter && !g_rebind && keyEdge(g_keyRecenter, g_keyF7)) {
+            if ((g_keyRecenter != 0) && !g_rebind && keyEdge(g_keyRecenter, g_keyF7)) {
                 g_recenter = true;
                 g_arDone = true;
                 g_panelDirty = true;
             }
-            if (g_keyShot && !g_rebind && keyEdge(g_keyShot, g_keyShotState)) {
+            if ((g_keyShot != 0) && !g_rebind && keyEdge(g_keyShot, g_keyShotState)) {
                 g_shotReq = true;
             }
             if (keyEdge(VK_F5, g_keyF5)) {
@@ -280,6 +285,8 @@ static void endFrame() {
             }
         }
     }
-    g_eye = observeOnly() ? 0 : (int)((g_frame & 1) ^ (g_swapEyes ? 1 : 0));  // eye for the frame that starts now
+    g_eye = observeOnly()
+                ? 0
+                : static_cast<int>((g_frame & 1) ^ (g_swapEyes ? 1 : 0));  // eye for the frame that starts now
     g_collect = g_tracing || (g_frame + 1) <= 60 || (g_diag && (g_frame + 1) % 300 == 0);
 }

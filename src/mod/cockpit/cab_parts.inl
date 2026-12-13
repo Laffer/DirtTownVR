@@ -12,7 +12,9 @@ struct CabEst {
 static bool cabAgree(const CabEst &x, const CabEst &y, float ka, float kd) {
     const float d = std::fabs(x.q[0] * y.q[0] + x.q[1] * y.q[1] + x.q[2] * y.q[2] + x.q[3] * y.q[3]);
     const float ang = 2.0f * std::acos(d > 1.0f ? 1.0f : d);
-    const float dx = x.g[0] - y.g[0], dy = x.g[1] - y.g[1], dz = x.g[2] - y.g[2];
+    const float dx = x.g[0] - y.g[0];
+    const float dy = x.g[1] - y.g[1];
+    const float dz = x.g[2] - y.g[2];
     return ang < ka && dx * dx + dy * dy + dz * dz < kd * kd;
 }
 
@@ -28,14 +30,18 @@ static int cabEstimates(int n, CabEst *est, bool *used) {
         if (matAngle(c.R, g_refTrk.R) >= 0.1f) {
             continue;
         }
-        float be = 1e9f, bg[3] = {0, 0, 0}, bR[9];
+        float be = 1e9f;
+        float bg[3] = {0, 0, 0};
+        float bR[9];
         int bm = -1;
         for (int m = 0; m < g_memN; m++) {
             const CabMember &mb = g_mem[m];
             if (std::fabs(c.l - mb.l) >= 0.005f * mb.l) {
                 continue;
             }
-            float Rmt[9], Rc[9], g[3];
+            float Rmt[9];
+            float Rc[9];
+            float g[3];
             m3tr(mb.Rm, Rmt);
             m3mul(c.R, Rmt, Rc);  // cab orientation according to this part
             const float ang = matAngle(Rc, g_refTrk.R);
@@ -87,7 +93,8 @@ static int cabSeed(const CabEst *est, int ne, const float (&Rcam)[9], float (*re
     m3tr(Rcam, Rct);
     const bool headStill = std::fabs(g_cplIa[0] - g_rotLockIaPrev) < 0.002f && g_realRecent == 0 && !g_camJump;
     (void)headStill;
-    int best = -1, bestN = 0;
+    int best = -1;
+    int bestN = 0;
     float bestScore = 1e9f;
     for (int i = 0; i < ne; i++) {
         m3mul(Rct, est[i].R, relE[i]);
@@ -122,16 +129,19 @@ static int cabSeed(const CabEst *est, int ne, const float (&Rcam)[9], float (*re
 static void cabMemberRates(const CabEst *est, int ne) {
     for (int j = 0; j < ne; j++) {
         CabMember &mb = g_mem[est[j].m];
-        const float *R = est[j].R, *g = est[j].g;
+        const float *R = est[j].R;
+        const float *g = est[j].g;
         const float pc[3] = {-(R[0] * g[0] + R[3] * g[1] + R[6] * g[2]), -(R[1] * g[0] + R[4] * g[1] + R[7] * g[2]),
                              -(R[2] * g[0] + R[5] * g[1] + R[8] * g[2])};
         if (mb.relFrame + 1 == g_frame) {
-            const float dx = pc[0] - mb.pc[0], dy = pc[1] - mb.pc[1], dz = pc[2] - mb.pc[2];
+            const float dx = pc[0] - mb.pc[0];
+            const float dy = pc[1] - mb.pc[1];
+            const float dz = pc[2] - mb.pc[2];
             float d = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (d > 0.05f) {
                 d = 0.05f;
             }
-            mb.rate = mb.rateN ? 0.9f * mb.rate + 0.1f * d : d;
+            mb.rate = (mb.rateN != 0) ? 0.9f * mb.rate + 0.1f * d : d;
             if (mb.rateN < 100000) {
                 mb.rateN++;
             }
@@ -147,7 +157,7 @@ static void cabMemberRates(const CabEst *est, int ne) {
             while (dy < -3.14159265f) {
                 dy += 6.2831853f;
             }
-            mb.yawR = mb.yawN ? 0.88f * mb.yawR + 0.12f * dy : dy;
+            mb.yawR = (mb.yawN != 0) ? 0.88f * mb.yawR + 0.12f * dy : dy;
             if (mb.yawN < 100000) {
                 mb.yawN++;
             }
@@ -165,7 +175,8 @@ static void cabMemberRates(const CabEst *est, int ne) {
 // tracks. During a sustained swing the camera turns with the cab, and the tracks do not turn at all. Returns the
 // camera's smoothed heading rate (rad per frame).
 static float cameraYawRate(const float (&Rcam)[9]) {
-    static float camYawP = 0.0f, camYawR = 0.0f;
+    static float camYawP = 0.0f;
+    static float camYawR = 0.0f;
     static unsigned long long camYawF = 0;
     {
         const float yw = std::atan2(Rcam[6], Rcam[0]);
@@ -196,12 +207,16 @@ static float cameraYawRate(const float (&Rcam)[9]) {
 // group is the cab (best: the seed).
 static int cabPickGroup(const CabEst *est, int ne, int best, float camYawR, bool swingCheck) {
     if (ne > 0) {
-        static float wgt[kLabMax], rt[kLabMax];
+        static float wgt[kLabMax];
+        static float rt[kLabMax];
         static bool prevMost[kLabMax];
-        int iPrev = -1, iBest = -1;
+        int iPrev = -1;
+        int iBest = -1;
         for (int i = 0; i < ne; i++) {
             wgt[i] = 0.0f;
-            int na = 0, np = 0, nr = 0;
+            int na = 0;
+            int np = 0;
+            int nr = 0;
             float rs = 0.0f;
             for (int j = 0; j < ne; j++) {
                 if (!cabAgree(est[i], est[j], 0.0035f, 0.012f)) {
@@ -219,7 +234,8 @@ static int cabPickGroup(const CabEst *est, int ne, int best, float camYawR, bool
                     nr++;
                 }
             }
-            rt[i] = nr ? rs / nr : 0.05f;  // no rate known yet: never preferred over a group that has one
+            rt[i] = (nr != 0) ? rs / static_cast<float>(nr)
+                              : 0.05f;  // no rate known yet: never preferred over a group that has one
             prevMost[i] = np * 2 > na;
             if (prevMost[i] && (iPrev < 0 || wgt[i] > wgt[iPrev])) {
                 iPrev = i;
@@ -235,7 +251,8 @@ static int cabPickGroup(const CabEst *est, int ne, int best, float camYawR, bool
         }
         if (swingCheck) {  // excavator swinging: the group that turns with the camera is the cab
             int iTurn = -1;
-            float bestMis = 1e9f, curMis = 1e9f;
+            float bestMis = 1e9f;
+            float curMis = 1e9f;
             for (int i = 0; i < ne; i++) {
                 float ys = 0.0f;
                 int ny = 0;
@@ -249,10 +266,10 @@ static int cabPickGroup(const CabEst *est, int ne, int best, float camYawR, bool
                         ny++;
                     }
                 }
-                if (!ny) {
+                if (ny == 0) {
                     continue;
                 }
-                const float mis = std::fabs(ys / ny - camYawR);
+                const float mis = std::fabs(ys / static_cast<float>(ny) - camYawR);
                 if (i == pickG) {
                     curMis = mis;
                 }
@@ -297,7 +314,8 @@ static void cabLearnParts(int n, const bool *used, const RefPose &cab) {
         ordL[i] = i;
     }
     std::sort(ordL, ordL + n, [](int x, int y) {
-        const float *a = g_labC[x].t, *b = g_labC[y].t;
+        const float *a = g_labC[x].t;
+        const float *b = g_labC[y].t;
         return a[0] * a[0] + a[1] * a[1] + a[2] * a[2] < b[0] * b[0] + b[1] * b[1] + b[2] * b[2];
     });
     for (int oi = 0; oi < n && g_memN < 48; oi++) {  // nearest first (see lock-in)
@@ -340,8 +358,10 @@ static void cabLearnParts(int n, const bool *used, const RefPose &cab) {
 static int cabAverage(int n, const bool *used, const CabEst *est, int ne, int best, const float (*relE)[9],
                       bool swinging, RefPose &cab, bool &haveCab) {
     int pick = -1;
-    float sum[3] = {0, 0, 0}, qs[4] = {0, 0, 0, 0};
-    int cnt = 0, cntIn = 0;
+    float sum[3] = {0, 0, 0};
+    float qs[4] = {0, 0, 0, 0};
+    int cnt = 0;
+    int cntIn = 0;
     g_cfN = 0;
     for (int j = 0; j < ne && best >= 0; j++) {
         if (cabAgree(est[best], est[j], 0.0035f, 0.012f)) {
@@ -395,7 +415,7 @@ static int cabAverage(int n, const bool *used, const CabEst *est, int ne, int be
         quatNormalize(qs);
         quatToMat(qs, cab.R);
         for (int k = 0; k < 3; k++) {
-            cab.t[k] = sum[k] / (float)cnt;
+            cab.t[k] = sum[k] / static_cast<float>(cnt);
         }
         cab.l = g_refTrk.l;
         cabLearnParts(n, used, cab);

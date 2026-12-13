@@ -29,7 +29,7 @@ inline float wrapPi(float a) {
 // other)
 inline uint64_t hash64(const void *p, size_t n) {
     uint64_t h = 1469598103934665603ull;
-    const unsigned char *b = (const unsigned char *)p;
+    const unsigned char *b = static_cast<const unsigned char *>(p);
     for (size_t i = 0; i < n; i++) {
         h ^= b[i];
         h *= 1099511628211ull;
@@ -38,7 +38,10 @@ inline uint64_t hash64(const void *p, size_t n) {
 }
 
 inline void quatToMat(const float q[4], float m[9]) {
-    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    const float x = q[0];
+    const float y = q[1];
+    const float z = q[2];
+    const float w = q[3];
     m[0] = 1 - 2 * (y * y + z * z);
     m[1] = 2 * (x * y - z * w);
     m[2] = 2 * (x * z + y * w);
@@ -129,7 +132,8 @@ inline float matAngle(const float *a, const float *b) {  // angle of the rotatio
 }
 
 inline float softLimit(float x, float L) {  // linear up to 70 % of L, then eases toward L
-    const float k = 0.7f * L, a = std::fabs(x);
+    const float k = 0.7f * L;
+    const float a = std::fabs(x);
     if (a <= k) {
         return x;
     }

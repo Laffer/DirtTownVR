@@ -1,0 +1,63 @@
+# clang-tidy configuration, run on every source file by tools/lint.py (and CI).
+#
+# Findings are counted per file and check. tools/lint_baseline.txt records the counts the code had when a check was
+# turned on: any count above its baseline fails the lint (new code must be clean), and a count below it must be written
+# back with `python tools/lint.py --update-baseline` (the debt only shrinks). Files not in the baseline must have none.
+#
+# Checks that are off, and why:
+#   bugprone-easily-swappable-parameters      fixing it means a wrapper type for every float parameter of the maths; the
+#                                             check's own documentation calls it a heuristic for API design reviews
+#   bugprone-throwing-static-initialization   flags the global containers of the mod; they go away when the state moves into
+#                                             the modules that own it (see AGENTS.md); turn it on then
+#   clang-diagnostic-missing-field-initializers  OpenXR / D3D12 structs are set up with their type tag and the rest zero, as
+#                                             the OpenXR specification shows; C++17 has no designated initialisers
+#   readability-magic-numbers ignores the small values maths uses everywhere (0, 0.5, 1, 2 and their negatives).
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-throwing-static-initialization,
+  cert-err33-c,
+  clang-analyzer-*,
+  clang-diagnostic-*,
+  -clang-diagnostic-missing-field-initializers,
+  cppcoreguidelines-avoid-non-const-global-variables,
+  cppcoreguidelines-init-variables,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-virtual-class-destructor,
+  misc-const-correctness,
+  misc-misplaced-const,
+  misc-redundant-expression,
+  misc-static-assert,
+  misc-unused-alias-decls,
+  misc-unused-using-decls,
+  modernize-avoid-c-style-cast,
+  modernize-redundant-void-arg,
+  modernize-use-nullptr,
+  modernize-use-override,
+  performance-*,
+  readability-container-size-empty,
+  readability-duplicate-include,
+  readability-function-cognitive-complexity,
+  readability-function-size,
+  readability-identifier-length,
+  readability-implicit-bool-conversion,
+  readability-isolate-declaration,
+  readability-magic-numbers,
+  readability-misleading-indentation,
+  readability-redundant-declaration,
+  readability-redundant-string-cstr
+CheckOptions:
+  bugprone-signed-bitwise.IgnorePositiveIntegerLiterals: true
+  readability-function-size.LineThreshold: 80
+  readability-function-cognitive-complexity.Threshold: 25
+  readability-identifier-length.IgnoredVariableNames: '^[ijknxyzw]$'
+  readability-identifier-length.IgnoredParameterNames: '^[ijknxyzw]$'
+  readability-identifier-length.IgnoredLoopCounterNames: '^[ijkn]$'
+  readability-implicit-bool-conversion.AllowPointerConditions: true
+  readability-magic-numbers.IgnoredFloatingPointValues: '0.0;0.5;1.0;2.0;-0.5;-1.0;-2.0'
+  readability-magic-numbers.IgnoredIntegerValues: '0;1;2;3;4;-1'
+  readability-magic-numbers.IgnorePowersOf2IntegerValues: true
+ExtraArgs: ['-Wunused', '-Wunused-member-function', '-Wunused-template', '-Wunreachable-code-aggressive']
+HeaderFilterRegex: '.*[/\\](src|tests)[/\\].*'

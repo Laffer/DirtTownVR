@@ -7,7 +7,8 @@ static void updateGaze() {
     if (!vrxr::gazeDir(d)) {
         return;
     }
-    const vrxr::Eye &e0 = vrxr::eye(0), &e1 = vrxr::eye(1);
+    const vrxr::Eye &e0 = vrxr::eye(0);
+    const vrxr::Eye &e1 = vrxr::eye(1);
     float qh[4];
     const float dt4 = e0.q[0] * e1.q[0] + e0.q[1] * e1.q[1] + e0.q[2] * e1.q[2] + e0.q[3] * e1.q[3];
     for (int k = 0; k < 4; k++) {
@@ -40,12 +41,13 @@ static void updateGaze() {
         dl[i] = Rh[i * 3 + 0] * dh[0] + Rh[i * 3 + 1] * dh[1] + Rh[i * 3 + 2] * dh[2];  // back to LOCAL
     }
     const ULONGLONG now = GetTickCount64();
-    const float dt = g_gazeT ? (float)(now - g_gazeT) * 0.001f : 1.0f;
+    const float dt = (g_gazeT != 0u) ? static_cast<float>(now - g_gazeT) * 0.001f : 1.0f;
     const float al = 1.0f - std::exp(-dt / 0.035f);  // light smoothing of the eye tracker's jitter
     bool any = false;
     for (int i = 0; i < 2; i++) {
         const vrxr::Eye &e = vrxr::eye(i);
-        float Re[9], de[3];
+        float Re[9];
+        float de[3];
         quatToMat(e.q, Re);
         for (int k = 0; k < 3; k++) {
             de[k] = Re[0 * 3 + k] * dl[0] + Re[1 * 3 + k] * dl[1] + Re[2 * 3 + k] * dl[2];
@@ -53,12 +55,16 @@ static void updateGaze() {
         if (de[2] > -0.05f) {
             continue;
         }
-        float a, c, sx, sy;
+        float a;
+        float c;
+        float sx;
+        float sy;
         frustumParams(i, a, c, sx, sy);
-        const float u = de[0] / -de[2], v = de[1] / -de[2];
-        const float gx = clampf((a * u + sx + 1.0f) * 0.5f, -0.3f, 1.3f),
-                    gy = clampf((1.0f - (c * v + sy)) * 0.5f, -0.3f, 1.3f);
-        if (g_gazeT && g_gazeHave) {
+        const float u = de[0] / -de[2];
+        const float v = de[1] / -de[2];
+        const float gx = clampf((a * u + sx + 1.0f) * 0.5f, -0.3f, 1.3f);
+        const float gy = clampf((1.0f - (c * v + sy)) * 0.5f, -0.3f, 1.3f);
+        if ((g_gazeT != 0u) && g_gazeHave) {
             g_gazeImg[i][0] += al * (gx - g_gazeImg[i][0]);
             g_gazeImg[i][1] += al * (gy - g_gazeImg[i][1]);
         } else {
@@ -91,7 +97,7 @@ static void vrsUpdate() {
     if (g_vrsTier < 0) {
         g_vrsTier = vrxr::vrsSupport(&g_vrsTileW, &g_vrsTileH, &g_vrsAdd);
         logf("foveation: GPU variable rate shading tier %d (tile %dx%d, 4x4 rates %s)", g_vrsTier, g_vrsTileW,
-             g_vrsTileH, g_vrsAdd ? "yes" : "no");
+             g_vrsTileH, (g_vrsAdd != 0) ? "yes" : "no");
         if (g_vrsTier < 2) {
             logf("foveation: this GPU / driver does not offer VRS tier 2, so foveation stays off");
         }
@@ -110,30 +116,33 @@ static void vrsUpdate() {
     // D3D12_SHADING_RATE: 0 = 1x1, 4 = 2x1, 5 = 2x2, 9 = 4x2, 10 = 4x4
     static const int midR[3] = {4, 5, 5};
     for (int eye = 0; eye < 2; eye++) {
-        float a, c, sx, sy;
+        float a;
+        float c;
+        float sx;
+        float sy;
         frustumParams(eye, a, c, sx, sy);
-        float cx = (sx + 1.0f) * 0.5f + (float)g_fovX / 200.0f,
-              cy = (1.0f - sy) * 0.5f + (float)g_fovY / 200.0f;  // optical axis + offset
+        float cx = (sx + 1.0f) * 0.5f + static_cast<float>(g_fovX) / 200.0f;
+        float cy = (1.0f - sy) * 0.5f + static_cast<float>(g_fovY) / 200.0f;  // optical axis + offset
         if (tracking) {
             cx = g_gazeImg[eye][0];
             cy = g_gazeImg[eye][1];
         }
         unsigned long long k = 1469598103934665603ull;
-        const long long parts[8] = {(long long)g_eyeW,
-                                    (long long)g_eyeH,
+        const long long parts[8] = {static_cast<long long>(g_eyeW),
+                                    static_cast<long long>(g_eyeH),
                                     g_fovInner,
                                     g_fovOuter,
                                     g_fovStrength,
-                                    (long long)std::lround(cx * 128.0f),
-                                    (long long)std::lround(cy * 128.0f),
+                                    static_cast<long long>(std::lround(cx * 128.0f)),
+                                    static_cast<long long>(std::lround(cy * 128.0f)),
                                     g_vrsAdd};
-        for (long long v : parts) {
-            k ^= (unsigned long long)v + 0x9e3779b97f4a7c15ull;
+        for (long long const v : parts) {
+            k ^= static_cast<unsigned long long>(v) + 0x9e3779b97f4a7c15ull;
             k *= 1099511628211ull;
         }
         g_vrsCx[eye] = std::round(cx * 128.0f) / 128.0f;
         g_vrsCy[eye] = std::round(cy * 128.0f) / 128.0f;
-        const long long key = (long long)(k | 1ull);
+        const long long key = static_cast<long long>(k | 1ull);
         if (key == g_vrsKeyE[eye]) {
             continue;  // unchanged (or a failed build for these settings: do not retry every frame)
         }
@@ -143,14 +152,14 @@ static void vrsUpdate() {
         vp.h = g_eyeH;
         vp.cx = std::round(cx * 128.0f) / 128.0f;
         vp.cy = std::round(cy * 128.0f) / 128.0f;
-        vp.inner = (float)g_fovInner / 100.0f;
-        vp.outer = (float)g_fovOuter / 100.0f;
+        vp.inner = static_cast<float>(g_fovInner) / 100.0f;
+        vp.outer = static_cast<float>(g_fovOuter) / 100.0f;
         vp.midRate = midR[g_fovStrength];
-        vp.outRate = g_fovStrength == 0 ? 5 : (g_vrsAdd ? (g_fovStrength == 1 ? 9 : 10) : 5);
+        vp.outRate = g_fovStrength == 0 ? 5 : ((g_vrsAdd != 0) ? (g_fovStrength == 1 ? 9 : 10) : 5);
         g_vrsMidRate = vp.midRate;
         g_vrsOutRate = vp.outRate;
         const bool had = g_vrsBuilt;
-        void *img = vrxr::vrsBuild(eye, vp);
+        void const *img = vrxr::vrsBuild(eye, vp);
         if (eye == 1 || !had) {
             g_vrsBuilt = img != nullptr || (g_vrsBuilt && vrxr::vrsImage(0) != nullptr);
         }

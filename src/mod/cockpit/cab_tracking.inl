@@ -12,28 +12,31 @@ static void labSample(const float *f) {
     if (tp && g_tpN >= 320 && g_labN >= kLabMax) {
         return;
     }
-    const float c0[3] = {f[16], f[17], f[18]}, c1[3] = {f[20], f[21], f[22]}, c2[3] = {f[24], f[25], f[26]},
-                t[3] = {f[28], f[29], f[30]};
-    const float l0 = std::sqrt(c0[0] * c0[0] + c0[1] * c0[1] + c0[2] * c0[2]),
-                l1 = std::sqrt(c1[0] * c1[0] + c1[1] * c1[1] + c1[2] * c1[2]),
-                l2 = std::sqrt(c2[0] * c2[0] + c2[1] * c2[1] + c2[2] * c2[2]);
+    const float c0[3] = {f[16], f[17], f[18]};
+    const float c1[3] = {f[20], f[21], f[22]};
+    const float c2[3] = {f[24], f[25], f[26]};
+    const float t[3] = {f[28], f[29], f[30]};
+    const float l0 = std::sqrt(c0[0] * c0[0] + c0[1] * c0[1] + c0[2] * c0[2]);
+    const float l1 = std::sqrt(c1[0] * c1[0] + c1[1] * c1[1] + c1[2] * c1[2]);
+    const float l2 = std::sqrt(c2[0] * c2[0] + c2[1] * c2[1] + c2[2] * c2[2]);
     // Parts may be scaled differently per axis (the full game builds machines from stretched boxes: an excavator's cab
     // parts never passed the old "same scale on all axes" test, so the lock only ever saw the undercarriage). Rigid =
     // orthogonal axes.
     if (l0 < 0.01f || l0 > 20.0f || l1 < 0.01f || l1 > 20.0f || l2 < 0.01f || l2 > 20.0f) {
         return;
     }
-    const float d01 = (c0[0] * c1[0] + c0[1] * c1[1] + c0[2] * c1[2]) / (l0 * l1),
-                d02 = (c0[0] * c2[0] + c0[1] * c2[1] + c0[2] * c2[2]) / (l0 * l2),
-                d12 = (c1[0] * c2[0] + c1[1] * c2[1] + c1[2] * c2[2]) / (l1 * l2);
+    const float d01 = (c0[0] * c1[0] + c0[1] * c1[1] + c0[2] * c1[2]) / (l0 * l1);
+    const float d02 = (c0[0] * c2[0] + c0[1] * c2[1] + c0[2] * c2[2]) / (l0 * l2);
+    const float d12 = (c1[0] * c2[0] + c1[1] * c2[1] + c1[2] * c2[2]) / (l1 * l2);
     if (std::fabs(d01) > 0.03f || std::fabs(d02) > 0.03f || std::fabs(d12) > 0.03f) {
         return;
     }
     if (std::fabs(l1 - l0) > 0.03f * l0 || std::fabs(l2 - l0) > 0.03f * l0) {
         g_labAniso++;
     }
-    const float cx = c0[1] * c1[2] - c0[2] * c1[1], cy = c0[2] * c1[0] - c0[0] * c1[2],
-                cz = c0[0] * c1[1] - c0[1] * c1[0];
+    const float cx = c0[1] * c1[2] - c0[2] * c1[1];
+    const float cy = c0[2] * c1[0] - c0[0] * c1[2];
+    const float cz = c0[0] * c1[1] - c0[1] * c1[0];
     if (cx * c2[0] + cy * c2[1] + cz * c2[2] <= 0.0f) {
         return;  // mirrored
     }
@@ -78,7 +81,7 @@ static void lockWhy(int w) {  // log why the cockpit lock is (not) acting whenev
     last = w;
     static const char *txt[] = {"off (lock set to 0 %)", "off (not in a vehicle)",
                                 "searching for the cab reference part", "reference part found, locking in", "ACTIVE"};
-    logf("cab lock: %s (frame %llu)", txt[w], (unsigned long long)g_frame);
+    logf("cab lock: %s (frame %llu)", txt[w], static_cast<unsigned long long>(g_frame));
 }
 
 // Third person vehicle motion: match the rigid draws of this frame with the previous frame's (same size and
@@ -111,9 +114,11 @@ static void tpTrack(int n) {
         cur[i].l = g_tpC[i].l;
     }
     float D[3] = {0, 0, 0};
-    int nm = 0, ni = 0;
+    int nm = 0;
+    int ni = 0;
     if (g_tpPrevOk) {
-        static float dv[320][3], dvR[320][9];
+        static float dv[320][3];
+        static float dvR[320][9];
         for (int i = 0; i < n; i++) {
             int best = -1;
             float bd = 0.6f;
@@ -121,8 +126,9 @@ static void tpTrack(int n) {
                 if (std::fabs(cur[i].l - g_tpPrev[j].l) > 0.005f * cur[i].l) {
                     continue;
                 }
-                const float dx = cur[i].w[0] - g_tpPrev[j].w[0], dy = cur[i].w[1] - g_tpPrev[j].w[1],
-                            dz = cur[i].w[2] - g_tpPrev[j].w[2];
+                const float dx = cur[i].w[0] - g_tpPrev[j].w[0];
+                const float dy = cur[i].w[1] - g_tpPrev[j].w[1];
+                const float dz = cur[i].w[2] - g_tpPrev[j].w[2];
                 const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
                 if (d < bd && matAngle(cur[i].R, g_tpPrev[j].R) < 0.1f) {
                     bd = d;
@@ -132,8 +138,9 @@ static void tpTrack(int n) {
             if (best < 0) {
                 continue;
             }
-            const float v0 = cur[i].w[0] - g_tpPrev[best].w[0], v1 = cur[i].w[1] - g_tpPrev[best].w[1],
-                        v2 = cur[i].w[2] - g_tpPrev[best].w[2];
+            const float v0 = cur[i].w[0] - g_tpPrev[best].w[0];
+            const float v1 = cur[i].w[1] - g_tpPrev[best].w[1];
+            const float v2 = cur[i].w[2] - g_tpPrev[best].w[2];
             if (std::sqrt(v0 * v0 + v1 * v1 + v2 * v2) < 0.004f) {
                 continue;  // static: scenery
             }
@@ -158,9 +165,12 @@ static void tpTrack(int n) {
                 med[k] = c[nm / 2];
             }
             const float tol = std::fmax(0.02f, 0.35f * std::sqrt(med[0] * med[0] + med[1] * med[1] + med[2] * med[2]));
-            float sum[3] = {0, 0, 0}, rs[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+            float sum[3] = {0, 0, 0};
+            float rs[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
             for (int i = 0; i < nm; i++) {
-                const float a = dv[i][0] - med[0], b = dv[i][1] - med[1], c = dv[i][2] - med[2];
+                const float a = dv[i][0] - med[0];
+                const float b = dv[i][1] - med[1];
+                const float c = dv[i][2] - med[2];
                 if (std::sqrt(a * a + b * b + c * c) < tol) {
                     ni++;
                     sum[0] += dv[i][0];
@@ -173,11 +183,12 @@ static void tpTrack(int n) {
             }
             if (ni >= 3) {
                 for (int k = 0; k < 3; k++) {
-                    D[k] = sum[k] / (float)ni;
+                    D[k] = sum[k] / static_cast<float>(ni);
                 }
                 // mean rotation (orthonormalised) turns the vehicle's up axis
-                float c0[3] = {rs[0], rs[3], rs[6]}, c1[3] = {rs[1], rs[4], rs[7]};
-                float l0 = std::sqrt(c0[0] * c0[0] + c0[1] * c0[1] + c0[2] * c0[2]);
+                float c0[3] = {rs[0], rs[3], rs[6]};
+                float c1[3] = {rs[1], rs[4], rs[7]};
+                float const l0 = std::sqrt(c0[0] * c0[0] + c0[1] * c0[1] + c0[2] * c0[2]);
                 if (l0 > 1e-3f) {
                     for (int k = 0; k < 3; k++) {
                         c0[k] /= l0;
@@ -229,7 +240,7 @@ static void tpTrack(int n) {
         g_tpPos[k] += D[k];
     }
     g_tpRun++;
-    memcpy(g_tpPrev, cur, sizeof(TpPrev) * (size_t)n);
+    memcpy(g_tpPrev, cur, sizeof(TpPrev) * static_cast<size_t>(n));
     g_tpPrevN = n;
     g_tpPrevOk = n >= 3;
     if ((g_frame % 240) == 0) {
@@ -249,7 +260,8 @@ static void tpAnalyse() {
     if (!(g_inVeh && g_cplMode == 0) || n < 3) {
         return;
     }
-    int cnt[320], used[320];
+    int cnt[320];
+    int used[320];
     float dist[320];
     for (int i = 0; i < n; i++) {
         cnt[i] = 0;
@@ -278,7 +290,7 @@ static void tpAnalyse() {
     for (int pass = 0; pass < 4; pass++) {
         int best = -1;
         for (int i = 0; i < n; i++) {
-            if (!used[i] && (best < 0 || cnt[i] > cnt[best])) {
+            if ((used[i] == 0) && (best < 0 || cnt[i] > cnt[best])) {
                 best = i;
             }
         }
@@ -311,7 +323,9 @@ static void tpAnalyse() {
         const float *R = g_tpC[best].R;
         g.axis = true;
         for (int c = 0; c < 3; c++) {  // every part axis lies along a world axis
-            const float a0 = std::fabs(R[0 * 3 + c]), a1 = std::fabs(R[1 * 3 + c]), a2 = std::fabs(R[2 * 3 + c]);
+            const float a0 = std::fabs(R[0 * 3 + c]);
+            const float a1 = std::fabs(R[1 * 3 + c]);
+            const float a2 = std::fabs(R[2 * 3 + c]);
             if (std::fmax(a0, std::fmax(a1, a2)) < 0.995f) {
                 g.axis = false;
             }
@@ -325,13 +339,14 @@ static void tpAnalyse() {
         if (gr[k].n < 4 || gr[k].axis) {
             continue;
         }
-        if (body < 0 || std::fabs(gr[k].dsum / gr[k].n - expect) < std::fabs(gr[body].dsum / gr[body].n - expect)) {
+        if (body < 0 || std::fabs(gr[k].dsum / static_cast<float>(gr[k].n) - expect) <
+                            std::fabs(gr[body].dsum / static_cast<float>(gr[body].n) - expect)) {
             body = k;
         }
     }
     if (body >= 0) {
         g_tpBodyN = gr[body].n;
-        g_tpBodyDist = gr[body].dsum / gr[body].n;
+        g_tpBodyDist = gr[body].dsum / static_cast<float>(gr[body].n);
     }
     if ((g_frame % 240) == 0) {
         logf(
@@ -339,7 +354,7 @@ static void tpAnalyse() {
             n, expect, g_pivR, g_camF27, ng);
         for (int k = 0; k < ng; k++) {
             logf("  group %d: %d draws, distance %.2f..%.2f m (mean %.2f), %s%s", k, gr[k].n, gr[k].dmin, gr[k].dmax,
-                 gr[k].dsum / gr[k].n, gr[k].axis ? "axis aligned (scenery-like)" : "tilted",
+                 gr[k].dsum / static_cast<float>(gr[k].n), gr[k].axis ? "axis aligned (scenery-like)" : "tilted",
                  k == body ? "  <- vehicle body candidate" : "");
         }
         if (body < 0) {

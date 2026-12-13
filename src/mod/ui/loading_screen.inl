@@ -7,25 +7,25 @@ static float g_arFrac = 1.0f;
 static std::wstring wide(const char *s) {  // v0.9.99: UTF-8 when the text is valid UTF-8 (song titles), else Latin-1
     const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, nullptr, 0);
     if (n > 1) {
-        std::wstring w((size_t)n, L'\0');
+        std::wstring w(static_cast<size_t>(n), L'\0');
         MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, &w[0], n);
-        w.resize((size_t)n - 1);
+        w.resize(static_cast<size_t>(n) - 1);
         return w;
     }
     std::wstring w;
-    while (*s) {
-        w.push_back((wchar_t)(unsigned char)*s++);
+    while ((*s) != 0) {
+        w.push_back(static_cast<wchar_t>(static_cast<unsigned char>(*s++)));
     }
     return w;
 }
 
 static void ensureGdip() {
     static std::mutex m;
-    std::lock_guard<std::mutex> lk(m);
-    if (g_gdipTok) {
+    std::lock_guard<std::mutex> const lk(m);
+    if (g_gdipTok != 0u) {
         return;
     }
-    Gdiplus::GdiplusStartupInput gin;
+    Gdiplus::GdiplusStartupInput const gin;
     Gdiplus::GdiplusStartup(&g_gdipTok, &gin, nullptr);
 }
 
@@ -77,8 +77,8 @@ static void loadingRender(double t, uint8_t *rgba, uint32_t W, uint32_t H) {
         BITMAPINFO bi;
         memset(&bi, 0, sizeof bi);
         bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-        bi.bmiHeader.biWidth = (LONG)W;
-        bi.bmiHeader.biHeight = -(LONG)H;
+        bi.bmiHeader.biWidth = static_cast<LONG>(W);
+        bi.bmiHeader.biHeight = -static_cast<LONG>(H);
         bi.bmiHeader.biPlanes = 1;
         bi.bmiHeader.biBitCount = 32;
         bi.bmiHeader.biCompression = BI_RGB;
@@ -95,43 +95,54 @@ static void loadingRender(double t, uint8_t *rgba, uint32_t W, uint32_t H) {
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetTextRenderingHint(TextRenderingHintAntiAlias);
         std::unique_ptr<FontFamily> famP(new FontFamily(L"Bahnschrift"));
-        if (!famP->IsAvailable()) {
+        if (famP->IsAvailable() == 0) {
             famP.reset(new FontFamily(L"Segoe UI"));
         }
         std::unique_ptr<FontFamily> monoP(new FontFamily(L"Consolas"));
-        if (!monoP->IsAvailable()) {
+        if (monoP->IsAvailable() == 0) {
             monoP.reset(new FontFamily(L"Courier New"));
         }
-        FontFamily &fam = *famP, &mono = *monoP;
-        const Color cInk(255, 38, 34, 30), cGrey(255, 118, 110, 98), cRed(255, 188, 50, 44),
-            cTicket(255, 241, 228, 162);
+        FontFamily const &fam = *famP;
+        FontFamily const &mono = *monoP;
+        const Color cInk(255, 38, 34, 30);
+        const Color cGrey(255, 118, 110, 98);
+        const Color cRed(255, 188, 50, 44);
+        const Color cTicket(255, 241, 228, 162);
         g.Clear(Color(255, 24, 26, 24));
-        g.TranslateTransform((float)W / 2, (float)H / 2);
+        g.TranslateTransform(static_cast<float>(W) / 2, static_cast<float>(H) / 2);
         g.RotateTransform(-1.2f);
-        g.TranslateTransform(-(float)W / 2, -(float)H / 2);
-        SolidBrush sh(Color(90, 0, 0, 0)), tk(cTicket), ink(cInk);
+        g.TranslateTransform(-static_cast<float>(W) / 2, -static_cast<float>(H) / 2);
+        SolidBrush sh(Color(90, 0, 0, 0));
+        SolidBrush tk(cTicket);
+        SolidBrush ink(cInk);
         g.FillRectangle(&sh, 38.0f, 38.0f, 568.0f, 250.0f);
         g.FillRectangle(&tk, 32.0f, 30.0f, 568.0f, 250.0f);
-        Pen edge(Color(255, 206, 190, 120), 2.0f);
+        Pen const edge(Color(255, 206, 190, 120), 2.0f);
         g.DrawRectangle(&edge, 32.0f, 30.0f, 568.0f, 250.0f);
-        SolidBrush bInk(cInk), bGrey(cGrey), bRed(cRed);
-        StringFormat nf(StringFormatFlagsNoWrap | StringFormatFlagsNoClip);
-        Font fTop(&mono, 20.0f, FontStyleBold, UnitPixel), fBig(&fam, 68.0f, FontStyleBold, UnitPixel),
-            fSub(&fam, 22.0f, FontStyleBold, UnitPixel);
+        SolidBrush bInk(cInk);
+        SolidBrush bGrey(cGrey);
+        SolidBrush const bRed(cRed);
+        StringFormat const nf(StringFormatFlagsNoWrap | StringFormatFlagsNoClip);
+        Font const fTop(&mono, 20.0f, FontStyleBold, UnitPixel);
+        Font const fBig(&fam, 68.0f, FontStyleBold, UnitPixel);
+        Font const fSub(&fam, 22.0f, FontStyleBold, UnitPixel);
         g.DrawString(L"DIRT TOWN VR", -1, &fTop, PointF(60.0f, 50.0f), &nf, &bGrey);
         g.FillRectangle(&ink, 60.0f, 80.0f, 512.0f, 3.0f);
         // turning ring: a red arc of 100 degrees chasing round a pale track
-        const float cx = 130.0f, cy = 185.0f, R = 52.0f;
-        Pen track(Color(255, 214, 198, 134), 13.0f), arc(cRed, 13.0f);
+        const float cx = 130.0f;
+        const float cy = 185.0f;
+        const float R = 52.0f;
+        Pen const track(Color(255, 214, 198, 134), 13.0f);
+        Pen arc(cRed, 13.0f);
         arc.SetStartCap(LineCapRound);
         arc.SetEndCap(LineCapRound);
         g.DrawEllipse(&track, cx - R, cy - R, 2 * R, 2 * R);
-        const float a0 = (float)std::fmod(t * 240.0, 360.0);
+        const float a0 = static_cast<float>(std::fmod(t * 240.0, 360.0));
         g.DrawArc(&arc, cx - R, cy - R, 2 * R, 2 * R, a0 - 90.0f, 100.0f);
         if (g_flat) {  // v0.9.97: flat mode panel instead of the loading text
             g.DrawString(L"FLAT MODE", -1, &fBig, PointF(206.0f, 116.0f), &nf, &bInk);
-            Font fTip(&fam, 19.0f, FontStyleBold, UnitPixel);
-            StringFormat wf;
+            Font const fTip(&fam, 19.0f, FontStyleBold, UnitPixel);
+            StringFormat const wf;
             const std::string k8 = vkDisplay(g_keyFlat);
             const std::wstring msg = L"Playing on the monitor. Press " + std::wstring(k8.begin(), k8.end()) +
                                      L" or the VR menu key to return to VR.";
@@ -139,7 +150,7 @@ static void loadingRender(double t, uint8_t *rgba, uint32_t W, uint32_t H) {
             goto done;
         }
         {
-            const int dots = (int)(t * 2.5) % 4;
+            const int dots = static_cast<int>(t * 2.5) % 4;
             std::wstring lt = L"LOADING";
             for (int i = 0; i < dots; i++) {
                 lt += L'.';
@@ -147,24 +158,24 @@ static void loadingRender(double t, uint8_t *rgba, uint32_t W, uint32_t H) {
             g.DrawString(lt.c_str(), -1, &fBig, PointF(206.0f, 116.0f), &nf, &bInk);
             static double lastT = 1e9;
             static int tipBase = -1;
-            const int nTips = (int)(sizeof kLoadTips / sizeof kLoadTips[0]);
+            const int nTips = static_cast<int>(sizeof kLoadTips / sizeof kLoadTips[0]);
             if (t < lastT || tipBase < 0) {
-                tipBase =
-                    (tipBase < 0
-                         ? (int)(GetTickCount64() / 7 % (unsigned)nTips)
-                         : tipBase + 1 + (int)(t * 1000.0) % 3);  // a new loading started: begin on a different phrase
+                tipBase = (tipBase < 0 ? static_cast<int>(GetTickCount64() / 7 % static_cast<unsigned>(nTips))
+                                       : tipBase + 1 +
+                                             static_cast<int>(t * 1000.0) %
+                                                 3);  // a new loading started: begin on a different phrase
             }
             lastT = t;
-            const int tip = (tipBase + (int)(t / 5.0)) % nTips;  // then a new phrase every 5 s
-            Font fTip(&fam, 19.0f, FontStyleBold, UnitPixel);
-            StringFormat wf;
+            const int tip = (tipBase + static_cast<int>(t / 5.0)) % nTips;  // then a new phrase every 5 s
+            Font const fTip(&fam, 19.0f, FontStyleBold, UnitPixel);
+            StringFormat const wf;
             g.DrawString(kLoadTips[tip], -1, &fTip, RectF(206.0f, 208.0f, 372.0f, 64.0f), &wf, &bGrey);
         }
     done:;
     }
     GdiFlush();
-    const uint8_t *src = (const uint8_t *)bits;
-    for (size_t i = 0; i < (size_t)W * H; i++) {
+    const uint8_t *src = static_cast<const uint8_t *>(bits);
+    for (size_t i = 0; i < static_cast<size_t>(W) * H; i++) {
         rgba[4 * i + 0] = src[4 * i + 2];
         rgba[4 * i + 1] = src[4 * i + 1];
         rgba[4 * i + 2] = src[4 * i + 0];

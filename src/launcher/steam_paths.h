@@ -20,7 +20,8 @@ inline std::vector<std::string> vdfLibraryPaths(const std::string &txt) {
         if (b == std::string::npos) {
             break;
         }
-        std::string p = txt.substr(a + 1, b - a - 1), q;
+        std::string p = txt.substr(a + 1, b - a - 1);
+        std::string q;
         for (size_t i = 0; i < p.size(); i++) {
             q += p[i];
             if (p[i] == '\\' && i + 1 < p.size() && p[i + 1] == '\\') {

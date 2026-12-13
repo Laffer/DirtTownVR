@@ -13,7 +13,7 @@ static SDL_GPURenderPass *g_waterPass = nullptr;
 static unsigned g_wDraws = 0, g_wInst = 0, g_wPrevInst = 0, g_wMin = ~0u, g_wMax = 0, g_wFrames = 0, g_wDropLogs = 0,
                 g_wDMin = ~0u, g_wDMax = 0;
 
-static void waterDraw(SDL_GPURenderPass *a, Uint32 inst) {
+static void waterDraw(SDL_GPURenderPass const *a, Uint32 inst) {
     if (a && a == g_waterPass) {
         g_wDraws++;
         g_wInst += inst;
@@ -37,7 +37,7 @@ static void waterFrameEnd() {
     if (g_wDropLogs < 60 && g_wPrevInst >= 8 && g_wInst * 2 < g_wPrevInst) {
         g_wDropLogs++;
         logf("water: visible cells dropped %u -> %u (frame %llu, %s, eye offset from the game camera %.2f %.2f %.2f m)",
-             g_wPrevInst, g_wInst, (unsigned long long)g_frame,
+             g_wPrevInst, g_wInst, static_cast<unsigned long long>(g_frame),
              g_inVeh ? "in a vehicle" : (g_fpValid ? "first person" : "on foot"), g_eyeOffW[0][0], g_eyeOffW[0][1],
              g_eyeOffW[0][2]);
     }

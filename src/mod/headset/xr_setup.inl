@@ -14,14 +14,15 @@ static void maybeInitXr() {  // called without the lock, after the eye textures 
         logf("xr: game is not using Direct3D 12; OpenXR output disabled");
         return;
     }
-    g_vrGetDevice = (PFN_VR_Ptr)GetProcAddress(g_realMod, "SDLVR_D3D12_GetDevice");
-    g_vrGetQueue = (PFN_VR_Ptr)GetProcAddress(g_realMod, "SDLVR_D3D12_GetQueue");
-    g_vrGetTexRes = (PFN_VR_Ptr)GetProcAddress(g_realMod, "SDLVR_D3D12_GetTextureResource");
-    g_vrsSet = (PFN_VrsSet)GetProcAddress(g_realMod, "SDLVR_D3D12_SetShadingRateImage");
-    logf("xr: foveation export SDLVR_D3D12_SetShadingRateImage=%p%s", (void *)g_vrsSet,
+    g_vrGetDevice = reinterpret_cast<PFN_VR_Ptr>(GetProcAddress(g_realMod, "SDLVR_D3D12_GetDevice"));
+    g_vrGetQueue = reinterpret_cast<PFN_VR_Ptr>(GetProcAddress(g_realMod, "SDLVR_D3D12_GetQueue"));
+    g_vrGetTexRes = reinterpret_cast<PFN_VR_Ptr>(GetProcAddress(g_realMod, "SDLVR_D3D12_GetTextureResource"));
+    g_vrsSet = reinterpret_cast<PFN_VrsSet>(GetProcAddress(g_realMod, "SDLVR_D3D12_SetShadingRateImage"));
+    logf("xr: foveation export SDLVR_D3D12_SetShadingRateImage=%p%s", reinterpret_cast<void *>(g_vrsSet),
          g_vrsSet ? "" : " (SDL3_real.dll is from an older build; foveation unavailable)");
-    logf("xr: SDLVR exports in SDL3_real.dll: GetDevice=%p GetQueue=%p GetTextureResource=%p", (void *)g_vrGetDevice,
-         (void *)g_vrGetQueue, (void *)g_vrGetTexRes);
+    logf("xr: SDLVR exports in SDL3_real.dll: GetDevice=%p GetQueue=%p GetTextureResource=%p",
+         reinterpret_cast<void *>(g_vrGetDevice), reinterpret_cast<void *>(g_vrGetQueue),
+         reinterpret_cast<void *>(g_vrGetTexRes));
     if (!g_vrGetDevice || !g_vrGetQueue || !g_vrGetTexRes) {
         logf("xr: SDL3_real.dll lacks the SDLVR_D3D12_* exports (it was not built from the patched SDL); "
              "OpenXR output disabled, side-by-side preview only");
@@ -37,7 +38,7 @@ static void maybeInitXr() {  // called without the lock, after the eye textures 
         logf("xr: init failed; staying in side-by-side preview mode");
         return;
     }
-    logf("xr: backend in use: %s", vrxr::backend() ? "OpenVR" : "OpenXR");
+    logf("xr: backend in use: %s", (vrxr::backend() != 0) ? "OpenVR" : "OpenXR");
     logf("xr: OpenXR bridge initialised. Put on the headset; %s = recenter, %s = VR menu",
          vkToText(g_keyRecenter).c_str(), vkToText(g_keyPanel).c_str());
     xrFrameStart();
@@ -62,11 +63,11 @@ static void setPresentMode(SDL_GPUPresentMode pm, const char *why) {
         return;
     }
     if (!g_real.SDL_WindowSupportsGPUPresentMode(g_device, g_window, pm)) {
-        logf("present mode %d not supported (%s)", (int)pm, why);
+        logf("present mode %d not supported (%s)", static_cast<int>(pm), why);
         return;
     }
     const bool ok = g_real.SDL_SetGPUSwapchainParameters(g_device, g_window, comp, pm);
-    logf("present mode %d (%s): %s", (int)pm, why, ok ? "ok" : "failed");
+    logf("present mode %d (%s): %s", static_cast<int>(pm), why, ok ? "ok" : "failed");
 }
 
 static void forceImmediatePresent() {  // the headset paces the game; a vsynced mirror window would double-wait
@@ -79,7 +80,7 @@ static void forceImmediatePresent() {  // the headset paces the game; a vsynced 
     if (f == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB || f == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB) {
         comp = SDL_GPU_SWAPCHAINCOMPOSITION_SDR_LINEAR;
     } else if (f != SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM && f != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM) {
-        logf("present mode: unusual swapchain format %d, leaving it alone", (int)f);
+        logf("present mode: unusual swapchain format %d, leaving it alone", static_cast<int>(f));
         return;
     }
     if (!g_real.SDL_WindowSupportsGPUPresentMode(g_device, g_window, SDL_GPU_PRESENTMODE_IMMEDIATE)) {
@@ -95,7 +96,12 @@ static void forceImmediatePresent() {  // the headset paces the game; a vsynced 
 // never above the Render scale setting. Every change resizes the game's render targets, so steps are slow (cooldown)
 // and an up-step that backfires locks further up-steps for a while.
 static void dynResTick() {
-    static int late = 0, slack = 0, cool = 0, upLock = 0, sinceUp = 999, warm = 0;
+    static int late = 0;
+    static int slack = 0;
+    static int cool = 0;
+    static int upLock = 0;
+    static int sinceUp = 999;
+    static int warm = 0;
     if (!g_dynOn || !g_xrOk || g_panelOpen || g_flat) {
         late = slack = 0;
         warm = 0;
@@ -120,15 +126,16 @@ static void dynResTick() {
         return;
     }
     const double target = 1000.0 / P;
-    const bool isLate = (double)g_fps < 0.92 * target;
-    const bool hasSlack = !isLate && g_waitAvg >= 0.22 * (float)P;
+    const bool isLate = static_cast<double>(g_fps) < 0.92 * target;
+    const bool hasSlack = !isLate && g_waitAvg >= 0.22 * static_cast<float>(P);
     late = isLate ? late + 1 : 0;
     slack = hasSlack ? slack + 1 : 0;
-    const int maxS = g_renderScale, minS = g_dynMin < maxS ? g_dynMin : maxS;
+    const int maxS = g_renderScale;
+    const int minS = g_dynMin < maxS ? g_dynMin : maxS;
     const int cur = effScale();
     int next = cur;
     if (late >= 2 && cur > minS) {
-        next = cur - ((double)g_fps < 0.7 * target ? 10 : 5);
+        next = cur - (static_cast<double>(g_fps) < 0.7 * target ? 10 : 5);
         if (next < minS) {
             next = minS;
         }

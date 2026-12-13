@@ -37,7 +37,7 @@ struct Station {
     std::wstring name, url;
 };
 
-enum CmdType {
+enum CmdType : std::uint8_t {
     C_TOGGLE,
     C_PLAY,
     C_PAUSE,

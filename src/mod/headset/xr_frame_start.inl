@@ -3,8 +3,9 @@
 static void updateGaze();
 
 static void updateXrEyeData() {
-    const vrxr::Eye &e0 = vrxr::eye(0), &e1 = vrxr::eye(1);
-    Lock l;
+    const vrxr::Eye &e0 = vrxr::eye(0);
+    const vrxr::Eye &e1 = vrxr::eye(1);
+    Lock const l;
     if (g_recenter || !g_haveRef) {
         const float d = e0.q[0] * e1.q[0] + e0.q[1] * e1.q[1] + e0.q[2] * e1.q[2] + e0.q[3] * e1.q[3];
         for (int k = 0; k < 4; k++) {
@@ -57,9 +58,12 @@ static void updateXrEyeData() {
     }
     {  // eye geometry for diagnosing double vision: separation, cant (angle between the eyes' view directions), per-eye
        // pose
-        static float lastIpd = -1.0f, lastCant = -1.0f;
+        static float lastIpd = -1.0f;
+        static float lastCant = -1.0f;
         static unsigned n = 0;
-        const float dx = e1.p[0] - e0.p[0], dy = e1.p[1] - e0.p[1], dz = e1.p[2] - e0.p[2];
+        const float dx = e1.p[0] - e0.p[0];
+        const float dy = e1.p[1] - e0.p[1];
+        const float dz = e1.p[2] - e0.p[2];
         const float ipd = std::sqrt(dx * dx + dy * dy + dz * dz) * 1000.0f;
         float dd = std::fabs(e0.q[0] * e1.q[0] + e0.q[1] * e1.q[1] + e0.q[2] * e1.q[2] + e0.q[3] * e1.q[3]);
         if (dd > 1.0f) {
@@ -67,12 +71,13 @@ static void updateXrEyeData() {
         }
         const float cant = 2.0f * std::acos(dd) * 57.29578f;  // total rotation between the two eye orientations
         // each eye's forward vector (-z of its pose) -> yaw / pitch in degrees in the OpenXR LOCAL frame
-        float yaw[2], pit[2];
+        float yaw[2];
+        float pit[2];
         for (int i = 0; i < 2; i++) {
             const vrxr::Eye &e = vrxr::eye(i);
-            const float x = -2.0f * (e.q[0] * e.q[2] + e.q[3] * e.q[1]),
-                        y = -2.0f * (e.q[1] * e.q[2] - e.q[3] * e.q[0]),
-                        z = -(1.0f - 2.0f * (e.q[0] * e.q[0] + e.q[1] * e.q[1]));
+            const float x = -2.0f * (e.q[0] * e.q[2] + e.q[3] * e.q[1]);
+            const float y = -2.0f * (e.q[1] * e.q[2] - e.q[3] * e.q[0]);
+            const float z = -(1.0f - 2.0f * (e.q[0] * e.q[0] + e.q[1] * e.q[1]));
             yaw[i] = std::atan2(x, -z) * 57.29578f;
             pit[i] = std::atan2(y, std::sqrt(x * x + z * z)) * 57.29578f;
         }
@@ -113,7 +118,7 @@ static void xrFrameStart() {
 static void placeInHeadFrame(float x, float y, float z, float out[3]) {  // recentered head frame -> OpenXR LOCAL
     float R[9];
     quatToMat(g_qref, R);
-    for (int i = 0; i < 3; i++) {
+    for (std::size_t i = 0; i < 3; i++) {
         out[i] = g_pref[i] + R[3 * i] * x + R[3 * i + 1] * y + R[3 * i + 2] * z;
     }
 }

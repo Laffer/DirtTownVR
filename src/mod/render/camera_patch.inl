@@ -25,19 +25,24 @@ static void removeInjectedTurn(const float *f, float (&Vg)[3][3], float (&dp)[3]
     const float sgn = (Vg[0][0] * (-fwv[2]) - Vg[0][2] * (-fwv[0])) >= 0.0f
                           ? 1.0f
                           : -1.0f;  // which way a +y rotation turns relative to "right"
-    const float ph = g_cplIa[0] * sgn, cy = std::cos(ph), sy = std::sin(ph);
+    const float ph = g_cplIa[0] * sgn;
+    const float cy = std::cos(ph);
+    const float sy = std::sin(ph);
     const float Ry[3][3] = {{cy, 0, sy}, {0, 1, 0}, {-sy, 0, cy}};
     {  // the camera orbited a pivot straight ahead of it by the injected yaw: put the eye back where it would have been
-        float fx = -Vg[2][0], fz = -Vg[2][2];
+        float fx = -Vg[2][0];
+        float fz = -Vg[2][2];
         const float hl = std::sqrt(fx * fx + fz * fz);
         if (g_cplMode == 0 && g_fpHave && !g_fpAct) {  // on-foot third person: orbit about the tracked character
-            const float dx = f[64] - g_fpWorld[0], dz = f[66] - g_fpWorld[2];
+            const float dx = f[64] - g_fpWorld[0];
+            const float dz = f[66] - g_fpWorld[2];
             dp[0] = (cy * dx - sy * dz) - dx;
             dp[2] = (sy * dx + cy * dz) - dz;
         } else if (hl > 0.2f && g_pivR != 0.0f) {
             fx /= hl;
             fz /= hl;
-            const float rx = cy * fx - sy * fz, rz = sy * fx + cy * fz;  // forward rotated back by the injected yaw
+            const float rx = cy * fx - sy * fz;
+            const float rz = sy * fx + cy * fz;  // forward rotated back by the injected yaw
             dp[0] = -g_pivR * (rx - fx);
             dp[2] = -g_pivR * (rz - fz);
         }
@@ -52,7 +57,8 @@ static void removeInjectedTurn(const float *f, float (&Vg)[3][3], float (&dp)[3]
             T[i][j] = acc;
         }
     }
-    const float cp = std::cos(g_cplIa[1]), sp = std::sin(g_cplIa[1]);
+    const float cp = std::cos(g_cplIa[1]);
+    const float sp = std::sin(g_cplIa[1]);
     const float Mx[3][3] = {{1, 0, 0}, {0, cp, -sp}, {0, sp, cp}};
     for (int i = 0; i < 3; i++) {
         for (int j = 0; j < 3; j++) {
@@ -68,12 +74,14 @@ static void removeInjectedTurn(const float *f, float (&Vg)[3][3], float (&dp)[3]
 // The pitch and horizon roll offsets of the settings.
 static void pitchAndRoll(float (&Vg)[3][3]) {
     {  // pitch offset: tilt the game camera about its own right axis by the pitch offset
-        const float alpha =
-            (g_pitchOff + (g_fpValid ? g_fpPitch : 0.0f)) * (float)(kPi / 180.0) + (g_fpValid ? g_fpOverS : 0.0f);
+        const float alpha = (g_pitchOff + (g_fpValid ? g_fpPitch : 0.0f)) * static_cast<float>(kPi / 180.0) +
+                            (g_fpValid ? g_fpOverS : 0.0f);
         if (std::fabs(alpha) > 1e-4f) {
-            const float c = std::cos(alpha), sn = std::sin(alpha);
+            const float c = std::cos(alpha);
+            const float sn = std::sin(alpha);
             for (int j = 0; j < 3; j++) {
-                const float r1 = Vg[1][j], r2 = Vg[2][j];
+                const float r1 = Vg[1][j];
+                const float r2 = Vg[2][j];
                 Vg[1][j] = c * r1 + sn * r2;
                 Vg[2][j] = -sn * r1 + c * r2;
             }
@@ -81,9 +89,12 @@ static void pitchAndRoll(float (&Vg)[3][3]) {
     }
     if (std::fabs(g_rollOff) >
         1e-3f) {  // horizon roll: turn the camera about its own forward axis (positive: the view turns clockwise)
-        const float be = g_rollOff * (float)(kPi / 180.0), c = std::cos(be), sn = std::sin(be);
+        const float be = g_rollOff * static_cast<float>(kPi / 180.0);
+        const float c = std::cos(be);
+        const float sn = std::sin(be);
         for (int j = 0; j < 3; j++) {
-            const float r0 = Vg[0][j], r1 = Vg[1][j];
+            const float r0 = Vg[0][j];
+            const float r1 = Vg[1][j];
             Vg[0][j] = c * r0 + sn * r1;
             Vg[1][j] = -sn * r0 + c * r1;
         }
@@ -94,7 +105,8 @@ static void pitchAndRoll(float (&Vg)[3][3]) {
 // this eye's projection.
 static void writeCameraBlock(float *f, int eye, bool patchCamPos, const float (&Vg)[3][3], const float (&ev)[3],
                              const float (&ev0)[3], const float *Qr) {
-    float Ve[3][3], t[3];
+    float Ve[3][3];
+    float t[3];
     for (int i = 0; i < 3; i++) {
         for (int j = 0; j < 3; j++) {
             float acc = 0;
@@ -111,7 +123,10 @@ static void writeCameraBlock(float *f, int eye, bool patchCamPos, const float (&
         }
         t[i] = -acc;
     }
-    float a, c, sx, sy;
+    float a;
+    float c;
+    float sx;
+    float sy;
     frustumParams(eye, a, c, sx, sy);
     const float nearP = f[14];
 
@@ -208,7 +223,8 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
         g_fpAct = g_fpOn && !g_inVeh;
         learnOrbitRadius(f);
     }
-    float Vg[3][3], ev[3] = {xe.ev[0], xe.ev[1] + g_heightOff, xe.ev[2]};
+    float Vg[3][3];
+    float ev[3] = {xe.ev[0], xe.ev[1] + g_heightOff, xe.ev[2]};
     const float ev0[3] = {ev[0], ev[1], ev[2]};
     for (int i = 0; i < 3; i++) {
         for (int j = 0; j < 3; j++) {
@@ -259,7 +275,9 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
             Rcb[i * 3 + j] = Vg[j][i];
         }
     }
-    float Rcb0[9], tkR[9], tkD[3] = {0, 0, 0};  // v0.9.84: carried pose, step-predicted cab and eye offset
+    float Rcb0[9];
+    float tkR[9];
+    float tkD[3] = {0, 0, 0};  // v0.9.84: carried pose, step-predicted cab and eye offset
     memcpy(Rcb0, Rcb, sizeof Rcb0);
     bool tkOk = false;
     bool cfUsed = false;  // v0.9.85: tkR / tkD are this frame's measured cab (not a prediction)

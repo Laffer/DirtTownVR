@@ -22,8 +22,8 @@ static std::string vkDisplay(int vk) {
     std::string t = vkToText(vk);
     if (t.rfind("0x", 0) == 0) {
         char n[64] = {0};
-        const UINT sc = MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC);
-        if (GetKeyNameTextA((LONG)sc << 16, n, sizeof n) > 0) {
+        const UINT sc = MapVirtualKeyA(static_cast<UINT>(vk), MAPVK_VK_TO_VSC);
+        if (GetKeyNameTextA(static_cast<LONG>(sc) << 16, n, sizeof n) > 0) {
             return std::string(n) + " (" + t + ")";
         }
     }
@@ -33,13 +33,13 @@ static std::string vkDisplay(int vk) {
 static float iniF(const char *k, float d) {
     char b[64];
     GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
-    return b[0] ? (float)atof(b) : d;
+    return parseFloat(b, d);
 }
 
 static int iniKey(const char *k, int d) {
     char b[64];
     GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
-    return b[0] ? textToVk(b, d) : d;
+    return (b[0] != 0) ? textToVk(b, d) : d;
 }
 
 static void iniPut(const char *k, const char *v) {
@@ -87,8 +87,8 @@ static void saveSettings() {
     iniPutI("music_last_file", g_musLastFile);
     iniPutI("music_last_station", g_musLastStation);
     iniPutI("music_cab_mode", g_musCab);
-    iniPutI("music_cab_width_cm", (int)std::lround(g_musCabW * 100.0f));
-    iniPutI("music_cab_place_cm", (int)std::lround(g_musPlaceD * 100.0f));
+    iniPutI("music_cab_width_cm", static_cast<int>(std::lround(g_musCabW * 100.0f)));
+    iniPutI("music_cab_place_cm", static_cast<int>(std::lround(g_musPlaceD * 100.0f)));
     for (int v = 0; v <= kVehN; v++) {
         WritePrivateProfileStringA("vr", kMusCabOldIni[v], nullptr, iniPath().c_str());  // v0.10.0 per-vehicle spots
     }
@@ -96,7 +96,7 @@ static void saveSettings() {
         char k[32];
         for (int i = 0; i < 32; i++) {
             snprintf(k, sizeof k, "music_cab_%d", i + 1);
-            if (i >= (int)g_musSpots.size()) {
+            if (i >= static_cast<int>(g_musSpots.size())) {
                 WritePrivateProfileStringA("vr", k, nullptr, iniPath().c_str());
                 continue;
             }
@@ -107,14 +107,15 @@ static void saveSettings() {
                      sp.Q[1], sp.Q[2], sp.Q[3], sp.W);
             v = b;
             for (size_t j = 0; j < sp.pts.size(); j++) {
-                snprintf(b, sizeof b, "%s%.3f", j % 3 ? "," : ";", sp.pts[j]);
+                snprintf(b, sizeof b, "%s%.3f", ((j % 3) != 0u) ? "," : ";", sp.pts[j]);
                 v += b;
             }
             iniPut(k, v.c_str());
         }
     }
     for (int a = 0; a < kBindN; a++) {
-        char k[40], v[96];
+        char k[40];
+        char v[96];
         snprintf(k, sizeof k, "bind%d_dev", a);
         iniPut(k, g_bind[a].dev);
         snprintf(k, sizeof k, "bind%d_btn", a);
@@ -138,7 +139,7 @@ static void saveSettings() {
     iniPutI("ffb_tool_pct", g_ffbToolPct);
     for (int i = 0; i < FX_N; i++) {
         iniPutI(kFxKey[i], g_fx[0][i]);
-        std::string k = std::string("ffb_stick_") + (kFxKey[i] + 4);
+        std::string const k = std::string("ffb_stick_") + (kFxKey[i] + 4);
         iniPutI(k.c_str(), g_fx[1][i]);
     }
     iniPutI("ffb_debug_overlay", g_ffbDbgMode);
@@ -163,7 +164,7 @@ static void saveSettings() {
     iniPutI("auto_recenter", g_autoRecenter ? 1 : 0);
     iniPutF("auto_recenter_s", g_arSecs);
     {
-        auto putK = [](const char *k, float v) {
+        auto const putK = [](const char *k, float v) {
             char b[32];
             snprintf(b, sizeof b, "%.7f", v);
             iniPut(k, b);
@@ -221,32 +222,36 @@ static void
 loadSimFfb() {  // v0.10.3: also on a change of vrprobe.ini while the game runs (flat edition: the launcher is the menu)
     g_simOn = iniF("simhub_on", 0.0f) != 0.0f;
     g_ffbOn = iniF("ffb_on", 0.0f) != 0.0f;
-    g_ffbGain = (int)clampf(iniF("ffb_strength_pct", 70.0f), 0.0f, 200.0f);
-    g_ffbSpring = (int)clampf(iniF("ffb_spring_pct", 100.0f), 0.0f, 200.0f);
-    g_ffbFx = (int)clampf(iniF("ffb_effects_pct", 100.0f), 0.0f, 200.0f);
+    g_ffbGain = static_cast<int>(clampf(iniF("ffb_strength_pct", 70.0f), 0.0f, 200.0f));
+    g_ffbSpring = static_cast<int>(clampf(iniF("ffb_spring_pct", 100.0f), 0.0f, 200.0f));
+    g_ffbFx = static_cast<int>(clampf(iniF("ffb_effects_pct", 100.0f), 0.0f, 200.0f));
     g_ffbInvert = iniF("ffb_invert", 0.0f) != 0.0f;
-    g_ffbStickPct = (int)clampf(
-        iniF("ffb_stick_strength_pct", g_ffbGain * clampf(iniF("ffb_stick_pct", 100.0f), 0.0f, 300.0f) * 0.01f), 0.0f,
-        200.0f);  // first time: same feel as before
-    g_ffbToolPct = (int)clampf(iniF("ffb_tool_pct", 100.0f), 0.0f, 300.0f);
-    g_ffbDbgMode = (int)clampf(iniF("ffb_debug_overlay", 0.0f), 0.0f, 3.0f);
+    g_ffbStickPct = static_cast<int>(
+        clampf(iniF("ffb_stick_strength_pct",
+                    static_cast<float>(g_ffbGain) * clampf(iniF("ffb_stick_pct", 100.0f), 0.0f, 300.0f) * 0.01f),
+               0.0f,
+               200.0f));  // first time: same feel as before
+    g_ffbToolPct = static_cast<int>(clampf(iniF("ffb_tool_pct", 100.0f), 0.0f, 300.0f));
+    g_ffbDbgMode = static_cast<int>(clampf(iniF("ffb_debug_overlay", 0.0f), 0.0f, 3.0f));
     g_ffbTp = iniF("ffb_third_person", 1.0f) != 0.0f;
     for (int i = 0; i < FX_N; i++) {  // first time: from the older group settings
-        const float d = i <= FX_DAMPER ? (float)g_ffbSpring : (i <= FX_RUMBLE ? (float)g_ffbFx : (float)g_ffbToolPct);
-        g_fx[0][i] = (int)clampf(iniF(kFxKey[i], d), 0.0f, 300.0f);
+        const float d = i <= FX_DAMPER
+                            ? static_cast<float>(g_ffbSpring)
+                            : (i <= FX_RUMBLE ? static_cast<float>(g_ffbFx) : static_cast<float>(g_ffbToolPct));
+        g_fx[0][i] = static_cast<int>(clampf(iniF(kFxKey[i], d), 0.0f, 300.0f));
         const std::string k =
             std::string("ffb_stick_") +
             (kFxKey[i] + 4);  // ffb_stick_fx_..._pct; first time: same as the shared value before v0.9.70
-        g_fx[1][i] = (int)clampf(iniF(k.c_str(), (float)g_fx[0][i]), 0.0f, 300.0f);
+        g_fx[1][i] = static_cast<int>(clampf(iniF(k.c_str(), static_cast<float>(g_fx[0][i])), 0.0f, 300.0f));
     }
     GetPrivateProfileStringA("vr", "ffb_wheel", "", g_ffbWheel, sizeof g_ffbWheel, iniPath().c_str());
     GetPrivateProfileStringA("vr", "ffb_stick", "", g_ffbStick, sizeof g_ffbStick, iniPath().c_str());
-    g_simPort = (int)clampf(iniF("simhub_port", 30777.0f), 1024.0f, 65535.0f);
+    g_simPort = static_cast<int>(clampf(iniF("simhub_port", 30777.0f), 1024.0f, 65535.0f));
     g_simSmoothMs = clampf(iniF("simhub_smooth_ms", 100.0f), 20.0f, 500.0f);
     g_simRampS = clampf(iniF("simhub_ramp_s", 0.8f), 0.1f, 3.0f);
-    g_vehSel = (int)clampf(iniF("simhub_vehicle", 0.0f), 0.0f, (float)kVehN);
-    g_simStrength = (int)clampf(iniF("simhub_strength_pct", 100.0f), 0.0f, 200.0f);
-    g_simTiltMax = (int)clampf(iniF("simhub_tilt_max_deg", 60.0f), 10.0f, 90.0f);
+    g_vehSel = static_cast<int>(clampf(iniF("simhub_vehicle", 0.0f), 0.0f, static_cast<float>(kVehN)));
+    g_simStrength = static_cast<int>(clampf(iniF("simhub_strength_pct", 100.0f), 0.0f, 200.0f));
+    g_simTiltMax = static_cast<int>(clampf(iniF("simhub_tilt_max_deg", 60.0f), 10.0f, 90.0f));
 }
 
 static void loadSettings() {
@@ -260,14 +265,14 @@ static void loadSettings() {
         g_keyMus[m] = iniKey(kMusKeyIni[m], g_keyMus[m]);
     }
     g_musSource = iniF("music_source", 0.0f) != 0.0f ? 1 : 0;
-    g_musVol = (int)clampf(iniF("music_volume", 60.0f), 0.0f, 100.0f);
+    g_musVol = static_cast<int>(clampf(iniF("music_volume", 60.0f), 0.0f, 100.0f));
     g_musShuffle = iniF("music_shuffle", 0.0f) != 0.0f;
     g_musPopup = iniF("music_popup", 1.0f) != 0.0f;
-    g_musPopupS = (int)clampf(iniF("music_popup_s", 5.0f), 1.0f, 30.0f);
+    g_musPopupS = static_cast<int>(clampf(iniF("music_popup_s", 5.0f), 1.0f, 30.0f));
     g_musAutoplay = iniF("music_autoplay", 0.0f) != 0.0f;
-    g_musLastFile = (int)iniF("music_last_file", -1.0f);
-    g_musLastStation = (int)clampf(iniF("music_last_station", 0.0f), 0.0f, 9999.0f);
-    g_musCab = (int)clampf(iniF("music_cab_mode", 2.0f), 0.0f, 2.0f);
+    g_musLastFile = static_cast<int>(iniF("music_last_file", -1.0f));
+    g_musLastStation = static_cast<int>(clampf(iniF("music_last_station", 0.0f), 0.0f, 9999.0f));
+    g_musCab = static_cast<int>(clampf(iniF("music_cab_mode", 2.0f), 0.0f, 2.0f));
     g_musCabW = clampf(iniF("music_cab_width_cm", 20.0f), 8.0f, 60.0f) / 100.0f;
     g_musPlaceD = clampf(iniF("music_cab_place_cm", 60.0f), 25.0f, 150.0f) / 100.0f;
     g_musSpots.clear();
@@ -278,8 +283,15 @@ static void loadSettings() {
         snprintf(k, sizeof k, "music_cab_%d", i + 1);
         GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
         MusSpot sp;
-        const int nv = sscanf(b, "%f,%f,%f,%f,%f,%f,%f,%f", &sp.A[0], &sp.A[1], &sp.A[2], &sp.Q[0], &sp.Q[1], &sp.Q[2],
-                              &sp.Q[3], &sp.W);
+        float head[8] = {};  // anchor x, y, z, orientation x, y, z, w, card width
+        const int nv = parseList(b, ',', head, 8);
+        for (int j = 0; j < 3; j++) {
+            sp.A[j] = head[j];
+        }
+        for (int j = 0; j < 4; j++) {
+            sp.Q[j] = head[3 + j];
+        }
+        sp.W = nv >= 8 ? head[7] : 0.0f;
         if (nv < 7) {
             continue;
         }
@@ -287,11 +299,9 @@ static void loadSettings() {
             sp.W = g_musCabW;
         }
         for (char *c = strchr(b, ';'); c; c = strchr(c + 1, ';')) {
-            float x, y, z;
-            if (sscanf(c + 1, "%f,%f,%f", &x, &y, &z) == 3) {
-                sp.pts.push_back(x);
-                sp.pts.push_back(y);
-                sp.pts.push_back(z);
+            float xyz[3];
+            if (parseList(c + 1, ',', xyz, 3) == 3) {
+                sp.pts.insert(sp.pts.end(), xyz, xyz + 3);
             }
         }
         if (sp.pts.size() >= 18) {
@@ -299,25 +309,27 @@ static void loadSettings() {
         }
     }
     {  // the folder may have letters outside ASCII: read it with the wide API
-        wchar_t ip[MAX_PATH], b[1024];
+        wchar_t ip[MAX_PATH];
+        wchar_t b[1024];
         MultiByteToWideChar(CP_ACP, 0, iniPath().c_str(), -1, ip, MAX_PATH);
         GetPrivateProfileStringW(L"vr", L"music_folder", L"", b, 1024, ip);
         g_musFolder = b;
     }
     {
-        const int pct = (int)iniF("screenshot_size_pct", 50.0f);
+        const int pct = static_cast<int>(iniF("screenshot_size_pct", 50.0f));
         g_shotDiv = pct >= 100 ? 1 : (pct >= 50 ? 2 : 4);
     }
     for (int a = 0; a < kBindN; a++) {
         bindReset(a);
-        char k[40], b[96];
+        char k[40];
+        char b[96];
         snprintf(k, sizeof k, "bind%d_dev", a);
         GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
         snprintf(g_bind[a].dev, sizeof g_bind[a].dev, "%s", b);
         snprintf(k, sizeof k, "bind%d_btn", a);
         GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
         int v[3] = {-1, -1, -1};
-        if (sscanf(b, "%d,%d,%d", &v[0], &v[1], &v[2]) >= 1 && g_bind[a].dev[0]) {
+        if (parseList(b, ',', v, 3) >= 1 && (g_bind[a].dev[0] != 0)) {
             for (int j = 0; j < 3; j++) {
                 if (v[j] >= 0 && v[j] < 256) {
                     g_bind[a].btn[g_bind[a].nb++] = v[j];
@@ -326,9 +338,12 @@ static void loadSettings() {
         }
         snprintf(k, sizeof k, "bind%d_axis", a);
         GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
-        int ax = -1, dir = 0, rest = 0;
-        if (sscanf(b, "%d,%d,%d", &ax, &dir, &rest) == 3 && ax >= 0 && ax < 16 && (dir == 1 || dir == -1) &&
-            g_bind[a].dev[0]) {
+        int axis[3] = {-1, 0, 0};  // axis, direction, rest position
+        const int &ax = axis[0];
+        const int &dir = axis[1];
+        const int &rest = axis[2];
+        if (parseList(b, ',', axis, 3) == 3 && ax >= 0 && ax < 16 && (dir == 1 || dir == -1) &&
+            (g_bind[a].dev[0] != 0)) {
             g_bind[a].ax = ax + 1;
             g_bind[a].axDir = dir;
             g_bind[a].axRest = rest;
@@ -337,21 +352,21 @@ static void loadSettings() {
             g_bind[a].dev[0] = 0;
         }
         snprintf(k, sizeof k, "bind%d_hold_s", a);
-        g_bind[a].hold = clampf(iniF(k, g_bind[a].nb ? 0.0f : (a < 2 ? 2.0f : 0.0f)), 0.0f, 10.0f);
+        g_bind[a].hold = clampf(iniF(k, (g_bind[a].nb != 0) ? 0.0f : (a < 2 ? 2.0f : 0.0f)), 0.0f, 10.0f);
     }
     g_couple = iniF("couple_head", 1.0f) != 0.0f;
     g_autoRecenter = iniF("auto_recenter", 1.0f) != 0.0f;
     g_arSecs = clampf(iniF("auto_recenter_s", 8.0f), 1.0f, 30.0f);
     {  // sensitivities: older versions saved them rounded to 3 decimals (0.0024 -> 0.002), which made the view jump;
        // those are discarded
-        auto okK = [](float k) {
+        auto const okK = [](float k) {
             if (k == 0.0f || std::fabs(k) < 0.0003f || std::fabs(k) > 0.02f) {
                 return 0.0f;
             }
             const float m = k * 1000.0f;
             return std::fabs(m - std::round(m)) < 2e-3f ? 0.0f : k;
         };
-        auto ratioOk = [](float ky, float kp) {
+        auto const ratioOk = [](float ky, float kp) {
             return ky != 0.0f && kp != 0.0f && std::fabs(kp) / std::fabs(ky) > 0.7f &&
                    std::fabs(kp) / std::fabs(ky) < 1.4f;
         };
@@ -382,7 +397,7 @@ static void loadSettings() {
         g_cplLag = clampf(iniF("couple_delay_frames", 2.0f), 0.0f, 8.0f);
         g_loadScr = iniF("loading_screen", 1.0f) != 0.0f;
         g_cplAxes = iniF("couple_axes", 1.0f) >= 0.5f ? 1 : 0;
-        g_posLock = (int)clampf(iniF("cab_pos_pct", 100.0f), 0.0f, 100.0f);
+        g_posLock = static_cast<int>(clampf(iniF("cab_pos_pct", 100.0f), 0.0f, 100.0f));
         g_rotLock = iniF("cab_rot_lock", 1.0f) != 0.0f;
     }
     g_fpUp = clampf(iniF("fp_head_m", 1.8f), -2.0f, 3.0f);
@@ -393,12 +408,12 @@ static void loadSettings() {
     }
     g_dynOn = iniF("dyn_res", 0.0f) != 0.0f;
     g_diagJoy = iniF("diag_joy", 1.0f) != 0.0f;
-    g_dynMin = (int)clampf(iniF("dyn_res_min_pct", 70.0f), 50.0f, 95.0f);
+    g_dynMin = static_cast<int>(clampf(iniF("dyn_res_min_pct", 70.0f), 50.0f, 95.0f));
     g_dynMin = (g_dynMin / 5) * 5;
-    g_vigMode = (int)clampf(iniF("vignette_mode", 0.0f), 0.0f, 2.0f);
-    g_vigPct = (int)clampf(iniF("vignette_pct", 50.0f), 10.0f, 300.0f);
-    g_vigDeg = (int)clampf(iniF("vignette_turn_deg", 8.0f), 0.0f, 360.0f);
-    g_msSmoothMs = (int)clampf(iniF("mouse_smooth_ms", 0.0f), 0.0f, 100.0f);
+    g_vigMode = static_cast<int>(clampf(iniF("vignette_mode", 0.0f), 0.0f, 2.0f));
+    g_vigPct = static_cast<int>(clampf(iniF("vignette_pct", 50.0f), 10.0f, 300.0f));
+    g_vigDeg = static_cast<int>(clampf(iniF("vignette_turn_deg", 8.0f), 0.0f, 360.0f));
+    g_msSmoothMs = static_cast<int>(clampf(iniF("mouse_smooth_ms", 0.0f), 0.0f, 100.0f));
     g_tpTrack = false;  // third person motion tracking is switched off for good (values are held in third person)
     g_fpFwd = clampf(iniF("fp_forward_m", 0.0f), -2.0f, 2.0f);
     g_fpPitch = clampf(iniF("fp_pitch_deg", 0.0f), -45.0f, 45.0f);
@@ -412,27 +427,27 @@ static void loadSettings() {
     g_vehRecenter = iniF("recenter_on_vehicle", 0.0f) != 0.0f;
     g_heightOff = clampf(iniF("height_offset_m", 0.0f), -2.0f, 3.0f);
     g_dualSetting = iniF("dual_eye", 1.0f) != 0.0f;
-    g_cursorMode = (int)clampf(iniF("cursor_mode", 0.0f), 0.0f, 2.0f);
+    g_cursorMode = static_cast<int>(clampf(iniF("cursor_mode", 0.0f), 0.0f, 2.0f));
     g_cursorHide = clampf(iniF("cursor_hide_s", 2.5f), 0.3f, 30.0f);
-    g_mirror = (int)clampf(iniF("mirror", 1.0f), 0.0f, 2.0f);
+    g_mirror = static_cast<int>(clampf(iniF("mirror", 1.0f), 0.0f, 2.0f));
     g_uiWidth = clampf(iniF("ui_width_m", 1.8f), 0.5f, 6.0f);
     g_uiDist = clampf(iniF("ui_distance_m", 1.5f), 0.4f, 6.0f);
     g_menuX = clampf(iniF("menu_offset_x", 0.0f), -1.2f, 1.2f);
     g_menuY = clampf(iniF("menu_offset_y", 0.0f), -0.9f, 0.9f);
-    g_musAlpha = (int)clampf(iniF("music_opacity_pct", 100.0f), 10.0f, 100.0f);
+    g_musAlpha = static_cast<int>(clampf(iniF("music_opacity_pct", 100.0f), 10.0f, 100.0f));
     g_xrScale = clampf(iniF("world_scale", 1.0f), 0.1f, 10.0f);
     g_holdS = clampf(iniF("gesture_hold_s", 2.0f), 0.5f, 10.0f);
-    g_renderScale = (int)clampf(iniF("render_scale_pct", 100.0f), 50.0f, 150.0f);
+    g_renderScale = static_cast<int>(clampf(iniF("render_scale_pct", 100.0f), 50.0f, 150.0f));
     g_renderScale = (g_renderScale / 5) * 5;
     g_scaleApplied = g_renderScale;
     g_matchFov = iniF("match_headset_fov", 0.0f) > 0.5f;
-    g_fovMode = (int)clampf(iniF("fov_mode", 0.0f), 0.0f, 2.0f);
-    g_fovInner = (int)clampf(iniF("fov_inner_pct", 40.0f), 10.0f, 95.0f);
-    g_fovOuter = (int)clampf(iniF("fov_outer_pct", 75.0f), (float)g_fovInner + 5.0f, 150.0f);
-    g_fovStrength = (int)clampf(iniF("fov_strength", 1.0f), 0.0f, 2.0f);
-    g_fovDebug = (int)clampf(iniF("fov_debug", 0.0f), 0.0f, 1.0f);
-    g_fovX = (int)clampf(iniF("fov_x_pct", 0.0f), -40.0f, 40.0f);
-    g_fovY = (int)clampf(iniF("fov_y_pct", 0.0f), -40.0f, 40.0f);
+    g_fovMode = static_cast<int>(clampf(iniF("fov_mode", 0.0f), 0.0f, 2.0f));
+    g_fovInner = static_cast<int>(clampf(iniF("fov_inner_pct", 40.0f), 10.0f, 95.0f));
+    g_fovOuter = static_cast<int>(clampf(iniF("fov_outer_pct", 75.0f), static_cast<float>(g_fovInner) + 5.0f, 150.0f));
+    g_fovStrength = static_cast<int>(clampf(iniF("fov_strength", 1.0f), 0.0f, 2.0f));
+    g_fovDebug = static_cast<int>(clampf(iniF("fov_debug", 0.0f), 0.0f, 1.0f));
+    g_fovX = static_cast<int>(clampf(iniF("fov_x_pct", 0.0f), -40.0f, 40.0f));
+    g_fovY = static_cast<int>(clampf(iniF("fov_y_pct", 0.0f), -40.0f, 40.0f));
 
     if (iniF("settings_rev", 0.0f) < 93.0f) {
         g_simOn = false;  // v0.8.8: SimHub output is experimental and off by default (one-time)

@@ -7,7 +7,7 @@ static bool mouseBlockNow() {
 
 static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
     if (a) {  // injected mouse movement for the head-coupled camera
-        Lock l;
+        Lock const l;
         if ((std::fabs(g_cplPend[0]) > 0.01f || std::fabs(g_cplPend[1]) > 0.01f || std::fabs(g_msOut[0]) > 0.001f ||
              std::fabs(g_msOut[1]) > 0.001f) &&
             menuCursorNow()) {
@@ -22,7 +22,8 @@ static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
             SDL_Window *fw = g_real.SDL_GetKeyboardFocus();
             a->motion.windowID = fw ? g_real.SDL_GetWindowID(fw) : 0;
             {
-                float mx = 0, my = 0;
+                float mx = 0;
+                float my = 0;
                 g_real.SDL_GetMouseState(&mx, &my);
                 a->motion.x = mx;
                 a->motion.y = my;
@@ -46,12 +47,12 @@ static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
                    a->type == SDL_EVENT_MOUSE_MOTION) {  // menu open: the mouse moves the menu cursor, not the game
             if (g_menuDrag) {  // dragging by the title: the menu moves, the cursor stays on it (1 panel pixel = 0.8 /
                                // PANEL_W of the distance)
-                const float k = 1.2f * 0.8f / (float)PANEL_W;
+                const float k = 1.2f * 0.8f / static_cast<float>(PANEL_W);
                 g_menuX = clampf(g_menuX + a->motion.xrel * k, -1.2f, 1.2f);
                 g_menuY = clampf(g_menuY - a->motion.yrel * k, -0.9f, 0.9f);
             } else {
-                g_mcx = clampf(g_mcx + a->motion.xrel * 1.2f, 0.0f, (float)PANEL_W - 1.0f);
-                g_mcy = clampf(g_mcy + a->motion.yrel * 1.2f, 0.0f, (float)PANEL_H - 1.0f);
+                g_mcx = clampf(g_mcx + a->motion.xrel * 1.2f, 0.0f, static_cast<float>(PANEL_W) - 1.0f);
+                g_mcy = clampf(g_mcy + a->motion.yrel * 1.2f, 0.0f, static_cast<float>(PANEL_H) - 1.0f);
                 g_panelDirty = true;
             }
             drop = true;
@@ -80,11 +81,15 @@ static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
             drop = true;
         } else if ((a->type == SDL_EVENT_MOUSE_MOTION || a->type == SDL_EVENT_MOUSE_WHEEL) && mouseBlockNow()) {
             drop = true;
-        } else if ((a->type == SDL_EVENT_KEY_DOWN || a->type == SDL_EVENT_KEY_UP) && a->key.raw &&
-                   ((g_keyMouseBlk && (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK) == g_keyMouseBlk) ||
-                    (g_keyShot && g_xrOk && (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK) == g_keyShot) ||
-                    (g_keyFlat && g_xrOk && (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK) == g_keyFlat) || [&] {
-                        const int vk = (int)MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK);
+        } else if ((a->type == SDL_EVENT_KEY_DOWN || a->type == SDL_EVENT_KEY_UP) && (a->key.raw != 0u) &&
+                   (((g_keyMouseBlk != 0) &&
+                     static_cast<int>(MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK)) == g_keyMouseBlk) ||
+                    ((g_keyShot != 0) && g_xrOk &&
+                     static_cast<int>(MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK)) == g_keyShot) ||
+                    ((g_keyFlat != 0) && g_xrOk &&
+                     static_cast<int>(MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK)) == g_keyFlat) ||
+                    [&] {
+                        const int vk = static_cast<int>(MapVirtualKeyW(a->key.raw, MAPVK_VSC_TO_VK));
                         for (int m = 0; m < 5; m++) {
                             if (g_keyMus[m] && vk == g_keyMus[m]) {
                                 return true;
@@ -106,12 +111,14 @@ static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
     bool swallow = false;
     if (r && a && a->type == SDL_EVENT_MOUSE_MOTION) {
         g_inMotion++;
-        Lock l;
+        Lock const l;
         if (g_fpAct && g_fpOver != 0.0f &&
             g_kP != 0.0f) {  // looking back from the extra pitch: use it up before the game camera moves
-            const float k = curK(1), dp = k * a->motion.yrel;
+            const float k = curK(1);
+            const float dp = k * a->motion.yrel;
             if (g_fpOver * dp < 0.0f) {
-                const float sgn = g_fpOver > 0.0f ? 1.0f : -1.0f, cut = std::fmin(std::fabs(g_fpOver), std::fabs(dp));
+                const float sgn = g_fpOver > 0.0f ? 1.0f : -1.0f;
+                const float cut = std::fmin(std::fabs(g_fpOver), std::fabs(dp));
                 g_fpOver -= sgn * cut;
                 a->motion.yrel = (dp + sgn * cut) / k;
             }

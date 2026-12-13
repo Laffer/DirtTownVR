@@ -8,6 +8,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -46,7 +47,7 @@ struct Check {
     int state;
 };  // 0 ok, 1 warning, 2 missing
 
-enum {
+enum : std::uint8_t {
     B_BROWSE = 1,
     B_INSTALL,
     B_LOG,
@@ -72,13 +73,13 @@ enum {
 };
 
 struct Btn {
-    int id;
+    int id{};
     RectF r;
 };
 
 #ifdef DT_FLAT
 // flat edition options
-enum {
+enum : std::uint8_t {
     K_TOG,
     K_INT,
     K_F1,
@@ -95,7 +96,7 @@ struct FOpt {
     const wchar_t *unit;
 };
 
-enum {
+enum : std::uint16_t {
     B_TAB0 = 60,
     B_FFBTEST = 64,
     B_OPT0 = 100,
@@ -188,8 +189,8 @@ void doReset();
 // draw.cpp
 extern Color cPaper, cInk, cGrey, cRed, cDot, cBoard, cGreen, cAmber;
 extern FontFamily *g_fam, *g_mono;
-void text(Graphics &g, const std::wstring &s, FontFamily *fam, float px, int style, const Color &c, float x, float y,
-          float w, StringAlignment al = StringAlignmentNear, bool path = false);
+void text(Graphics &g, const std::wstring &s, FontFamily const *fam, float px, int style, const Color &c, float x,
+          float y, float w, StringAlignment al = StringAlignmentNear, bool path = false);
 void hint(Graphics &g, const std::wstring &s, const Color &c, float x, float y, float w, bool bold = false);
 void roundRect(GraphicsPath &p, float x, float y, float w, float h, float r);
 void stampButton(Graphics &g, int id, const wchar_t *label, float x, float y, float w, float h, bool filled);

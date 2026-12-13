@@ -3,43 +3,43 @@
 static void panelAdjust(int i, int d) {
     switch (i) {
         case 1:
-            g_pitchOff = clampf(g_pitchOff + 1.0f * d, -60.0f, 60.0f);
+            g_pitchOff = clampf(g_pitchOff + 1.0f * static_cast<float>(d), -60.0f, 60.0f);
             break;
         case 101:
-            g_rollOff = clampf(std::round((g_rollOff + 0.5f * d) * 2.0f) / 2.0f, -15.0f, 15.0f);
+            g_rollOff = clampf(std::round((g_rollOff + 0.5f * static_cast<float>(d)) * 2.0f) / 2.0f, -15.0f, 15.0f);
             break;
         case 2:
-            g_heightOff = clampf(g_heightOff + 0.05f * d, -2.0f, 3.0f);
+            g_heightOff = clampf(g_heightOff + 0.05f * static_cast<float>(d), -2.0f, 3.0f);
             break;
         case 3:
             g_fpOn = !g_fpOn;
             break;
         case 4:
-            g_xrScale = clampf(std::round((g_xrScale + 0.05f * d) * 20.0f) / 20.0f, 0.1f, 10.0f);
+            g_xrScale = clampf(std::round((g_xrScale + 0.05f * static_cast<float>(d)) * 20.0f) / 20.0f, 0.1f, 10.0f);
             break;
         case 5:
-            g_uiWidth = clampf(g_uiWidth + 0.1f * d, 0.5f, 6.0f);
+            g_uiWidth = clampf(g_uiWidth + 0.1f * static_cast<float>(d), 0.5f, 6.0f);
             break;
         case 6:
-            g_uiDist = clampf(g_uiDist + 0.1f * d, 0.4f, 6.0f);
+            g_uiDist = clampf(g_uiDist + 0.1f * static_cast<float>(d), 0.4f, 6.0f);
             break;
         case 7:
             g_cursorMode = (g_cursorMode + 3 + d) % 3;
             break;
         case 8:
-            g_cursorHide = clampf(g_cursorHide + 0.5f * d, 0.3f, 30.0f);
+            g_cursorHide = clampf(g_cursorHide + 0.5f * static_cast<float>(d), 0.3f, 30.0f);
             break;
         case 9:
             g_mirror = (g_mirror + 3 + d) % 3;
             break;
         case 14:
-            g_fpUp = clampf(g_fpUp + 0.05f * d, -2.0f, 3.0f);
+            g_fpUp = clampf(g_fpUp + 0.05f * static_cast<float>(d), -2.0f, 3.0f);
             break;
         case 15:
-            g_fpFwd = clampf(g_fpFwd + 0.05f * d, -2.0f, 2.0f);
+            g_fpFwd = clampf(g_fpFwd + 0.05f * static_cast<float>(d), -2.0f, 2.0f);
             break;
         case 16:
-            g_fpPitch = clampf(g_fpPitch + 1.0f * d, -45.0f, 45.0f);
+            g_fpPitch = clampf(g_fpPitch + 1.0f * static_cast<float>(d), -45.0f, 45.0f);
             break;
         case 13:
             g_dualSetting = !g_dualSetting;
@@ -51,7 +51,7 @@ static void panelAdjust(int i, int d) {
             g_autoRecenter = !g_autoRecenter;
             break;
         case 21:
-            g_arSecs = clampf(g_arSecs + 1.0f * d, 1.0f, 30.0f);
+            g_arSecs = clampf(g_arSecs + 1.0f * static_cast<float>(d), 1.0f, 30.0f);
             break;
         case 22:
             g_simOn = !g_simOn;
@@ -69,7 +69,8 @@ static void panelAdjust(int i, int d) {
         case 97:
         case 98:
         case 99:
-            g_fx[g_fxDev][i - 90] = (int)clampf((float)(g_fx[g_fxDev][i - 90] + 10 * d), 0.0f, 300.0f);
+            g_fx[g_fxDev][i - 90] =
+                static_cast<int>(clampf(static_cast<float>(g_fx[g_fxDev][i - 90] + 10 * d), 0.0f, 300.0f));
             break;
         case 100:
             g_fxDev = 1 - g_fxDev;
@@ -97,16 +98,16 @@ static void panelAdjust(int i, int d) {
             g_cockpitMouseLock = g_mouseBlock;
             break;
         case 82:
-            g_ffbGain = (int)clampf((float)(g_ffbGain + 10 * d), 0.0f, 200.0f);
+            g_ffbGain = static_cast<int>(clampf(static_cast<float>(g_ffbGain + 10 * d), 0.0f, 200.0f));
             break;
         case 89:
-            g_ffbStickPct = (int)clampf((float)(g_ffbStickPct + 10 * d), 0.0f, 200.0f);
+            g_ffbStickPct = static_cast<int>(clampf(static_cast<float>(g_ffbStickPct + 10 * d), 0.0f, 200.0f));
             break;
         case 85:
-            g_ffbSpring = (int)clampf((float)(g_ffbSpring + 10 * d), 0.0f, 200.0f);
+            g_ffbSpring = static_cast<int>(clampf(static_cast<float>(g_ffbSpring + 10 * d), 0.0f, 200.0f));
             break;
         case 86:
-            g_ffbFx = (int)clampf((float)(g_ffbFx + 10 * d), 0.0f, 200.0f);
+            g_ffbFx = static_cast<int>(clampf(static_cast<float>(g_ffbFx + 10 * d), 0.0f, 200.0f));
             break;
         case 83:
             ffbCycle(g_ffbWheel, sizeof g_ffbWheel, d);
@@ -115,10 +116,10 @@ static void panelAdjust(int i, int d) {
             ffbCycle(g_ffbStick, sizeof g_ffbStick, d);
             break;
         case 23:
-            g_simPort = (int)clampf((float)(g_simPort + d), 1024.0f, 65535.0f);
+            g_simPort = static_cast<int>(clampf(static_cast<float>(g_simPort + d), 1024.0f, 65535.0f));
             break;
         case 24:
-            g_simSmoothMs = clampf(g_simSmoothMs + 10.0f * d, 20.0f, 500.0f);
+            g_simSmoothMs = clampf(g_simSmoothMs + 10.0f * static_cast<float>(d), 20.0f, 500.0f);
             break;
         case 43:
             g_vehSel = (g_vehSel + kVehN + 1 + d) % (kVehN + 1);
@@ -127,13 +128,13 @@ static void panelAdjust(int i, int d) {
             g_tpTrack = !g_tpTrack;
             break;
         case 42:
-            g_simRampS = clampf(g_simRampS + 0.1f * d, 0.1f, 3.0f);
+            g_simRampS = clampf(g_simRampS + 0.1f * static_cast<float>(d), 0.1f, 3.0f);
             break;
         case 27:
             g_cplAxes = 1 - g_cplAxes;
             break;
         case 41:
-            g_posLock = (int)clampf((float)(g_posLock + 5 * d), 0.0f, 100.0f);
+            g_posLock = static_cast<int>(clampf(static_cast<float>(g_posLock + 5 * d), 0.0f, 100.0f));
             break;
         case 80:
             g_rotLock = !g_rotLock;
@@ -161,7 +162,7 @@ static void panelAdjust(int i, int d) {
         case 66:
         case 109: {
             float &h = g_bind[holdRowBind(i)].hold;
-            h = clampf(std::round((h + 0.5f * d) * 2.0f) / 2.0f, 0.0f, 10.0f);
+            h = clampf(std::round((h + 0.5f * static_cast<float>(d)) * 2.0f) / 2.0f, 0.0f, 10.0f);
             break;
         }
         case 133:
@@ -178,7 +179,7 @@ static void panelAdjust(int i, int d) {
             musicCmd(3);
             break;
         case 125:
-            g_musVol = (int)clampf((float)(g_musVol + 5 * d), 0.0f, 100.0f);
+            g_musVol = static_cast<int>(clampf(static_cast<float>(g_musVol + 5 * d), 0.0f, 100.0f));
             musicEnsure();
             music::setVolume(g_musVol);
             musicShow();
@@ -193,18 +194,18 @@ static void panelAdjust(int i, int d) {
             g_musPopup = !g_musPopup;
             break;
         case 152:
-            g_musAlpha = (int)clampf((float)(g_musAlpha + 5 * d), 10.0f, 100.0f);
+            g_musAlpha = static_cast<int>(clampf(static_cast<float>(g_musAlpha + 5 * d), 10.0f, 100.0f));
             break;
         case 143:
             g_musCab = (g_musCab + 3 + d) % 3;
             break;
         case 144:
-            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) {
+            if (g_musSpotCur >= 0 && g_musSpotCur < static_cast<int>(g_musSpots.size())) {
                 float &w = g_musSpots[g_musSpotCur].W;
-                w = clampf(std::round(w * 200.0f + d) / 200.0f, 0.04f, 0.60f);
+                w = clampf(std::round(w * 200.0f + static_cast<float>(d)) / 200.0f, 0.04f, 0.60f);
                 saveSettings();
             } else {
-                g_musCabW = clampf(std::round(g_musCabW * 50.0f + d) / 50.0f, 0.08f, 0.60f);
+                g_musCabW = clampf(std::round(g_musCabW * 50.0f + static_cast<float>(d)) / 50.0f, 0.08f, 0.60f);
             }
             break;
         case 146:
@@ -213,21 +214,23 @@ static void panelAdjust(int i, int d) {
         case 149:
         case 150:
         case 151:
-            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) {
+            if (g_musSpotCur >= 0 && g_musSpotCur < static_cast<int>(g_musSpots.size())) {
                 MusSpot &sp = g_musSpots[g_musSpotCur];
                 float Rl[9];
                 quatToMat(sp.Q, Rl);  // card -> cab axes: card x right, y up, z out of its face (towards you)
                 if (i <= 148) {
                     const int ax = i - 146;
-                    const float st = 0.005f * g_xrScale * (float)d;  // 0.5 cm in game units
+                    const float st = 0.005f * g_xrScale * static_cast<float>(d);  // 0.5 cm in game units
                     for (int k = 0; k < 3; k++) {
                         sp.A[k] += Rl[k * 3 + ax] * st;
                     }
                 } else {
                     const int ax = i == 149 ? 1 : (i == 150 ? 0 : 2);  // turn about the card's up axis, tilt about its
                                                                        // right axis, roll about its face normal
-                    const float ang = (i == 149 ? -1.0f : 1.0f) * 0.0174533f * (float)d, s2 = std::sin(ang * 0.5f);
-                    float dq[4] = {0, 0, 0, std::cos(ang * 0.5f)}, nq[4];
+                    const float ang = (i == 149 ? -1.0f : 1.0f) * 0.0174533f * static_cast<float>(d);
+                    const float s2 = std::sin(ang * 0.5f);
+                    float dq[4] = {0, 0, 0, std::cos(ang * 0.5f)};
+                    float nq[4];
                     dq[ax] = s2;
                     quatMul(sp.Q, dq, nq);
                     quatNormalize(nq);
@@ -238,10 +241,10 @@ static void panelAdjust(int i, int d) {
             }
             break;
         case 145:
-            g_musPlaceD = clampf(std::round(g_musPlaceD * 20.0f + d) / 20.0f, 0.25f, 1.50f);
+            g_musPlaceD = clampf(std::round(g_musPlaceD * 20.0f + static_cast<float>(d)) / 20.0f, 0.25f, 1.50f);
             break;
         case 132:
-            if (d < 0 && g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) {
+            if (d < 0 && g_musSpotCur >= 0 && g_musSpotCur < static_cast<int>(g_musSpots.size())) {
                 logf("music: cab %d spot cleared", g_musSpotCur + 1);
                 g_musSpots.erase(g_musSpots.begin() + g_musSpotCur);
                 g_musSpotCur = -1;
@@ -249,13 +252,13 @@ static void panelAdjust(int i, int d) {
             }
             break;
         case 130:
-            g_musPopupS = (int)clampf((float)(g_musPopupS + d), 1.0f, 30.0f);
+            g_musPopupS = static_cast<int>(clampf(static_cast<float>(g_musPopupS + d), 1.0f, 30.0f));
             break;
         case 131:
             g_musAutoplay = !g_musAutoplay;
             break;
         case 40:
-            g_renderScale = (int)clampf((float)(g_renderScale + 5 * d), 50.0f, 150.0f);
+            g_renderScale = static_cast<int>(clampf(static_cast<float>(g_renderScale + 5 * d), 50.0f, 150.0f));
             break;
         case 62:
             g_matchFov = !g_matchFov;
@@ -264,16 +267,16 @@ static void panelAdjust(int i, int d) {
             g_vigMode = (g_vigMode + 3 + d) % 3;
             break;
         case 79:
-            g_msSmoothMs = (int)clampf((float)(g_msSmoothMs + 5 * d), 0.0f, 100.0f);
+            g_msSmoothMs = static_cast<int>(clampf(static_cast<float>(g_msSmoothMs + 5 * d), 0.0f, 100.0f));
             break;
         case 71:
-            g_vigPct = (int)clampf((float)(g_vigPct + 10 * d), 10.0f, 300.0f);
+            g_vigPct = static_cast<int>(clampf(static_cast<float>(g_vigPct + 10 * d), 10.0f, 300.0f));
             break;
         case 105: {  // 2 deg/s steps up to 20, then 5, then 10 above 100
             const int st = (d > 0 ? g_vigDeg >= 100 : g_vigDeg > 100) ? 10
                            : (d > 0 ? g_vigDeg >= 20 : g_vigDeg > 20) ? 5
                                                                       : 2;
-            g_vigDeg = (int)clampf((float)(g_vigDeg + st * d), 0.0f, 360.0f);
+            g_vigDeg = static_cast<int>(clampf(static_cast<float>(g_vigDeg + st * d), 0.0f, 360.0f));
             break;
         }
         case 72:
@@ -284,25 +287,26 @@ static void panelAdjust(int i, int d) {
             }
             break;
         case 73:
-            g_dynMin = (int)clampf((float)(g_dynMin + 5 * d), 50.0f, 95.0f);
+            g_dynMin = static_cast<int>(clampf(static_cast<float>(g_dynMin + 5 * d), 50.0f, 95.0f));
             break;
         case 74:
-            g_simStrength = (int)clampf((float)(g_simStrength + 10 * d), 0.0f, 200.0f);
+            g_simStrength = static_cast<int>(clampf(static_cast<float>(g_simStrength + 10 * d), 0.0f, 200.0f));
             break;
         case 76:
-            g_simTiltMax = (int)clampf((float)(g_simTiltMax + 5 * d), 10.0f, 90.0f);
+            g_simTiltMax = static_cast<int>(clampf(static_cast<float>(g_simTiltMax + 5 * d), 10.0f, 90.0f));
             break;
         case 54:
             g_fovMode = (g_fovMode + 3 + d) % 3;
             break;
         case 55:
-            g_fovInner = (int)clampf((float)(g_fovInner + 5 * d), 10.0f, 95.0f);
+            g_fovInner = static_cast<int>(clampf(static_cast<float>(g_fovInner + 5 * d), 10.0f, 95.0f));
             if (g_fovOuter < g_fovInner + 5) {
                 g_fovOuter = g_fovInner + 5;
             }
             break;
         case 56:
-            g_fovOuter = (int)clampf((float)(g_fovOuter + 5 * d), (float)g_fovInner + 5.0f, 150.0f);
+            g_fovOuter = static_cast<int>(
+                clampf(static_cast<float>(g_fovOuter + 5 * d), static_cast<float>(g_fovInner) + 5.0f, 150.0f));
             break;
         case 57:
             g_fovStrength = (g_fovStrength + 3 + d) % 3;
@@ -311,10 +315,10 @@ static void panelAdjust(int i, int d) {
             g_fovDebug = 1 - g_fovDebug;
             break;
         case 58:
-            g_fovX = (int)clampf((float)(g_fovX + d), -40.0f, 40.0f);
+            g_fovX = static_cast<int>(clampf(static_cast<float>(g_fovX + d), -40.0f, 40.0f));
             break;
         case 59:
-            g_fovY = (int)clampf((float)(g_fovY + d), -40.0f, 40.0f);
+            g_fovY = static_cast<int>(clampf(static_cast<float>(g_fovY + d), -40.0f, 40.0f));
             break;
         default:
             break;
@@ -410,7 +414,7 @@ static void panelAction(int i) {
         g_mouseBlock = !g_mouseBlock;
         g_cockpitMouseLock = g_mouseBlock;
     } else if (i == 87) {
-        g_ffbTestMs = g_ffbTestMs ? 0 : (g_ffbOn ? GetTickCount64() : 0);
+        g_ffbTestMs = (g_ffbTestMs != 0u) ? 0 : (g_ffbOn ? GetTickCount64() : 0);
     } else if (i == 83) {
         ffbCycle(g_ffbWheel, sizeof g_ffbWheel, 1);
     } else if (i == 84) {
@@ -430,7 +434,7 @@ static void panelAction(int i) {
     } else if (i == 70) {
         g_vigMode = (g_vigMode + 1) % 3;
     } else if (i == 77) {
-        g_simTestMs = g_simTestMs ? 0 : (g_simOn ? GetTickCount64() : 0);
+        g_simTestMs = (g_simTestMs != 0u) ? 0 : (g_simOn ? GetTickCount64() : 0);
     } else if (i == 54) {
         g_fovMode = (g_fovMode + 1) % 3;
     } else if (i == 63) {

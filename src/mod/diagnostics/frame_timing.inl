@@ -4,7 +4,7 @@
 static double qpcNow() {
     LARGE_INTEGER q;
     QueryPerformanceCounter(&q);
-    return (double)q.QuadPart;
+    return static_cast<double>(q.QuadPart);
 }
 
 static double qpcToMs(double d) {
@@ -12,7 +12,7 @@ static double qpcToMs(double d) {
     if (f == 0) {
         LARGE_INTEGER q;
         QueryPerformanceFrequency(&q);
-        f = (double)q.QuadPart;
+        f = static_cast<double>(q.QuadPart);
     }
     return d * 1000.0 / f;
 }
@@ -24,13 +24,13 @@ static double g_tfAcq = 0, g_tfSub = 0,
 
 struct TfRec {
     unsigned long long n = ~0ull;
-    float cpu, acq, sub, rep, modEnd, wait;
-    unsigned draws, ops;
-    float head;
-    int veh;
-    float ef[5];
-    float dt;
-    int menu;
+    float cpu{}, acq{}, sub{}, rep{}, modEnd{}, wait{};
+    unsigned draws{}, ops{};
+    float head{};
+    int veh{};
+    float ef[5]{};
+    float dt{};
+    int menu{};
 };
 
 static double g_efLast[5] = {0, 0, 0, 0, 0};  // the last vrxr::endFrame split (see vrxr::endFrameTimes)
@@ -48,7 +48,8 @@ static TfAcc g_tfAcc;
 
 static void tfBegin() {  // the headset released the game: a new frame's CPU work starts now
     g_tfN++;
-    const double now = qpcNow(), P = vrxr::displayPeriodMs();
+    const double now = qpcNow();
+    const double P = vrxr::displayPeriodMs();
     if (g_tfStart > 0 && P > 1.0 && qpcToMs(now - g_tfStart) > 1.5 * P) {
         g_tfAcc.frameOver++;  // a headset frame was missed
     }
@@ -64,19 +65,19 @@ static void tfPoll(double P) {  // finished GPU frames: write their row, add the
         if (r.n != gt.frame) {
             continue;
         }
-        const float gpu = (float)qpcToMs(gt.endQpc - gt.startQpc);
-        const float busy = (float)std::fmax(
-            0.0, qpcToMs(gt.startQpc - gt.markQpc[0]));  // GPU still working on earlier frames when this one began
-        const float after =
-            (float)qpcToMs(gt.endQpc - gt.markQpc[1]);  // GPU finished this long after the CPU submitted the last work
+        const float gpu = static_cast<float>(qpcToMs(gt.endQpc - gt.startQpc));
+        const float busy = static_cast<float>(std::fmax(
+            0.0, qpcToMs(gt.startQpc - gt.markQpc[0])));  // GPU still working on earlier frames when this one began
+        const float after = static_cast<float>(
+            qpcToMs(gt.endQpc - gt.markQpc[1]));  // GPU finished this long after the CPU submitted the last work
         TfAcc &a = g_tfAcc;
         a.gn++;
         a.gpu += gpu;
-        a.gpuMax = std::fmax(a.gpuMax, (double)gpu);
+        a.gpuMax = std::fmax(a.gpuMax, static_cast<double>(gpu));
         g_hudGpuMs += 0.1f * (gpu - g_hudGpuMs);
         a.busy += busy;
         a.after += after;
-        a.afterMax = std::fmax(a.afterMax, (double)after);
+        a.afterMax = std::fmax(a.afterMax, static_cast<double>(after));
         if (P > 1.0 && gpu > P) {
             a.gpuOver++;
         }
@@ -98,8 +99,11 @@ static void tfSummary(double P) {  // once per perf log line
     if (a.n == 0) {
         return;
     }
-    const double n = a.n, gn = a.gn > 0 ? a.gn : 1;
-    const double cpu = a.cpu / n, gpu = a.gpu / gn, after = a.after / gn;
+    const double n = a.n;
+    const double gn = a.gn > 0 ? a.gn : 1;
+    const double cpu = a.cpu / n;
+    const double gpu = a.gpu / gn;
+    const double after = a.after / gn;
     const char *verdict = "headroom";
     if (a.frameOver > 0 || cpu > 0.9 * P || gpu > 0.9 * P) {
         if (after > 0.35 * P && gpu > 0.8 * P) {
@@ -127,33 +131,33 @@ static void tfEnd(double tEntry, double tBeforeWait,
     const unsigned long long n = g_tfN;
     TfRec &r = g_tfRing[n % 16];
     r.n = n;
-    r.cpu = (float)qpcToMs(tEntry - g_tfStart);
-    r.acq = (float)g_tfAcq;
-    r.sub = (float)g_tfSub;
-    r.rep = (float)g_tfRep;
-    r.modEnd = (float)qpcToMs(tBeforeWait - tEntry);
+    r.cpu = static_cast<float>(qpcToMs(tEntry - g_tfStart));
+    r.acq = static_cast<float>(g_tfAcq);
+    r.sub = static_cast<float>(g_tfSub);
+    r.rep = static_cast<float>(g_tfRep);
+    r.modEnd = static_cast<float>(qpcToMs(tBeforeWait - tEntry));
     g_hudCpuMs += 0.1f * (r.cpu + r.modEnd - g_hudCpuMs);
     r.dt = g_hudLastDt;
     r.menu = g_panelOpen ? 1 : (g_perfHud ? 2 : 0);
-    r.wait = (float)vrxr::waitMs();
+    r.wait = static_cast<float>(vrxr::waitMs());
     r.draws = g_tfDraws;
     r.ops = g_tfOps;
     r.head = std::atan2(-g_xe[0].Q[2], g_xe[0].Q[8]) * 57.29578f;
     r.veh = g_inVeh ? 1 : 0;
     for (int i = 0; i < 5; i++) {
-        r.ef[i] = (float)g_efLast[i];
+        r.ef[i] = static_cast<float>(g_efLast[i]);
     }
     TfAcc &a = g_tfAcc;
     a.n++;
     a.cpu += r.cpu;
-    a.cpuMax = std::fmax(a.cpuMax, (double)r.cpu);
+    a.cpuMax = std::fmax(a.cpuMax, static_cast<double>(r.cpu));
     a.acq += r.acq;
     a.sub += r.sub;
     a.rep += r.rep;
     a.modEnd += r.modEnd;
     for (int i = 0; i < 5; i++) {
         a.ef[i] += r.ef[i];
-        a.efMax[i] = std::fmax(a.efMax[i], (double)r.ef[i]);
+        a.efMax[i] = std::fmax(a.efMax[i], static_cast<double>(r.ef[i]));
     }
     if (P > 1.0 && r.cpu + r.modEnd > P) {
         a.cpuOver++;
@@ -171,24 +175,25 @@ static void tfEnd(double tEntry, double tBeforeWait,
 }
 
 static void perfTick() {
-    LARGE_INTEGER now, fq;
+    LARGE_INTEGER now;
+    LARGE_INTEGER fq;
     QueryPerformanceCounter(&now);
     QueryPerformanceFrequency(&fq);
     static LARGE_INTEGER last{};
-    if (last.QuadPart) {
-        hudFrame((double)(now.QuadPart - last.QuadPart) * 1000.0 / (double)fq.QuadPart);
+    if (last.QuadPart != 0) {
+        hudFrame(static_cast<double>(now.QuadPart - last.QuadPart) * 1000.0 / static_cast<double>(fq.QuadPart));
     }
     last = now;
-    if (!g_perfT0.QuadPart) {
+    if (g_perfT0.QuadPart == 0) {
         g_perfT0 = now;
         return;
     }
     g_perfFrames++;
     g_perfWait += vrxr::waitMs();
-    const double dt = (double)(now.QuadPart - g_perfT0.QuadPart) / (double)fq.QuadPart;
+    const double dt = static_cast<double>(now.QuadPart - g_perfT0.QuadPart) / static_cast<double>(fq.QuadPart);
     if (dt >= 1.0) {
-        g_fps = (float)(g_perfFrames / dt);
-        g_waitAvg = (float)(g_perfWait / g_perfFrames);
+        g_fps = static_cast<float>(g_perfFrames / dt);
+        g_waitAvg = static_cast<float>(g_perfWait / g_perfFrames);
         dynResTick();
         if (g_frame % 5 < 2 || g_frame < 600) {
             logf("input: PollEvent=%u mouse_motion_events=%u GetRelativeMouseState=%u (nonzero %u) GetMouseState=%u",

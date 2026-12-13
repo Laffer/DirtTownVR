@@ -158,7 +158,8 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
         if (es) {
             es[1] = 0;
         }
-        char idPath[MAX_PATH + 32], mk[MAX_PATH + 32];
+        char idPath[MAX_PATH + 32];
+        char mk[MAX_PATH + 32];
         snprintf(idPath, sizeof idPath, "%ssteam_appid.txt", exeDir);
         snprintf(mk, sizeof mk, "%svrprobe_appid.created", exeDir);
         // Nothing is moved or deleted here: the game may already have picked its save folder for this run, and saves
@@ -169,14 +170,14 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
                 "instead of %%APPDATA%%\\Dirt Town. Close the game and press INSTALL AND UPDATE in the launcher to move them back.");
         }
         const char *envId = getenv("SteamAppId");
-        logf("steam: SteamAppId %s, steam_appid.txt %s", envId && envId[0] ? envId : "not set",
+        logf("steam: SteamAppId %s, steam_appid.txt %s", envId && (envId[0] != 0) ? envId : "not set",
              GetFileAttributesA(idPath) != INVALID_FILE_ATTRIBUTES ? "present (the game keeps its saves in out\\home)"
                                                                    : "absent");
     }
 
     {
         const char *fo = getenv("DTVR_FLAT");
-        g_flatOnly = fo && fo[0] == '1';
+        g_flatOnly = (fo != nullptr) && fo[0] == '1';
         SetEnvironmentVariableA("DTVR_FLAT", nullptr);
     }
     loadSettings();
@@ -229,8 +230,8 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
         GetModuleFileNameA(real, dllPath, MAX_PATH);
         WIN32_FILE_ATTRIBUTE_DATA fad;
         SYSTEMTIME st;
-        if (GetFileAttributesExA(dllPath, GetFileExInfoStandard, &fad) &&
-            FileTimeToSystemTime(&fad.ftLastWriteTime, &st)) {
+        if ((GetFileAttributesExA(dllPath, GetFileExInfoStandard, &fad) != 0) &&
+            (FileTimeToSystemTime(&fad.ftLastWriteTime, &st) != 0)) {
             logf("loaded %s (%lu bytes, modified %04d-%02d-%02d %02d:%02d UTC)", dllPath,
                  (unsigned long)fad.nFileSizeLow, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
         } else {
@@ -243,7 +244,7 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
         return -1;
     }
 
-    Sint32 rc = realEntry(apiver, table, tablesize);
+    Sint32 const rc = realEntry(apiver, table, tablesize);
     if (rc < 0) {
         logf("real SDL_DYNAPI_entry refused (rc=%d). Game's SDL is newer than SDL3_real.dll or API version differs.",
              rc);
@@ -327,7 +328,7 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     HOOK(SDL_BindGPUVertexStorageBuffers);
     HOOK(SDL_BindGPUFragmentStorageBuffers);
 
-    int ver = g_real.SDL_GetVersion ? g_real.SDL_GetVersion() : 0;
+    int const ver = g_real.SDL_GetVersion ? g_real.SDL_GetVersion() : 0;
     logf(
         "SDL3_real.dll version %d.%d.%d, %d hooks installed. F9 = trace one frame, F10 = VR / flat on the monitor, F11 = swap eyes, recenter and VR menu keys: see vrprobe.ini or the launcher, F5/F6 = UI panel smaller/larger, PgUp/PgDn = IPD preview / headset world scale.",
         ver / 1000000, (ver / 1000) % 1000, ver % 1000, hooked);

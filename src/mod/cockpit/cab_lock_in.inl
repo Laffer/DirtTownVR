@@ -11,18 +11,22 @@ static void cabLogGroups(int n, unsigned nAniso) {
             done[i] = false;
         }
         char b[900];
-        int o = 0, k = 0;
+        int o = 0;
+        int k = 0;
         for (int i = 0; i < n && k < 8; i++) {
             if (done[i]) {
                 continue;
             }
             int cnt = 0;
-            float w = 0.0f, dmin = 1e9f, dsum = 0.0f;
+            float w = 0.0f;
+            float dmin = 1e9f;
+            float dsum = 0.0f;
             for (int j = 0; j < n; j++) {
                 if (!done[j] && matAngle(g_labC[i].R, g_labC[j].R) < 0.026f) {
                     done[j] = true;
                     cnt++;
-                    const float *t = g_labC[j].t, d = std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
+                    const float *t = g_labC[j].t;
+                    const float d = std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
                     w += 1.0f / ((0.3f + d) * (0.3f + d));
                     dmin = std::fmin(dmin, d);
                     dsum += d;
@@ -32,7 +36,8 @@ static void cabLogGroups(int n, unsigned nAniso) {
                 continue;
             }
             o += snprintf(b + o, sizeof b - o, " [heading %.0f, %d parts, weight %.1f, %.2f..%.2f m]",
-                          std::atan2(g_labC[i].R[6], g_labC[i].R[0]) * 57.2958f, cnt, w, dmin, dsum / cnt);
+                          std::atan2(g_labC[i].R[6], g_labC[i].R[0]) * 57.2958f, cnt, w, dmin,
+                          dsum / static_cast<float>(cnt));
             k++;
         }
         b[o] = 0;
@@ -46,7 +51,8 @@ static void cabLogGroups(int n, unsigned nAniso) {
 // followed the tracks. Returns the candidate to take as the reference part, or -1.
 static int cabLockIn(int n, unsigned nAniso) {
     int pick = -1;
-    int bestCnt = 0, bi = -1;
+    int bestCnt = 0;
+    int bi = -1;
     float bestW = 0.0f;
     for (int i = 0; i < n; i++) {
         int cnt = 0;

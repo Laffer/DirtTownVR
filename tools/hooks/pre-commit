@@ -1,0 +1,8 @@
+#!/bin/sh
+# Git pre-commit hook: refuses a commit whose C++ or Markdown files are not clean or break the repository checks.
+# Install once per clone: git config core.hooksPath tools/hooks
+# clang-tidy is not run here (it takes a while); run python tools/lint.py before pushing, CI runs all of it.
+python tools/lint.py --only checks,format,docs || {
+    echo "pre-commit: fix the problems above (python tools/lint.py --fix formats the code)" >&2
+    exit 1
+}

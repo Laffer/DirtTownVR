@@ -27,16 +27,27 @@ static int g_ovrLastErr = 0;
 
 static void mul34(const float a[12], const float b[12], float o[12]) {  // o = a * b (both row-major 3x4, affine)
     for (int r = 0; r < 3; r++) {
-        for (int c = 0; c < 3; c++) {
-            o[r * 4 + c] = a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c];
+        for (std::size_t c = 0; c < 3; c++) {
+            o[static_cast<std::size_t>(r) * 4 + c] = a[static_cast<std::size_t>(r) * 4] * b[c] +
+                                                     a[static_cast<std::size_t>(r) * 4 + 1] * b[4 + c] +
+                                                     a[static_cast<std::size_t>(r) * 4 + 2] * b[8 + c];
         }
-        o[r * 4 + 3] = a[r * 4] * b[3] + a[r * 4 + 1] * b[7] + a[r * 4 + 2] * b[11] + a[r * 4 + 3];
+        o[static_cast<std::size_t>(r) * 4 + 3] =
+            a[static_cast<std::size_t>(r) * 4] * b[3] + a[static_cast<std::size_t>(r) * 4 + 1] * b[7] +
+            a[static_cast<std::size_t>(r) * 4 + 2] * b[11] + a[static_cast<std::size_t>(r) * 4 + 3];
     }
 }
 
 static void matToQuat(const float m[12], float q[4]) {  // rotation part of a row-major 3x4 -> quaternion x,y,z,w
-    const float r00 = m[0], r01 = m[1], r02 = m[2], r10 = m[4], r11 = m[5], r12 = m[6], r20 = m[8], r21 = m[9],
-                r22 = m[10];
+    const float r00 = m[0];
+    const float r01 = m[1];
+    const float r02 = m[2];
+    const float r10 = m[4];
+    const float r11 = m[5];
+    const float r12 = m[6];
+    const float r20 = m[8];
+    const float r21 = m[9];
+    const float r22 = m[10];
     const float tr = r00 + r11 + r22;
     if (tr > 0.0f) {
         const float s = std::sqrt(tr + 1.0f) * 2.0f;
@@ -119,7 +130,8 @@ bool ovrInit() {
     logTrackedString("tracking system", vr::Prop_TrackingSystemName_String);
     logTrackedString("headset model", vr::Prop_ModelNumber_String);
     logTrackedString("driver", vr::Prop_ManufacturerName_String);
-    uint32_t rw = 0, rh = 0;
+    uint32_t rw = 0;
+    uint32_t rh = 0;
     g_vrs->GetRecommendedRenderTargetSize(&rw, &rh);
     logf("OpenVR recommended render target per eye: %ux%u", rw, rh);
     {
@@ -127,7 +139,7 @@ bool ovrInit() {
         const float hz =
             g_vrs->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd, vr::Prop_DisplayFrequency_Float, &pe);
         if (pe == vr::TrackedProp_Success && hz > 20.0f) {
-            g_periodMs = 1000.0 / (double)hz;
+            g_periodMs = 1000.0 / static_cast<double>(hz);
             logf("OpenVR display refresh: %.1f Hz", hz);
         }
     }
@@ -146,7 +158,7 @@ bool ovrInit() {
 }
 
 bool ovrBeginFrame() {
-    vr::VREvent_t ev;
+    vr::VREvent_t ev{};
     while (g_vrs->PollNextEvent(&ev, sizeof ev)) {
         if (ev.eventType == vr::VREvent_Quit) {
             logf("OpenVR: SteamVR asked the application to quit");
@@ -159,12 +171,14 @@ bool ovrBeginFrame() {
         return false;
     }
     vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
-    LARGE_INTEGER q0, q1, qf;
+    LARGE_INTEGER q0;
+    LARGE_INTEGER q1;
+    LARGE_INTEGER qf;
     QueryPerformanceCounter(&q0);
     const vr::EVRCompositorError ce = g_vrc->WaitGetPoses(poses, vr::k_unMaxTrackedDeviceCount, nullptr, 0);
     QueryPerformanceCounter(&q1);
     QueryPerformanceFrequency(&qf);
-    g_waitMs = (double)(q1.QuadPart - q0.QuadPart) * 1000.0 / (double)qf.QuadPart;
+    g_waitMs = static_cast<double>(q1.QuadPart - q0.QuadPart) * 1000.0 / static_cast<double>(qf.QuadPart);
     g_frameBegun = true;
     g_shouldRender = (ce == vr::VRCompositorError_None);
     {  // display time for the steady game clock: SteamVR's vsync counter x refresh period, so it moves in exact display
@@ -172,14 +186,15 @@ bool ovrBeginFrame() {
         float sinceVs = 0.0f;
         uint64_t vsN = 0;
         if (g_periodMs > 0.0 && g_vrs->GetTimeSinceLastVsync(&sinceVs, &vsN)) {
-            g_displayTime = (XrTime)((double)(vsN + 2) * g_periodMs * 1e6);
+            g_displayTime = static_cast<XrTime>(static_cast<double>(vsN + 2) * g_periodMs * 1e6);
         } else {  // no vsync info: wall clock (the steady clock then follows real time, like before)
-            g_displayTime = (XrTime)((double)q1.QuadPart * 1e9 / (double)qf.QuadPart);
+            g_displayTime =
+                static_cast<XrTime>(static_cast<double>(q1.QuadPart) * 1e9 / static_cast<double>(qf.QuadPart));
         }
     }
-    if ((int)ce != g_ovrLastErr) {
-        g_ovrLastErr = (int)ce;
-        logf("OpenVR: WaitGetPoses result %d%s", (int)ce,
+    if (static_cast<int>(ce) != g_ovrLastErr) {
+        g_ovrLastErr = static_cast<int>(ce);
+        logf("OpenVR: WaitGetPoses result %d%s", static_cast<int>(ce),
              ce == vr::VRCompositorError_None ? " (ok)"
                                               : (ce == vr::VRCompositorError_DoNotHaveFocus
                                                      ? " (do not have focus: dashboard or another app is in front)"
@@ -195,8 +210,9 @@ bool ovrBeginFrame() {
         }
     }
     for (int i = 0; i < 2; i++) {
-        const vr::HmdMatrix34_t t = g_vrs->GetEyeToHeadTransform(i ? vr::Eye_Right : vr::Eye_Left);
-        float T[12], E[12];
+        const vr::HmdMatrix34_t t = g_vrs->GetEyeToHeadTransform((i != 0) ? vr::Eye_Right : vr::Eye_Left);
+        float T[12];
+        float E[12];
         for (int r = 0; r < 3; r++) {
             for (int c = 0; c < 4; c++) {
                 T[r * 4 + c] = t.m[r][c];
@@ -207,8 +223,11 @@ bool ovrBeginFrame() {
         g_eye[i].p[0] = E[3];
         g_eye[i].p[1] = E[7];
         g_eye[i].p[2] = E[11];
-        float l, r, tp, bt;
-        g_vrs->GetProjectionRaw(i ? vr::Eye_Right : vr::Eye_Left, &l, &r, &tp, &bt);
+        float l;
+        float r;
+        float tp;
+        float bt;
+        g_vrs->GetProjectionRaw((i != 0) ? vr::Eye_Right : vr::Eye_Left, &l, &r, &tp, &bt);
         // OpenVR reports top/bottom with y pointing down (top is negative); normalise to up-positive tangents
         g_eye[i].tanL = l;
         g_eye[i].tanR = r;

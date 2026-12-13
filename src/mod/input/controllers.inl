@@ -18,7 +18,7 @@ static void applyRenderScale() {
     }
     g_scaleApplied = effScale();
     g_scaleMiss = 0;
-    if (!g_window || !g_realSwapW || !g_realSwapH || !g_real.SDL_PushEvent) {
+    if (!g_window || (g_realSwapW == 0u) || (g_realSwapH == 0u) || !g_real.SDL_PushEvent) {
         logf("render scale: %d %% will apply on the next start", effScale());
         return;
     }
@@ -26,8 +26,8 @@ static void applyRenderScale() {
     memset(&ev, 0, sizeof ev);
     ev.type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
     ev.window.windowID = g_real.SDL_GetWindowID(g_window);
-    ev.window.data1 = (Sint32)scaledDim(g_realSwapW);
-    ev.window.data2 = (Sint32)scaledDim(g_realSwapH);
+    ev.window.data1 = static_cast<Sint32>(scaledDim(g_realSwapW));
+    ev.window.data2 = static_cast<Sint32>(scaledDim(g_realSwapH));
     g_real.SDL_PushEvent(&ev);
     logf("render scale: %d %% -> %d x %d (resize event sent; if the game does not react the scale returns to 100 %%)",
          effScale(), ev.window.data1, ev.window.data2);
@@ -57,7 +57,7 @@ static JoyDev g_joy[8];
 static int g_nJoy = 0;
 
 struct BMask {  // up to 128 buttons
-    ULONGLONG w[2];
+    ULONGLONG w[2]{};
 
     BMask() {
         w[0] = w[1] = 0;
@@ -68,11 +68,11 @@ struct BMask {  // up to 128 buttons
     }
 
     bool get(int b) const {
-        return (w[b >> 6] >> (b & 63)) & 1ULL;
+        return ((w[b >> 6] >> (b & 63)) & 1ULL) != 0u;
     }
 
     bool any() const {
-        return w[0] || w[1];
+        return (w[0] != 0u) || (w[1] != 0u);
     }
 
     BMask operator&(const BMask &o) const {
@@ -162,12 +162,12 @@ static void joysticksStep(ULONGLONG now) {
         if (g_real.SDL_SetHint) {
             g_real.SDL_SetHint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
         }
-        if (!(g_real.SDL_WasInit(SDL_INIT_JOYSTICK) & SDL_INIT_JOYSTICK) && g_real.SDL_InitSubSystem) {
+        if (((g_real.SDL_WasInit(SDL_INIT_JOYSTICK) & SDL_INIT_JOYSTICK) == 0u) && g_real.SDL_InitSubSystem) {
             const bool ok = g_real.SDL_InitSubSystem(SDL_INIT_JOYSTICK);
             logf("joystick subsystem started by the mod: %s", ok ? "ok" : "failed");
         }
     }
-    if (!(g_real.SDL_WasInit(SDL_INIT_JOYSTICK) & SDL_INIT_JOYSTICK)) {
+    if ((g_real.SDL_WasInit(SDL_INIT_JOYSTICK) & SDL_INIT_JOYSTICK) == 0u) {
         return;
     }
     if (g_ffbOn && !g_ffbHapReady) {  // force feedback: start SDL's haptic subsystem here (game thread); the FFB thread
@@ -175,7 +175,7 @@ static void joysticksStep(ULONGLONG now) {
         static bool tried = false;
         if (!tried) {
             tried = true;
-            if (!(g_real.SDL_WasInit(SDL_INIT_HAPTIC) & SDL_INIT_HAPTIC)) {
+            if ((g_real.SDL_WasInit(SDL_INIT_HAPTIC) & SDL_INIT_HAPTIC) == 0u) {
                 const bool ok = g_real.SDL_InitSubSystem(SDL_INIT_HAPTIC);
                 logf("ffb: haptic subsystem started by the mod: %s%s",
                      ok ? "ok" : "failed: ", ok ? "" : g_real.SDL_GetError());
@@ -220,9 +220,9 @@ static void joysticksStep(ULONGLONG now) {
                 if (g_real.SDL_GetNumJoystickAxes && g_real.SDL_GetNumJoystickHats && g_real.SDL_GetJoystickVendor &&
                     g_real.SDL_GetJoystickProduct && g_real.SDL_IsJoystickHaptic) {
                     logf("    usb %04x:%04x, %d axes, %d hats, force feedback (haptic) %s",
-                         (unsigned)g_real.SDL_GetJoystickVendor(g_joy[i].j),
-                         (unsigned)g_real.SDL_GetJoystickProduct(g_joy[i].j), g_real.SDL_GetNumJoystickAxes(g_joy[i].j),
-                         g_real.SDL_GetNumJoystickHats(g_joy[i].j),
+                         static_cast<unsigned>(g_real.SDL_GetJoystickVendor(g_joy[i].j)),
+                         static_cast<unsigned>(g_real.SDL_GetJoystickProduct(g_joy[i].j)),
+                         g_real.SDL_GetNumJoystickAxes(g_joy[i].j), g_real.SDL_GetNumJoystickHats(g_joy[i].j),
                          g_real.SDL_IsJoystickHaptic(g_joy[i].j) ? "YES" : "no");
                 }
             }
@@ -257,7 +257,7 @@ static void joysticksStep(ULONGLONG now) {
             Sint16 cur[16];
             for (int a = 0; a < na; a++) {
                 cur[a] = g_real.SDL_GetJoystickAxis(g_joy[i].j, a);
-                if (std::abs((int)cur[a] - (int)last[i][a]) > 1500) {
+                if (std::abs(static_cast<int>(cur[a]) - static_cast<int>(last[i][a])) > 1500) {
                     moved = true;
                 }
             }
@@ -265,9 +265,9 @@ static void joysticksStep(ULONGLONG now) {
                 lastT[i] = now;
                 lines++;
                 char b[320];
-                int n = snprintf(b, sizeof b, "joyaxis t=%.2f j%d:", (double)now / 1000.0, i);
-                for (int a = 0; a < na && n < (int)sizeof b - 12; a++) {
-                    n += snprintf(b + n, sizeof b - n, " %d", (int)cur[a]);
+                int n = snprintf(b, sizeof b, "joyaxis t=%.2f j%d:", static_cast<double>(now) / 1000.0, i);
+                for (int a = 0; a < na && n < static_cast<int>(sizeof b) - 12; a++) {
+                    n += snprintf(b + n, sizeof b - n, " %d", static_cast<int>(cur[a]));
                 }
                 logf("%s | veh=%d v=%.1f game_axis_calls=%u", b, g_inVeh ? 1 : 0, g_liveSpeed, g_diagGameAxisCalls);
                 for (int a = 0; a < na; a++) {
@@ -302,7 +302,8 @@ static void joysticksStep(ULONGLONG now) {
             for (int i = 0; i < g_nJoy; i++) {
                 const int na = (std::min)(16, g_real.SDL_GetNumJoystickAxes(g_joy[i].j));
                 for (int a = 0; a < na; a++) {
-                    const int v = g_real.SDL_GetJoystickAxis(g_joy[i].j, a), dv = v - axBase[i][a];
+                    const int v = g_real.SDL_GetJoystickAxis(g_joy[i].j, a);
+                    const int dv = v - axBase[i][a];
                     if (dv > 16000 || dv < -16000) {
                         PadBind &b = g_bind[5];
                         memset(&b, 0, sizeof b);
@@ -327,7 +328,7 @@ static void joysticksStep(ULONGLONG now) {
             fresh[i] = g_joyMask[i].minus(base[i]);
             any = any || fresh[i].any();
         }
-        if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) || now - g_padCapT0 > 20000) {
+        if (((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) || now - g_padCapT0 > 20000) {
             g_padCap = -1;
             g_panelDirty = true;
             logf("button binding cancelled");
@@ -338,10 +339,10 @@ static void joysticksStep(ULONGLONG now) {
                 if (!fresh[i].any()) {
                     continue;
                 }
-                if (!g_capName[0]) {
+                if (g_capName[0] == 0) {
                     snprintf(g_capName, sizeof g_capName, "%s", g_joy[i].name);
                 }
-                if (!strcmp(g_capName, g_joy[i].name)) {
+                if (strcmp(g_capName, g_joy[i].name) == 0) {
                     g_capMask = g_capMask | fresh[i];
                 }
             }
@@ -404,10 +405,10 @@ static void joysticksStep(ULONGLONG now) {
             g_bFired[a] = false;
             continue;
         }
-        if (!g_bT0[a]) {
+        if (g_bT0[a] == 0u) {
             g_bT0[a] = now;
         }
-        if (!g_bFired[a] && (double)(now - g_bT0[a]) >= (double)b.hold * 1000.0) {
+        if (!g_bFired[a] && static_cast<double>(now - g_bT0[a]) >= static_cast<double>(b.hold) * 1000.0) {
             g_bFired[a] = true;
             if (!g_panelOpen || a == 0) {
                 fireBind(a);
@@ -419,8 +420,8 @@ static void joysticksStep(ULONGLONG now) {
 static void controllersStep() {
     const ULONGLONG now = GetTickCount64();
     joysticksStep(now);
-    if (!(g_real.SDL_WasInit && (g_real.SDL_WasInit(SDL_INIT_GAMEPAD) & SDL_INIT_GAMEPAD) && g_real.SDL_GetGamepads &&
-          g_real.SDL_OpenGamepad)) {
+    if (!(g_real.SDL_WasInit && ((g_real.SDL_WasInit(SDL_INIT_GAMEPAD) & SDL_INIT_GAMEPAD) != 0u) &&
+          g_real.SDL_GetGamepads && g_real.SDL_OpenGamepad)) {
         return;
     }
     if (now >= g_physNext) {  // (re)open the connected gamepads
@@ -445,10 +446,17 @@ static void controllersStep() {
             }
         }
     }
-    bool up = false, dn = false, lf = false, rt = false, bA = false, bB = false, bL = false, bR = false;
+    bool up = false;
+    bool dn = false;
+    bool lf = false;
+    bool rt = false;
+    bool bA = false;
+    bool bB = false;
+    bool bL = false;
+    bool bR = false;
     for (int i = 0; i < g_nPhys; i++) {
         SDL_Gamepad *p = g_physPad[i];
-        auto B = [&](SDL_GamepadButton b) {
+        auto const B = [&](SDL_GamepadButton b) {
             return g_real.SDL_GetGamepadButton(p, b);
         };
         up |= B(SDL_GAMEPAD_BUTTON_DPAD_UP);
@@ -459,8 +467,8 @@ static void controllersStep() {
         bB |= B(SDL_GAMEPAD_BUTTON_EAST);
         bL |= B(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
         bR |= B(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
-        const Sint16 ax = g_real.SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_LEFTX),
-                     ay = g_real.SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_LEFTY);
+        const Sint16 ax = g_real.SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_LEFTX);
+        const Sint16 ay = g_real.SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_LEFTY);
         if (ay < -20000) {
             up = true;
         }
@@ -480,12 +488,14 @@ static void controllersStep() {
 
     // hold gestures: LB + RB = VR menu, LB alone = recenter (not while the menu is open)
     {
-        const bool both = bL && bR && g_bind[0].nb == 0, left = bL && !bR && !g_panelOpen && g_bind[1].nb == 0;
+        const bool both = bL && bR && g_bind[0].nb == 0;
+        const bool left = bL && !bR && !g_panelOpen && g_bind[1].nb == 0;
         if (both) {
-            if (!g_gestT0[0]) {
+            if (g_gestT0[0] == 0u) {
                 g_gestT0[0] = now;
             }
-            if (!g_gestFired[0] && (double)(now - g_gestT0[0]) >= (double)g_bind[0].hold * 1000.0) {
+            if (!g_gestFired[0] &&
+                static_cast<double>(now - g_gestT0[0]) >= static_cast<double>(g_bind[0].hold) * 1000.0) {
                 g_gestFired[0] = true;
                 togglePanelFromPad();
             }
@@ -494,10 +504,11 @@ static void controllersStep() {
             g_gestFired[0] = false;
         }
         if (left) {
-            if (!g_gestT0[1]) {
+            if (g_gestT0[1] == 0u) {
                 g_gestT0[1] = now;
             }
-            if (!g_gestFired[1] && (double)(now - g_gestT0[1]) >= (double)g_bind[1].hold * 1000.0) {
+            if (!g_gestFired[1] &&
+                static_cast<double>(now - g_gestT0[1]) >= static_cast<double>(g_bind[1].hold) * 1000.0) {
                 g_gestFired[1] = true;
                 g_recenter = true;
                 g_arDone = true;
@@ -543,10 +554,10 @@ static void controllersStep() {
         togglePanelFromPad();
     }
     for (int k = 0; k < 2; k++) {
-        const bool d = k ? bR : bL;
+        const bool d = (k != 0) ? bR : bL;
         if (d && !g_navPrev[2 + k] && g_panelOpen) {
             g_panelSelTab[g_panelTab] = g_panelSel;
-            g_panelTab = (g_panelTab + NTAB + (k ? 1 : -1)) % NTAB;
+            g_panelTab = (g_panelTab + NTAB + ((k != 0) ? 1 : -1)) % NTAB;
             {
                 const int cap = tabCount(g_panelTab) - 1;
                 g_panelSel = g_panelSelTab[g_panelTab] < cap ? g_panelSelTab[g_panelTab] : cap;
@@ -594,5 +605,5 @@ static bool cursorWanted(const POINT &pt) {
     if (g_window && g_real.SDL_GetWindowRelativeMouseMode(g_window)) {
         return false;
     }
-    return (double)(now - g_lastMove) < (double)g_cursorHide * 1000.0;
+    return static_cast<double>(now - g_lastMove) < static_cast<double>(g_cursorHide) * 1000.0;
 }
