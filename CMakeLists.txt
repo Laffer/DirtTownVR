@@ -106,8 +106,12 @@ target_link_libraries(dtvr_music PUBLIC mfplat mfreadwrite mfuuid xaudio2 winhtt
 # static libraries stay out of the release layout in $<CONFIG>
 set_target_properties(dtvr_xr dtvr_music PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
-# The mod (src/mod): vrprobe.dll, loaded by the game in place of SDL
-add_library(vrprobe SHARED "${SRC}/mod/vrprobe.cpp")
+# The mod (src/mod): vrprobe.dll, loaded by the game in place of SDL. vrprobe.cpp is the only file compiled: it includes
+# the section files (*.inl) in order. They are listed so IDEs show them; they are not compiled on their own.
+file(GLOB_RECURSE MOD_SECTIONS CONFIGURE_DEPENDS "${SRC}/mod/*.inl" "${SRC}/mod/*.h" "${SRC}/common/*.h")
+set_source_files_properties(${MOD_SECTIONS} PROPERTIES HEADER_FILE_ONLY ON)
+add_library(vrprobe SHARED "${SRC}/mod/vrprobe.cpp" ${MOD_SECTIONS})
+source_group(TREE "${SRC}" FILES "${SRC}/mod/vrprobe.cpp" ${MOD_SECTIONS})
 target_include_directories(vrprobe PRIVATE
   ${sdl3_SOURCE_DIR}/include
   ${sdl3_SOURCE_DIR}/src

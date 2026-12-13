@@ -96,32 +96,31 @@ up axis, so the view still tilts with the vehicle.
 
 ## Source map
 
-### `src/mod/vrprobe.cpp` (8,673 lines)
+### `src/mod`: the mod
 
-One translation unit with about 560 file-level `g_*` variables. The sections, in file order:
+`vrprobe.cpp` is the only file compiled for the mod. It holds the includes and `SDL_DYNAPI_entry`, and includes the
+section files below in this order, as one translation unit. The sections share about 560 file-level `g_*` variables
+and many helpers declared in earlier sections, so a section file only compiles in its place in that list (an IDE
+opening one on its own will report errors). Turning sections into separately compiled modules with their own
+interfaces is the next step of the cleanup.
 
-| Lines (approx.) | Section |
-|---|---|
-| 1–115 | SDL jump-table types, `g_real`, logging (`logf`, `tracef`, `Lock`) |
-| 116–350 | Frame and pass state, matrix heuristics (`classify`), the stereo preview, OpenXR bridge state (`XrEyeData`) |
-| 350–1110 | Settings: globals, foveation, comfort, bindings, music glue, `vrprobe.ini` read and write (`loadSettings`, `saveSettings`), key names |
-| 1110–1860 | Quaternion and matrix helpers, cockpit lock and cab tracking (`labFrame`) |
-| 1860–2725 | Eye textures, camera-block detection and patching (`patchCameraBlockXR`, about 480 lines), water fix, part buffers |
-| 2725–3120 | Both-eyes record and replay, first-person character hiding, side-by-side mirror, key helpers |
-| 3120–4100 | VR options panel: rows (`TAB_ITEMS`), values (`panelItem`), changes (`panelAdjust`, `panelAction`), drawing (`drawPanel`, GDI) |
-| 4100–4340 | Performance overlay |
-| 4340–4605 | Music popup card, panel keyboard input |
-| 4605–4950 | Gamepad gestures, joystick and button bindings, menu cursor |
-| 4950–5120 | Vehicle detection from the HUD panel, `endFrame` |
-| 5120–5430 | SimHub telemetry |
-| 5430–5845 | Force feedback |
-| 5845–6225 | Head-coupled camera (`coupleStep`), `updateXrEyeData`, `xrFrameStart` |
-| 6225–6750 | Music card in the cab, `xrFrameEnd` (builds all layers) |
-| 6750–7430 | Gaze, variable rate shading, image dump, screenshot, OpenXR init, present mode, dynamic resolution, frame timing, flat mode, `onFrameSubmitted` |
-| 7430–7800 | SDL GPU hooks (device, textures, passes, pipelines, viewport) |
-| 7800–8225 | Tool probe (diagnostics), draw and uniform hooks, submit, steady game clock, gamepad hooks |
-| 8225–8480 | Force-feedback diagnostics hooks, input hooks (`H_SDL_PollEvent`, mouse), rendering-path diagnostics |
-| 8480–8673 | `SDL_DYNAPI_entry`, hook installation, thread start |
+| Folder | Files (`.inl`) | What |
+|---|---|---|
+| `core/` | `jump_table`, `log`, `frame_state` | the SDL function table (`g_real`), the lock and log, per-frame pass state |
+| `core/` | `settings_state`, `settings_io` | every setting and feature's state; `vrprobe.ini` read and write |
+| `core/` | `frame_end`, `frame_flow` | vehicle detection from the HUD, `endFrame`; flat mode, `onFrameSubmitted` |
+| `headset/` | `xr_state`, `xr_frame_start`, `xr_frame_end`, `xr_setup` | per-eye data, head pose at frame start, submitting layers, headset start, present mode, dynamic resolution |
+| `render/` | `camera_patch`, `draw_blocks` | eye textures, the camera block patch (`patchCameraBlockXR`), water, per-draw and vehicle part blocks |
+| `render/` | `stereo_replay`, `foveation`, `capture` | both eyes every frame, first-person hiding, side-by-side mirror; gaze and VRS; image dump and screenshots |
+| `cockpit/` | `cab_lock`, `head_coupling` | finding and tracking the cab (`labFrame`); the head-coupled camera (`coupleStep`) |
+| `ui/` | `options_panel`, `panel_input`, `perf_overlay`, `music_card`, `music_cab` | the VR menu and its keys, the performance overlay, the music card and its place in the cab |
+| `input/` | `controllers` | gamepad gestures, joystick and button bindings, menu cursor |
+| `telemetry/` | `simhub`, `force_feedback` | SimHub motion output, force feedback |
+| `hooks/` | `gpu`, `draw_submit`, `game_clock`, `gamepad`, `ffb_diagnostics`, `input`, `render_path_diagnostics` | the `H_SDL_*` functions that replace SDL's |
+| `diagnostics/` | `frame_trace`, `elevation`, `frame_timing`, `tool_probe` | one-frame trace (F9), administrator checks, frame timing, tool probe |
+
+The pure helpers (maths, camera block, projection, SimHub packet) are headers in `src/mod`, see "Shared and pure
+code" below.
 
 ### `src/xr/vrxr.cpp` / `vrxr.h` (1,754 + 111 lines)
 
