@@ -1,5 +1,14 @@
 // render/camera_setup.inl - eye textures, camera block checks, and the preview mode patch.
 // Part of vrprobe.cpp, which includes the files of src/mod in order as one translation unit.
+static int dxgiFromSdl(SDL_GPUTextureFormat f) {
+    switch (f) {
+        case SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM: return 87;
+        case SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB: return 91;
+        case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM: return 28;
+        case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB: return 29;
+        default: return 0;
+    }
+}
 static void xrLogSink(const char *msg) { logf("%s", msg); }
 
 static void ensureEyeTextures() {

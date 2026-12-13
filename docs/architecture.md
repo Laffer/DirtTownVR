@@ -110,9 +110,11 @@ interfaces is the next step of the cleanup.
 | `core/` | `settings_state`, `settings_io` | every setting and feature's state; `vrprobe.ini` read and write |
 | `core/` | `frame_end`, `frame_flow` | vehicle detection from the HUD, `endFrame`; flat mode, `onFrameSubmitted` |
 | `headset/` | `xr_state`, `xr_frame_start`, `xr_frame_end`, `xr_setup` | per-eye data, head pose at frame start, submitting layers, headset start, present mode, dynamic resolution |
-| `render/` | `camera_setup`, `water`, `camera_patch`, `draw_blocks` | eye textures, the water fix, the camera block patch (`patchCameraBlockXR`), per-draw and vehicle part blocks |
+| `render/` | `camera_setup`, `water`, `camera_frame`, `camera_cab`, `camera_patch` | eye textures, the water fix, per-frame detection (game steps, vehicle), the cab pose and locks in the camera, the camera block patch (`patchCameraBlockXR`) |
+| `render/` | `draw_blocks` | per-draw and vehicle part blocks |
 | `render/` | `stereo_replay`, `foveation`, `capture` | both eyes every frame, first-person hiding, side-by-side mirror; gaze and VRS; image dump and screenshots |
-| `cockpit/` | `cab_tracking`, `cab_lock`, `head_coupling` | lock candidates and third person tracking; finding and tracking the cab (`labFrame`); the head-coupled camera (`coupleStep`) |
+| `cockpit/` | `cab_tracking`, `cab_parts`, `cab_lock_in`, `cab_lock` | lock candidates and third person tracking; tracking the cab from its parts; finding it; `labFrame` and the camera-in-cab calibration |
+| `cockpit/` | `head_coupling` | the head-coupled camera (`coupleStep`) |
 | `ui/` | `panel_state`, `panel_items`, `panel_adjust`, `loading_screen`, `options_panel` | the VR menu: tabs and rows, row text, changing values, the loading screen image, drawing the menu |
 | `ui/` | `perf_overlay`, `music_card`, `panel_input`, `music_cab` | the performance overlay, the music card, the menu's keys, the music card's place in the cab |
 | `input/` | `controllers` | gamepad gestures, joystick and button bindings, menu cursor |
