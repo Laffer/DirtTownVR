@@ -92,7 +92,7 @@ up axis, so the view still tilts with the vehicle.
 | `hudLoadThread` | `xrFrameEnd` | Draws the performance overlay image (GDI+). |
 | `musThread` | `xrFrameEnd` | Draws the music popup card (GDI+). |
 | Loading watchdog | `src/xr/loading_screen.cpp` `wdStart` | Keeps the headset fed with a loading panel when the game stops submitting frames. |
-| Music player and radio | `music.cpp` | Decoding (Media Foundation), output (XAudio2), and HTTP streams (WinHTTP). |
+| Music player and radio | `src/music` | Decoding (Media Foundation), output (XAudio2), and HTTP streams (WinHTTP). |
 
 ## Source map
 
@@ -145,11 +145,21 @@ stays `static` in that file.
 | `loading_screen.cpp` | the watchdog that keeps the headset alive while the game is not rendering |
 | `diagnostics.cpp` | hardware and API layer summary in the log |
 
-### `src/music/music.cpp` / `music.h` (1,254 + 46 lines)
+### `src/music`: the music player
 
-The music player: library scan, Media Foundation decoding, XAudio2 output, and internet radio (WinHTTP, playlists,
-ICY titles, MP3 / ADTS framing). Commands go through a queue to the player thread. `music::info()` returns a copy of
-the state.
+Local files and internet radio behind `music.h` (`namespace music`). Commands go through a queue to the player thread;
+`music::info()` returns a copy of the state. Shared helpers and state are declared in `music_internal.h`.
+
+| File | What |
+|---|---|
+| `music.cpp` | logging and text helpers, the state shared with the player thread, the public API |
+| `player.h` | the `Player` class (runs on the music thread) and the XAudio2 callbacks |
+| `player.cpp` | command handling, play state, the main loop |
+| `player_library.cpp` | folder scan, shuffle order, tags, the station list |
+| `player_output.cpp` | XAudio2 output |
+| `player_input.cpp` | Media Foundation for local files, the MP3 / AAC decoder for radio |
+| `radio.cpp`, `radio_stream.h` | HTTP helpers, playlists, the download thread with ICY titles, the stream Media Foundation reads |
+| `frames.h` | MP3 / ADTS frame parsing (unit tested) |
 
 ### `src/launcher/launcher.cpp` (1,767 lines)
 

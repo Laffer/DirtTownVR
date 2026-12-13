@@ -115,7 +115,18 @@ target_include_directories(dtvr_xr PUBLIC "${SRC}/xr" PRIVATE ${openvr_SOURCE_DI
 target_link_libraries(dtvr_xr PUBLIC openxr_loader "${openvr_SOURCE_DIR}/lib/win64/openvr_api.lib")
 
 # v0.9.99 music player (src/music): Media Foundation (decoding), XAudio2 (output), WinHTTP (radio), property store (tags)
-add_library(dtvr_music STATIC "${SRC}/music/music.cpp")
+add_library(dtvr_music STATIC
+    "${SRC}/music/music.h"
+    "${SRC}/music/music_internal.h"
+    "${SRC}/music/frames.h"
+    "${SRC}/music/radio_stream.h"
+    "${SRC}/music/player.h"
+    "${SRC}/music/music.cpp"
+    "${SRC}/music/radio.cpp"
+    "${SRC}/music/player.cpp"
+    "${SRC}/music/player_library.cpp"
+    "${SRC}/music/player_output.cpp"
+    "${SRC}/music/player_input.cpp")
 target_include_directories(dtvr_music PUBLIC "${SRC}/music")
 target_link_libraries(dtvr_music PUBLIC mfplat mfreadwrite mfuuid xaudio2 winhttp propsys ole32 shell32 shlwapi)
 # static libraries stay out of the release layout in $<CONFIG>
