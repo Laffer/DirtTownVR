@@ -110,12 +110,13 @@ interfaces is the next step of the cleanup.
 | `core/` | `settings_state`, `settings_io` | every setting and feature's state; `vrprobe.ini` read and write |
 | `core/` | `frame_end`, `frame_flow` | vehicle detection from the HUD, `endFrame`; flat mode, `onFrameSubmitted` |
 | `headset/` | `xr_state`, `xr_frame_start`, `xr_frame_end`, `xr_setup` | per-eye data, head pose at frame start, submitting layers, headset start, present mode, dynamic resolution |
-| `render/` | `camera_patch`, `draw_blocks` | eye textures, the camera block patch (`patchCameraBlockXR`), water, per-draw and vehicle part blocks |
+| `render/` | `camera_setup`, `water`, `camera_patch`, `draw_blocks` | eye textures, the water fix, the camera block patch (`patchCameraBlockXR`), per-draw and vehicle part blocks |
 | `render/` | `stereo_replay`, `foveation`, `capture` | both eyes every frame, first-person hiding, side-by-side mirror; gaze and VRS; image dump and screenshots |
-| `cockpit/` | `cab_lock`, `head_coupling` | finding and tracking the cab (`labFrame`); the head-coupled camera (`coupleStep`) |
-| `ui/` | `options_panel`, `panel_input`, `perf_overlay`, `music_card`, `music_cab` | the VR menu and its keys, the performance overlay, the music card and its place in the cab |
+| `cockpit/` | `cab_tracking`, `cab_lock`, `head_coupling` | lock candidates and third person tracking; finding and tracking the cab (`labFrame`); the head-coupled camera (`coupleStep`) |
+| `ui/` | `panel_state`, `panel_items`, `panel_adjust`, `loading_screen`, `options_panel` | the VR menu: tabs and rows, row text, changing values, the loading screen image, drawing the menu |
+| `ui/` | `perf_overlay`, `music_card`, `panel_input`, `music_cab` | the performance overlay, the music card, the menu's keys, the music card's place in the cab |
 | `input/` | `controllers` | gamepad gestures, joystick and button bindings, menu cursor |
-| `telemetry/` | `simhub`, `force_feedback` | SimHub motion output, force feedback |
+| `telemetry/` | `simhub`, `ffb_devices`, `force_feedback` | SimHub motion output; force feedback devices and effects, and its thread |
 | `hooks/` | `gpu`, `draw_submit`, `game_clock`, `gamepad`, `ffb_diagnostics`, `input`, `render_path_diagnostics` | the `H_SDL_*` functions that replace SDL's |
 | `diagnostics/` | `frame_trace`, `elevation`, `frame_timing`, `tool_probe` | one-frame trace (F9), administrator checks, frame timing, tool probe |
 

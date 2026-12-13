@@ -1,80 +1,5 @@
-// render/camera_patch.inl - eye textures and the camera block patch.
+// render/camera_patch.inl - the camera block patch that rebuilds the game camera from the headset (patchCameraBlockXR).
 // Part of vrprobe.cpp, which includes the files of src/mod in order as one translation unit.
-static void xrLogSink(const char *msg) { logf("%s", msg); }
-
-static void ensureEyeTextures() {
-    if (!g_device || !g_window || g_swapW == 0 || g_swapH == 0) return;
-    const SDL_GPUTextureFormat fmt = g_real.SDL_GetGPUSwapchainTextureFormat(g_device, g_window);
-    if (g_eyeTex[0] && g_eyeW == g_swapW && g_eyeH == g_swapH && g_eyeFmt == fmt) return;
-    for (int i = 0; i < 2; i++) {
-        if (g_eyeTex[i]) g_real.SDL_ReleaseGPUTexture(g_device, g_eyeTex[i]);
-        SDL_GPUTextureCreateInfo ci;
-        memset(&ci, 0, sizeof ci);
-        ci.type = SDL_GPU_TEXTURETYPE_2D;
-        ci.format = fmt;
-        ci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        ci.width = g_swapW;
-        ci.height = g_swapH;
-        ci.layer_count_or_depth = 1;
-        ci.num_levels = 1;
-        ci.sample_count = SDL_GPU_SAMPLECOUNT_1;
-        g_eyeTex[i] = g_real.SDL_CreateGPUTexture(g_device, &ci);
-    }
-    {
-        if (g_uiTex) g_real.SDL_ReleaseGPUTexture(g_device, g_uiTex);
-        SDL_GPUTextureCreateInfo ci;
-        memset(&ci, 0, sizeof ci);
-        ci.type = SDL_GPU_TEXTURETYPE_2D;
-        ci.format = fmt;
-        ci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        ci.width = g_swapW;
-        ci.height = g_swapH;
-        ci.layer_count_or_depth = 1;
-        ci.num_levels = 1;
-        ci.sample_count = SDL_GPU_SAMPLECOUNT_1;
-        g_uiTex = g_real.SDL_CreateGPUTexture(g_device, &ci);
-    }
-    g_eyeW = g_swapW; g_eyeH = g_swapH; g_eyeFmt = fmt;
-    logf("stereo: eye textures %ux%u fmt=%d -> %p %p", g_eyeW, g_eyeH, (int)fmt, (void *)g_eyeTex[0], (void *)g_eyeTex[1]);
-}
-
-static bool passIsSceneSized(const PassRec &p) {
-    if (p.ncolor == 0 || p.w == 0 || p.h == 0 || g_swapW == 0 || g_swapH == 0) return false;
-    const double a = (double)p.w / (double)p.h, s = (double)g_swapW / (double)g_swapH;
-    return std::fabs(a - s) < 0.02 * s;  // main scene, post chain; skips shadow (no colour) and square probes
-}
-
-// The scene-constants block: 1744 bytes in the demo, 2128 in the full game (v0.1.0). The fields the mod uses sit at the same
-// place in both (the full game appended data); isCameraBlock checks that before anything is patched.
-static void camLenSeen(const float *f, Uint32 n) {  // log once per size whether the block has the expected layout
-    static Uint32 seen[4] = {0, 0, 0, 0};
-    for (int i = 0; i < 4; i++) { if (seen[i] == n) return; if (!seen[i]) { seen[i] = n; break; } }
-    const bool ok = isCameraBlock(f);
-    logf("camera block: %u bytes, layout %s (fovY %.1f deg, camera pos %.2f %.2f %.2f)", n, ok ? "as expected" : "NOT recognised",
-         2.0 * std::atan(1.0 / (std::fabs(f[5]) > 1e-6f ? std::fabs(f[5]) : 1e-6f)) * 57.29578, f[64], f[65], f[66]);
-    if (!ok)
-        for (Uint32 i = 0; i < n / 4; i += 8)
-            logf("  [%3u] %10.4f %10.4f %10.4f %10.4f %10.4f %10.4f %10.4f %10.4f", i, f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4], f[i + 5], f[i + 6], f[i + 7]);
-}
-
-// Preview mode: fixed IPD, no head tracking. f = the scene-constants block (436 or 532 floats), patched in place.
-static bool patchCameraBlock(float *f, int eye, bool patchCamPos) {
-    if (!isCameraBlock(f)) return false;
-    g_obsF5 = f[5]; g_obsF0 = f[0]; g_obsStamp = g_frame;
-    const float h = (eye == 0 ? -0.5f : 0.5f) * g_ipd;  // left eye = -right
-    const float ex = f[48] * h, ey = f[52] * h, ez = f[56] * h;  // world-space eye offset (row 0 of view = right)
-
-    memcpy(g_M, f, sizeof g_M);  // remember the original M for validating / patching per-draw MVPs
-    for (int k = 0; k < 4; k++) g_D[k] = f[k] * ex + f[4 + k] * ey + f[8 + k] * ez;
-    g_haveM = true;
-
-    for (int k = 0; k < 4; k++) f[12 + k] -= g_D[k];  // M * (v - e)
-    // Geometry passes keep the original camera position (their model matrices are relative to it);
-    // full-screen passes reconstruct world positions from depth and need the real eye position.
-    if (patchCamPos) { f[64] += ex; f[65] += ey; f[66] += ez; }
-    return true;
-}
-
 // OpenXR mode: rebuild the whole camera from the headset pose.
 //   V_eye = Q^T * V_game, eye offset in view space e (recentered head frame), M' = P_sym * [V_eye | -Q^T e].
 // P_sym is the same reversed-Z infinite projection the game uses (near kept), with the headset's symmetric frustum.
@@ -83,48 +8,6 @@ static bool patchCameraBlock(float *f, int eye, bool patchCamPos) {
 // from the eye, so the surface landed at the wrong depth and vanished behind the ground. Only for those pipelines the fragment
 // camera block is rebased onto the eye: camWorld += eye offset and viewProj takes positions relative to the eye. Everything
 // else keeps the game camera as its origin (the game draws much of the world relative to it).
-static float g_vwOff[2][3], g_vwVe[2][9], g_vwEyeP[2][3], g_vwEyeQ[2][4];  // v0.10.0: per eye: game camera -> eye (world axes), view rotation, headset pose
-static unsigned long long g_vwFrame[2] = {~0ull, ~0ull};
-static float g_eyeOffW[2][3];                        // world offset of each eye from the game camera (0 where camWorld is already moved)
-static std::vector<float> g_fragCam[2];              // the patched camera block last pushed to fragment slot 0, per eye
-static std::unordered_set<SDL_GPUShader *> g_waterFs;
-static std::unordered_set<SDL_GPUGraphicsPipeline *> g_waterPipe;
-// Water diagnostics: water draws and instances (visible water cells, culled by the game against its own camera) per frame.
-static SDL_GPURenderPass *g_waterPass = nullptr;
-static unsigned g_wDraws = 0, g_wInst = 0, g_wPrevInst = 0, g_wMin = ~0u, g_wMax = 0, g_wFrames = 0, g_wDropLogs = 0, g_wDMin = ~0u, g_wDMax = 0;
-static void waterDraw(SDL_GPURenderPass *a, Uint32 inst) { if (a && a == g_waterPass) { g_wDraws++; g_wInst += inst; } }
-static void waterFrameEnd() {
-    if (g_wInst < g_wMin) g_wMin = g_wInst;
-    if (g_wInst > g_wMax) g_wMax = g_wInst;
-    if (g_wDraws < g_wDMin) g_wDMin = g_wDraws;
-    if (g_wDraws > g_wDMax) g_wDMax = g_wDraws;
-    g_wFrames++;
-    if (g_wDropLogs < 60 && g_wPrevInst >= 8 && g_wInst * 2 < g_wPrevInst) {
-        g_wDropLogs++;
-        logf("water: visible cells dropped %u -> %u (frame %llu, %s, eye offset from the game camera %.2f %.2f %.2f m)", g_wPrevInst, g_wInst,
-             (unsigned long long)g_frame, g_inVeh ? "in a vehicle" : (g_fpValid ? "first person" : "on foot"), g_eyeOffW[0][0], g_eyeOffW[0][1], g_eyeOffW[0][2]);
-    }
-    if (g_wFrames >= 450) {
-        static int n = 0;
-        if (n++ < 60 && g_wDMax > 0)
-            logf("water: last 5 s %u..%u water draws, %u..%u instances (visible cells) per frame (%s)", g_wDMin, g_wDMax, g_wMin, g_wMax,
-                 g_inVeh ? "in a vehicle" : (g_fpValid ? "first person" : "on foot"));
-        g_wFrames = 0; g_wMin = ~0u; g_wMax = 0; g_wDMin = ~0u; g_wDMax = 0;
-    }
-    g_wPrevInst = g_wInst; g_wDraws = 0; g_wInst = 0;
-}
-static void waterBlock(const float *src, size_t nfl, int eye, float *out) {
-    memcpy(out, src, nfl * sizeof(float));
-    const float *e = g_eyeOffW[eye & 1];
-    out[64] += e[0]; out[65] += e[1]; out[66] += e[2];
-    for (int r = 0; r < 4; r++) out[12 + r] += out[r] * e[0] + out[4 + r] * e[1] + out[8 + r] * e[2];
-    static int logged = 0;
-    if (logged < 3 && (e[0] != 0.0f || e[1] != 0.0f || e[2] != 0.0f) && (g_frame % 300) == 0) {
-        logged++;
-        logf("water: camera block rebased onto eye %d (offset from the game camera %.2f %.2f %.2f m)", eye, e[0], e[1], e[2]);
-    }
-}
-static void fragCamStore(int eye, const float *f, Uint32 len) { g_fragCam[eye & 1].assign(f, f + len / 4); }
 static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
     if (!isCameraBlock(f)) return false;
     const XrEyeData &xe = g_xe[eye];
@@ -600,4 +483,3 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
     g_haveM = true;
     return true;
 }
-
