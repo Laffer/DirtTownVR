@@ -1,0 +1,183 @@
+# Dirt Town VR: how the code works
+
+This is a map of the source for contributors. The player documentation is in `README.md`, and the full version history
+is in `CHANGELOG.md`.
+
+## The pieces
+
+The repository builds four things:
+
+| Output | Source | What it is |
+|---|---|---|
+| `mod\vrprobe.dll` | `src/vrprobe.cpp`, `src/vrxr.cpp`, `src/music.cpp` | The mod. The game loads it in place of SDL. |
+| `mod\SDL3_real.dll` | SDL 3.4.0 (fetched), plus a small patch from `CMakeLists.txt` | The real SDL, which the mod forwards to. |
+| `DirtTown vr launcher.exe` | `src/launcher.cpp`, `src/launcher.rc` | The installer and launcher for VR. |
+| `DirtTown SimHub FFB.exe` | the same `src/launcher.cpp`, built with `DT_FLAT=1` | The launcher and settings window for the flat (no headset) edition. |
+
+`mod\openvr_api.dll` (copied from the OpenVR SDK) and the `simhub\` folder (SimHub game definition) ship next to
+`vrprobe.dll`.
+
+## How the mod gets into the game
+
+`dirttown.exe` links SDL3 statically, with SDL's *dynamic API* left on. When the environment variable
+`SDL3_DYNAMIC_API` names a DLL, SDL calls that DLL's `SDL_DYNAPI_entry` to fill the game's table of SDL functions. The
+launcher sets the variable and starts the game. Nothing is injected and no game file is changed.
+
+`SDL_DYNAPI_entry` (end of `vrprobe.cpp`):
+
+1. Loads `SDL3_real.dll` from the mod's folder and lets it fill the table.
+2. Keeps a copy of the real function pointers in `g_real`, a struct generated from SDL's own `SDL_dynapi_procs.h`
+   X-macro list, so its layout always matches the SDL version being built.
+3. Replaces 73 entries with the mod's `H_SDL_*` functions (the `HOOK(...)` list).
+4. Reads `vrprobe.ini`, then starts the SimHub and force-feedback threads.
+
+`SDL3_real.dll` must be the same or a newer SDL version than the one inside `dirttown.exe`. `CMakeLists.txt` appends
+four exported functions to SDL's D3D12 backend: `SDLVR_D3D12_GetDevice`, `GetQueue`, `GetTextureResource` and
+`SetShadingRateImage`. They give the mod the raw D3D12 objects behind SDL_GPU, which OpenXR and variable rate shading
+need.
+
+## One game frame
+
+The game renders with SDL_GPU on Direct3D 12. The mod follows its calls:
+
+1. **Swapchain acquire** (`H_SDL_AcquireGPUSwapchainTexture`). The command buffer that took the swapchain is marked as
+   the frame's last one. With a render scale set, the game is told the swapchain has a different size.
+2. **Render passes** (`H_SDL_BeginGPURenderPass`). Passes that target the swapchain are redirected to the current eye's
+   texture (`g_eyeTex[eye]`). The game's last pass, its ImGui interface, is redirected to `g_uiTex` (transparent) so it
+   can be shown as a floating panel.
+3. **Uniform pushes** (`H_SDL_PushGPUVertexUniformData` / `Fragment`, then `maybePatch`). The game's scene-constants
+   block (1744 bytes in the demo, 2128 in the full game) is recognised by its layout (`isCameraBlock`).
+   `patchCameraBlockXR` then rebuilds its view and projection from the headset pose. The same function applies the
+   head coupling, the cockpit position and rotation lock, first person, and the level view. Per-draw blocks are patched
+   to match (`patchDrawBlockXR`, `patchPartBlockXR`).
+4. **Both eyes every frame** (the "record / replay" section). Scene-sized passes are recorded: every state and draw call,
+   deep-copied. At submit they are replayed into the other eye's texture with that eye's camera block (`replayOne`).
+   With this off, the eyes alternate between frames.
+5. **Submit** (`H_SDL_SubmitGPUCommandBuffer`, then `onFrameSubmitted`). When the swapchain command buffer is submitted,
+   `xrFrameEnd` sends both eye images and all layers to the headset (`vrxr::endFrame`). Then `endFrame` does the
+   per-frame bookkeeping and `xrFrameStart` waits for the headset's next frame (`vrxr::beginFrame`). It also reads the
+   new head pose (`updateXrEyeData`), tracks the cab (`labFrame`), and runs the head coupling (`coupleStep`) and the
+   controllers.
+
+The headset therefore paces the game. `xrWaitFrame` blocks inside the game's submit call.
+
+### Camera and coordinate conventions
+
+- OpenXR LOCAL space: x right, y up, -z forward, metres. `vrxr::Eye` holds each eye's pose and FOV tangents.
+- `g_qref` / `g_pref`: the recentred head reference. `XrEyeData::Q` / `ev`: each eye's rotation and position relative
+  to it (`ev` scaled by world scale).
+- Rendering uses a symmetric frustum per eye (`tanH` / `tanV`, the larger tangent of each side). With "Match headset
+  projection" on (`match_headset_fov`), it uses the runtime's asymmetric tangents instead (`frustumParams`).
+- The game culls with its own camera. The *head-coupled camera* (`coupleStep`) feeds small mouse movements into the
+  game (`H_SDL_GetRelativeMouseState`, `H_SDL_PollEvent`) so the game camera follows the head and culls what you see.
+  That injected turn is then removed again from the view.
+- Matrices in the mod are row-major 3x3 (`m3mul`, `m3tr`). Quaternions are x, y, z, w.
+
+### Cockpit lock ("lab" code)
+
+The game draws vehicle parts as rigid instances. `labSample`, `partFeed` and `labFrame` find the rigid draws near the
+camera, group the ones that move together (`CabMember`, the "cab"), and solve the cab's pose every frame
+(`cabNowSolve`). The cockpit position lock pins the eye to the cab. The rotation lock takes the view rotation from the
+cab. The level view (`cab_level_view`) keeps only the game camera's heading and levels the view against the cab's own
+up axis, so the view still tilts with the vehicle.
+
+## Threads
+
+| Thread | Started in | Does |
+|---|---|---|
+| Game thread | the game | All SDL hooks, the camera patching, and the OpenXR frame calls. Most of the mod's state is guarded by one `SRWLOCK` (`Lock`). |
+| `simThread` | `SDL_DYNAPI_entry` | Sends SimHub UDP packets at about 100 Hz from `SimShared`. |
+| `ffbThread` | `SDL_DYNAPI_entry` | Runs the force-feedback effects on the wheel and joystick (SDL haptic). |
+| `hudLoadThread` | `xrFrameEnd` | Draws the performance overlay image (GDI+). |
+| `musThread` | `xrFrameEnd` | Draws the music popup card (GDI+). |
+| Loading watchdog | `vrxr.cpp` `wdStart` | Keeps the headset fed with a loading panel when the game stops submitting frames. |
+| Music player and radio | `music.cpp` | Decoding (Media Foundation), output (XAudio2), and HTTP streams (WinHTTP). |
+
+## Source map
+
+### `src/vrprobe.cpp` (8,673 lines)
+
+One translation unit with about 560 file-level `g_*` variables. The sections, in file order:
+
+| Lines (approx.) | Section |
+|---|---|
+| 1–115 | SDL jump-table types, `g_real`, logging (`logf`, `tracef`, `Lock`) |
+| 116–350 | Frame and pass state, matrix heuristics (`classify`), the stereo preview, OpenXR bridge state (`XrEyeData`) |
+| 350–1110 | Settings: globals, foveation, comfort, bindings, music glue, `vrprobe.ini` read and write (`loadSettings`, `saveSettings`), key names |
+| 1110–1860 | Quaternion and matrix helpers, cockpit lock and cab tracking (`labFrame`) |
+| 1860–2725 | Eye textures, camera-block detection and patching (`patchCameraBlockXR`, about 480 lines), water fix, part buffers |
+| 2725–3120 | Both-eyes record and replay, first-person character hiding, side-by-side mirror, key helpers |
+| 3120–4100 | VR options panel: rows (`TAB_ITEMS`), values (`panelItem`), changes (`panelAdjust`, `panelAction`), drawing (`drawPanel`, GDI) |
+| 4100–4340 | Performance overlay |
+| 4340–4605 | Music popup card, panel keyboard input |
+| 4605–4950 | Gamepad gestures, joystick and button bindings, menu cursor |
+| 4950–5120 | Vehicle detection from the HUD panel, `endFrame` |
+| 5120–5430 | SimHub telemetry |
+| 5430–5845 | Force feedback |
+| 5845–6225 | Head-coupled camera (`coupleStep`), `updateXrEyeData`, `xrFrameStart` |
+| 6225–6750 | Music card in the cab, `xrFrameEnd` (builds all layers) |
+| 6750–7430 | Gaze, variable rate shading, image dump, screenshot, OpenXR init, present mode, dynamic resolution, frame timing, flat mode, `onFrameSubmitted` |
+| 7430–7800 | SDL GPU hooks (device, textures, passes, pipelines, viewport) |
+| 7800–8225 | Tool probe (diagnostics), draw and uniform hooks, submit, steady game clock, gamepad hooks |
+| 8225–8480 | Force-feedback diagnostics hooks, input hooks (`H_SDL_PollEvent`, mouse), rendering-path diagnostics |
+| 8480–8673 | `SDL_DYNAPI_entry`, hook installation, thread start |
+
+### `src/vrxr.cpp` / `vrxr.h` (1,754 + 111 lines)
+
+The headset backend behind a small C-style interface (`namespace vrxr`):
+- OpenXR with D3D12: instance, session, swapchains, quad layers (UI, cursor, panel, performance overlay, music card,
+  foveation debug, vignette), and events.
+- OpenVR backend (`backend_openvr=1`, lines 953–1560): the same contract through `openvr_api.dll`, delay-loaded.
+- Eye gaze (`XR_EXT_eye_gaze_interaction`), variable-rate-shading images, GPU timestamps, and the loading-screen
+  watchdog.
+
+### `src/music.cpp` / `music.h` (1,254 + 46 lines)
+
+The music player: library scan, Media Foundation decoding, XAudio2 output, and internet radio (WinHTTP, playlists,
+ICY titles, MP3 / ADTS framing). Commands go through a queue to the player thread. `music::info()` returns a copy of
+the state.
+
+### `src/launcher.cpp` (1,767 lines)
+
+A Win32 + GDI+ window, built twice: VR, and flat with `DT_FLAT`. It finds the game through Steam's registry and
+`libraryfolders.vdf`, installs and uninstalls the mod files, and shows the checklist (SteamVR, OpenXR runtime). It also
+edits keys and options in `vrprobe.ini`, collects logs into a zip, shows `CHANGELOG.md`, and starts the game with
+`SDL3_DYNAMIC_API` (and `XR_RUNTIME_JSON` when FORCE is on). The flat edition adds the SimHub, force-feedback and
+effects tabs, and reads the running game's `vrprobe_status.txt`.
+
+## Settings
+
+All settings live in `[vr]` of `vrprobe.ini`, next to `vrprobe.dll`. About 88 keys are read and 85 written. The VR
+menu writes them when it closes. The launcher writes some directly, and the flat-edition launcher's changes are picked
+up by the running game within a second (`loadSimFfb`). A `settings_rev` key lets a release reset changed defaults once.
+
+## Files written at run time (game folder)
+
+`vrprobe.log`, `vrprobe_couple_trace.csv` (head coupling), `vrprobe_perf.csv` (frame times),
+`vrprobe_frame_N.txt` (one-frame trace), `vrprobe_dump_*` (image dump), `screenshots\`, `vrprobe_status.txt` and
+`vrprobe_ffbtest.req` (flat edition), and `radio.txt`.
+
+## Build
+
+```
+cmake -S . -B build -A x64
+cmake --build build --config Release
+```
+
+The first configure downloads SDL 3.4.0, the OpenXR SDK 1.1.63 and OpenVR 2.15.6 (FetchContent) and patches SDL in
+`build/_deps`. Builds with Visual Studio 2022 or newer (tested with the VS 2026 Build Tools, MSVC 19.52).
+
+## Debug keys and outputs
+
+| Key | Action |
+|---|---|
+| F9 | Trace one frame to `vrprobe_frame_N.txt` (the game also uses F9, to start a recording) |
+| F11 | Swap eyes |
+| F5 / F6 | UI panel smaller / larger |
+| Shift + key left of 1 | Image dump |
+
+## Tests
+
+There are no automated tests yet. Changes are checked by building and by playing in a headset. `vrprobe.log` reports
+what the mod found (camera-block layout, cab lock, coupling calibration) and is the first thing to read when something
+breaks.
