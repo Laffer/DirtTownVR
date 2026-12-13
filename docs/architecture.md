@@ -161,13 +161,31 @@ Local files and internet radio behind `music.h` (`namespace music`). Commands go
 | `radio.cpp`, `radio_stream.h` | HTTP helpers, playlists, the download thread with ICY titles, the stream Media Foundation reads |
 | `frames.h` | MP3 / ADTS frame parsing (unit tested) |
 
-### `src/launcher/launcher.cpp` (1,767 lines)
+### `src/launcher`: the launcher
 
 A Win32 + GDI+ window, built twice: VR, and flat with `DT_FLAT`. It finds the game through Steam's registry and
 `libraryfolders.vdf`, installs and uninstalls the mod files, and shows the checklist (SteamVR, OpenXR runtime). It also
 edits keys and options in `vrprobe.ini`, collects logs into a zip, shows `CHANGELOG.md`, and starts the game with
 `SDL3_DYNAMIC_API` (and `XR_RUNTIME_JSON` when FORCE is on). The flat edition adds the SimHub, force-feedback and
 effects tabs, and reads the running game's `vrprobe_status.txt`.
+
+Shared state and helpers are declared in `launcher_internal.h`; the flat-edition parts are inside `#ifdef DT_FLAT`.
+
+| File | What |
+|---|---|
+| `main.cpp` | `WinMain` and the window procedure (clicks, keys, timers) |
+| `state.cpp` | the launcher's state: key rows, checklist, options read from `vrprobe.ini`, buttons |
+| `helpers.cpp` | file, path and text helpers, the launcher's own ini, elevation and compatibility checks |
+| `keys.cpp` | key names and the key bindings in `vrprobe.ini` |
+| `environment.cpp` | finding Steam, the game and SteamVR; refreshing the checklist |
+| `install.cpp` | status line, game folder, install and uninstall, `steam_appid.txt` handling |
+| `launch.cpp` | open the log, start the game with the mod, reset the settings |
+| `extras.cpp` | music folder, radio stations, SimHub definition |
+| `collect.cpp` | collect logs and settings into a zip on the desktop |
+| `draw.cpp`, `paint.cpp` | drawing helpers (colours, fonts, buttons) and the main window |
+| `flat_options.cpp` | flat edition only: the SimHub, force feedback and effects tabs |
+| `news.cpp` | the update log window (`CHANGELOG.md`) |
+| `steam_paths.h` | library folders from `libraryfolders.vdf` (unit tested) |
 
 ## Settings
 

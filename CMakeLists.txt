@@ -160,7 +160,23 @@ add_custom_command(TARGET vrprobe POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/simhub" "$<TARGET_FILE_DIR:vrprobe>/simhub")
 
 # Launcher / setup program (src/launcher, "DirtTown vr launcher.exe"): finds the game, installs the mod files, edits key bindings, starts the game.
-set(LAUNCHER_SOURCES "${SRC}/launcher/launcher.cpp" "${SRC}/launcher/launcher.rc")  # launcher.rc: the exe / window icon (launcher.ico)
+set(LAUNCHER_SOURCES  # launcher.rc: the exe / window icon (launcher.ico)
+    "${SRC}/launcher/launcher.rc"
+    "${SRC}/launcher/launcher_internal.h"
+    "${SRC}/launcher/steam_paths.h"
+    "${SRC}/launcher/main.cpp"
+    "${SRC}/launcher/state.cpp"
+    "${SRC}/launcher/helpers.cpp"
+    "${SRC}/launcher/keys.cpp"
+    "${SRC}/launcher/environment.cpp"
+    "${SRC}/launcher/install.cpp"
+    "${SRC}/launcher/extras.cpp"
+    "${SRC}/launcher/collect.cpp"
+    "${SRC}/launcher/launch.cpp"
+    "${SRC}/launcher/draw.cpp"
+    "${SRC}/launcher/flat_options.cpp"
+    "${SRC}/launcher/paint.cpp"
+    "${SRC}/launcher/news.cpp")
 set(LAUNCHER_LIBS gdiplus ole32 shell32 shlwapi advapi32 user32 gdi32)
 add_executable(DirtTownVR WIN32 ${LAUNCHER_SOURCES})
 set_target_properties(DirtTownVR PROPERTIES OUTPUT_NAME "DirtTown vr launcher")
