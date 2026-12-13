@@ -61,7 +61,6 @@
 
 using namespace dtvr;
 
-
 // The mod is one translation unit. The files below are its sections in their original order: they share the state
 // and helpers declared before them, so they are included here rather than compiled on their own.
 #include "core/jump_table.inl"
@@ -119,15 +118,15 @@ using namespace dtvr;
 // ---------------------------------------------------------------------------
 typedef Sint32(SDLCALL *EntryFn)(Uint32, void *, Uint32);
 
-#define HOOK(fn)                                                                      \
-    do {                                                                              \
-        if (offsetof(JumpTable, fn) + sizeof(void *) <= tablesize) {                  \
-            g_real.fn = t->fn;                                                        \
-            t->fn = H_##fn;                                                           \
-            hooked++;                                                                 \
-        } else {                                                                      \
-            logf("skip hook %s: not in game's SDL table (game SDL is older)", #fn);   \
-        }                                                                             \
+#define HOOK(fn)                                                                                                       \
+    do {                                                                                                               \
+        if (offsetof(JumpTable, fn) + sizeof(void *) <= tablesize) {                                                   \
+            g_real.fn = t->fn;                                                                                         \
+            t->fn = H_##fn;                                                                                            \
+            hooked++;                                                                                                  \
+        } else {                                                                                                       \
+            logf("skip hook %s: not in game's SDL table (game SDL is older)", #fn);                                    \
+        }                                                                                                              \
     } while (0)
 
 extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, void *table, Uint32 tablesize) {
@@ -139,31 +138,40 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
                        (LPCSTR)&SDL_DYNAPI_entry, &self);
     GetModuleFileNameA(self, g_dir, MAX_PATH);
     char *slash = strrchr(g_dir, '\\');
-    if (slash) slash[1] = 0;
+    if (slash) {
+        slash[1] = 0;
+    }
 
     char logPath[MAX_PATH + 32];
     snprintf(logPath, sizeof logPath, "%svrprobe.log", g_dir);
     g_log = fopen(logPath, "w");
     logf("vrprobe " VR_VERSION " (built %s %s)", __DATE__, __TIME__);
     logf("vrprobe starting. apiver=%u tablesize=%u (our table=%zu)", apiver, tablesize, sizeof(JumpTable));
-    {   // v0.9.90: older versions wrote steam_appid.txt next to the exe so the game would not restart through Steam without the mod.
+    {  // v0.9.90: older versions wrote steam_appid.txt next to the exe so the game would not restart through Steam
+       // without the mod.
         // With that file the game takes itself for a developer build and keeps its saves in <game>\out\home instead of
-        // %APPDATA%\Dirt Town: players' saves seemed gone. Remove our file (marked by vrprobe_appid.created) and say so; the
-        // launcher now starts the game with SteamAppId / SteamGameId set instead, as Steam does.
+        // %APPDATA%\Dirt Town: players' saves seemed gone. Remove our file (marked by vrprobe_appid.created) and say
+        // so; the launcher now starts the game with SteamAppId / SteamGameId set instead, as Steam does.
         char exeDir[MAX_PATH];
         GetModuleFileNameA(nullptr, exeDir, MAX_PATH);
         char *es = strrchr(exeDir, '\\');
-        if (es) es[1] = 0;
+        if (es) {
+            es[1] = 0;
+        }
         char idPath[MAX_PATH + 32], mk[MAX_PATH + 32];
         snprintf(idPath, sizeof idPath, "%ssteam_appid.txt", exeDir);
         snprintf(mk, sizeof mk, "%svrprobe_appid.created", exeDir);
-        // Nothing is moved or deleted here: the game may already have picked its save folder for this run, and saves made now would
-        // be left behind. The launcher does it (INSTALL AND UPDATE / LAUNCH) while the game is closed.
-        if (GetFileAttributesA(mk) != INVALID_FILE_ATTRIBUTES)
-            logf("steam: WARNING: the steam_appid.txt an older version of the mod wrote is still here, so the game keeps its saves in out\\home "
-                 "instead of %%APPDATA%%\\Dirt Town. Close the game and press INSTALL AND UPDATE in the launcher to move them back.");
+        // Nothing is moved or deleted here: the game may already have picked its save folder for this run, and saves
+        // made now would be left behind. The launcher does it (INSTALL AND UPDATE / LAUNCH) while the game is closed.
+        if (GetFileAttributesA(mk) != INVALID_FILE_ATTRIBUTES) {
+            logf(
+                "steam: WARNING: the steam_appid.txt an older version of the mod wrote is still here, so the game keeps its saves in out\\home "
+                "instead of %%APPDATA%%\\Dirt Town. Close the game and press INSTALL AND UPDATE in the launcher to move them back.");
+        }
         const char *envId = getenv("SteamAppId");
-        logf("steam: SteamAppId %s, steam_appid.txt %s", envId && envId[0] ? envId : "not set", GetFileAttributesA(idPath) != INVALID_FILE_ATTRIBUTES ? "present (the game keeps its saves in out\\home)" : "absent");
+        logf("steam: SteamAppId %s, steam_appid.txt %s", envId && envId[0] ? envId : "not set",
+             GetFileAttributesA(idPath) != INVALID_FILE_ATTRIBUTES ? "present (the game keeps its saves in out\\home)"
+                                                                   : "absent");
     }
 
     {
@@ -177,21 +185,29 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
         g_fpOn = false;
         g_mouseBlock = false;
         g_cockpitMouseLock = false;
-        if (g_posLock <= 0) g_posLock = 100;  // the cab part tracking feeds the SimHub output
-        for (int i = 0; i < 2; i++) {  // a still "headset" at the game camera: the shared VR code then reads the game as it is
+        if (g_posLock <= 0) {
+            g_posLock = 100;  // the cab part tracking feeds the SimHub output
+        }
+        for (int i = 0; i < 2;
+             i++) {  // a still "headset" at the game camera: the shared VR code then reads the game as it is
             XrEyeData &x = g_xe[i];
             memset(&x, 0, sizeof x);
             x.Q[0] = x.Q[4] = x.Q[8] = 1.0f;
             x.tanH = x.tanV = 1.0f;
-            x.tL = -1.0f; x.tR = 1.0f; x.tU = 1.0f; x.tD = -1.0f;
+            x.tL = -1.0f;
+            x.tR = 1.0f;
+            x.tU = 1.0f;
+            x.tD = -1.0f;
         }
-        logf("flat edition: no VR. The game draws as it is; the mod reads the vehicle for SimHub (%s) and force feedback (%s). "
-             "Changes to vrprobe.ini (the launcher) apply while the game runs.", g_simOn ? "on" : "off", g_ffbOn ? "on" : "off");
+        logf(
+            "flat edition: no VR. The game draws as it is; the mod reads the vehicle for SimHub (%s) and force feedback (%s). "
+            "Changes to vrprobe.ini (the launcher) apply while the game runs.",
+            g_simOn ? "on" : "off", g_ffbOn ? "on" : "off");
     }
     logf("settings: diagnostics %s", g_diag ? "on (CSV traces, frame reports)" : "off");
     logf("settings: recenter key=%s panel key=%s pitch_offset=%.0f height=%.2f cursor=%d mirror=%d",
-         vkToText(g_keyRecenter).c_str(), vkToText(g_keyPanel).c_str(), g_pitchOff, g_heightOff,
-         g_cursorMode, g_mirror);
+         vkToText(g_keyRecenter).c_str(), vkToText(g_keyPanel).c_str(), g_pitchOff, g_heightOff, g_cursorMode,
+         g_mirror);
 
     InitializeCriticalSection(&g_simCs);
     g_simCsInit = true;
@@ -213,18 +229,24 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
         GetModuleFileNameA(real, dllPath, MAX_PATH);
         WIN32_FILE_ATTRIBUTE_DATA fad;
         SYSTEMTIME st;
-        if (GetFileAttributesExA(dllPath, GetFileExInfoStandard, &fad) && FileTimeToSystemTime(&fad.ftLastWriteTime, &st))
-            logf("loaded %s (%lu bytes, modified %04d-%02d-%02d %02d:%02d UTC)", dllPath, (unsigned long)fad.nFileSizeLow,
-                 st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
-        else
+        if (GetFileAttributesExA(dllPath, GetFileExInfoStandard, &fad) &&
+            FileTimeToSystemTime(&fad.ftLastWriteTime, &st)) {
+            logf("loaded %s (%lu bytes, modified %04d-%02d-%02d %02d:%02d UTC)", dllPath,
+                 (unsigned long)fad.nFileSizeLow, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+        } else {
             logf("loaded %s", dllPath);
+        }
     }
     EntryFn realEntry = (EntryFn)GetProcAddress(real, "SDL_DYNAPI_entry");
-    if (!realEntry) { logf("SDL3_real.dll has no SDL_DYNAPI_entry"); return -1; }
+    if (!realEntry) {
+        logf("SDL3_real.dll has no SDL_DYNAPI_entry");
+        return -1;
+    }
 
     Sint32 rc = realEntry(apiver, table, tablesize);
     if (rc < 0) {
-        logf("real SDL_DYNAPI_entry refused (rc=%d). Game's SDL is newer than SDL3_real.dll or API version differs.", rc);
+        logf("real SDL_DYNAPI_entry refused (rc=%d). Game's SDL is newer than SDL3_real.dll or API version differs.",
+             rc);
         return rc;
     }
 
@@ -306,9 +328,12 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     HOOK(SDL_BindGPUFragmentStorageBuffers);
 
     int ver = g_real.SDL_GetVersion ? g_real.SDL_GetVersion() : 0;
-    logf("SDL3_real.dll version %d.%d.%d, %d hooks installed. F9 = trace one frame, F10 = VR / flat on the monitor, F11 = swap eyes, recenter and VR menu keys: see vrprobe.ini or the launcher, F5/F6 = UI panel smaller/larger, PgUp/PgDn = IPD preview / headset world scale.", ver / 1000000,
-         (ver / 1000) % 1000, ver % 1000, hooked);
+    logf(
+        "SDL3_real.dll version %d.%d.%d, %d hooks installed. F9 = trace one frame, F10 = VR / flat on the monitor, F11 = swap eyes, recenter and VR menu keys: see vrprobe.ini or the launcher, F5/F6 = UI panel smaller/larger, PgUp/PgDn = IPD preview / headset world scale.",
+        ver / 1000000, (ver / 1000) % 1000, ver % 1000, hooked);
     return 0;
 }
 
-BOOL WINAPI DllMain(HINSTANCE, DWORD, LPVOID) { return TRUE; }
+BOOL WINAPI DllMain(HINSTANCE, DWORD, LPVOID) {
+    return TRUE;
+}

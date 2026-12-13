@@ -1,8 +1,9 @@
 // ui/music_card.inl - the music player card.
 // Part of vrprobe.cpp, which includes the files of src/mod in order as one translation unit.
 // ---------------------------------------------------------------------------------------------------------------------------
-// Music player popup (v0.9.99): a card under the view with the track / station, progress and volume. Drawn on its own thread
-// like the performance overlay; shown for a few seconds when something changes, or until hidden with the show-player key.
+// Music player popup (v0.9.99): a card under the view with the track / station, progress and volume. Drawn on its own
+// thread like the performance overlay; shown for a few seconds when something changes, or until hidden with the
+// show-player key.
 // ---------------------------------------------------------------------------------------------------------------------------
 static const int MUS_W = 640, MUS_H = 196;
 static std::atomic<bool> g_musVisible{false};
@@ -10,13 +11,18 @@ static bool g_musThreadOn = false;
 static std::mutex g_musMx;
 static std::vector<unsigned char> g_musPix, g_musNext;
 static bool g_musNew = false;
+
 static std::wstring musTime(double s) {
     wchar_t b[32];
     const long t = (long)(s < 0 ? 0 : s);
-    if (t >= 3600) swprintf(b, 32, L"%ld:%02ld:%02ld", t / 3600, (t / 60) % 60, t % 60);
-    else swprintf(b, 32, L"%ld:%02ld", t / 60, t % 60);
+    if (t >= 3600) {
+        swprintf(b, 32, L"%ld:%02ld:%02ld", t / 3600, (t / 60) % 60, t % 60);
+    } else {
+        swprintf(b, 32, L"%ld:%02ld", t / 60, t % 60);
+    }
     return b;
 }
+
 static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
     using namespace Gdiplus;
     Bitmap bmp(MUS_W, MUS_H, PixelFormat32bppARGB);
@@ -27,17 +33,19 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
         g.SetTextRenderingHint(TextRenderingHintAntiAlias);
         FontFamily fh(L"Bahnschrift"), fs(L"Segoe UI");
         FontFamily *ff = fh.IsAvailable() ? &fh : &fs;
-        Font fTitle(ff, 34.0f, FontStyleBold, UnitPixel), fSub(ff, 22.0f, FontStyleRegular, UnitPixel), fSm(ff, 16.0f, FontStyleBold, UnitPixel);
-        const Color cTxt(255, 240, 234, 216), cDim(255, 160, 154, 138), cGood(255, 96, 200, 104), cBad(255, 232, 76, 60), cWarn(255, 232, 180, 64),
-            cAcc(255, 214, 64, 46);
-        auto text = [&](const std::wstring &t, const Font &f, const Color &c, float x, float y, float w, StringAlignment al) {
+        Font fTitle(ff, 34.0f, FontStyleBold, UnitPixel), fSub(ff, 22.0f, FontStyleRegular, UnitPixel),
+            fSm(ff, 16.0f, FontStyleBold, UnitPixel);
+        const Color cTxt(255, 240, 234, 216), cDim(255, 160, 154, 138), cGood(255, 96, 200, 104),
+            cBad(255, 232, 76, 60), cWarn(255, 232, 180, 64), cAcc(255, 214, 64, 46);
+        auto text = [&](const std::wstring &t, const Font &f, const Color &c, float x, float y, float w,
+                        StringAlignment al) {
             StringFormat sf(StringFormatFlagsNoWrap);
             sf.SetAlignment(al);
             sf.SetTrimming(StringTrimmingEllipsisCharacter);
             SolidBrush br(c);
             g.DrawString(t.c_str(), -1, &f, RectF(x, y, w, f.GetHeight(&g) + 6.0f), &sf, &br);
         };
-        {   // card with a red edge on the left
+        {  // card with a red edge on the left
             GraphicsPath gp;
             const float r = 16.0f, w = (float)MUS_W - 2, h = (float)MUS_H - 2;
             gp.AddArc(1.0f, 1.0f, 2 * r, 2 * r, 180, 90);
@@ -55,34 +63,56 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
         const bool radio = mi.source == music::SRC_RADIO;
         wchar_t s[160];
         // line 1: source, position in the list / station, state
-        if (radio) swprintf(s, 160, L"INTERNET RADIO  \x00B7  %d / %d", mi.index + 1, mi.count);
-        else if (mi.count > 0) swprintf(s, 160, L"LOCAL MUSIC  \x00B7  %d / %d%ls", mi.index + 1, mi.count, mi.shuffle ? L"  \x00B7  SHUFFLE" : L"");
-        else swprintf(s, 160, L"LOCAL MUSIC");
+        if (radio) {
+            swprintf(s, 160, L"INTERNET RADIO  \x00B7  %d / %d", mi.index + 1, mi.count);
+        } else if (mi.count > 0) {
+            swprintf(s, 160, L"LOCAL MUSIC  \x00B7  %d / %d%ls", mi.index + 1, mi.count,
+                     mi.shuffle ? L"  \x00B7  SHUFFLE" : L"");
+        } else {
+            swprintf(s, 160, L"LOCAL MUSIC");
+        }
         text(s, fSm, cDim, 26, 14, 420, StringAlignmentNear);
-        static const wchar_t *stName[] = {L"STOPPED", L"\x25B6  PLAYING", L"\x275A\x275A  PAUSED", L"CONNECTING...", L"ERROR"};
+        static const wchar_t *stName[] = {L"STOPPED", L"\x25B6  PLAYING", L"\x275A\x275A  PAUSED", L"CONNECTING...",
+                                          L"ERROR"};
         const int st = mi.state < 0 || mi.state > 4 ? 0 : mi.state;
         const Color stCol[] = {cDim, cGood, cWarn, cWarn, cBad};
         if (const int ps = g_musPlaceSec.load()) {  // v0.10.0: placing in the cab
             swprintf(s, 160, L"PLACING IN THE CAB  %d", ps);
             text(s, fSm, cWarn, MUS_W - 330.0f, 14, 306, StringAlignmentFar);
-        } else text(stName[st], fSm, stCol[st], MUS_W - 230.0f, 14, 206, StringAlignmentFar);
+        } else {
+            text(stName[st], fSm, stCol[st], MUS_W - 230.0f, 14, 206, StringAlignmentFar);
+        }
         // lines 2-3: title and artist / album, or for radio the song ("Artist - Title" in the stream) and the station
         std::wstring title = mi.title, sub;
         if (radio) {
             const size_t dash = title.find(L" - ");
             std::wstring artist;
-            if (dash != std::wstring::npos) { artist = title.substr(0, dash); title = title.substr(dash + 3); }
-            if (title.empty()) title = mi.station;
+            if (dash != std::wstring::npos) {
+                artist = title.substr(0, dash);
+                title = title.substr(dash + 3);
+            }
+            if (title.empty()) {
+                title = mi.station;
+            }
             sub = artist.empty() ? mi.station : artist + L"  \x00B7  " + mi.station;
-            if (title == mi.station && artist.empty()) sub.clear();
+            if (title == mi.station && artist.empty()) {
+                sub.clear();
+            }
         } else {
             sub = mi.artist;
-            if (!mi.album.empty()) sub += (sub.empty() ? L"" : L"  \x00B7  ") + mi.album;
+            if (!mi.album.empty()) {
+                sub += (sub.empty() ? L"" : L"  \x00B7  ") + mi.album;
+            }
         }
-        if (title.empty()) title = radio ? L"No station" : L"No track";
+        if (title.empty()) {
+            title = radio ? L"No station" : L"No track";
+        }
         text(title, fTitle, cTxt, 24, 38, MUS_W - 48.0f, StringAlignmentNear);
-        if (st == music::ST_ERROR && !mi.error.empty()) text(mi.error, fSub, cBad, 26, 86, MUS_W - 52.0f, StringAlignmentNear);
-        else text(sub, fSub, cDim, 26, 86, MUS_W - 52.0f, StringAlignmentNear);
+        if (st == music::ST_ERROR && !mi.error.empty()) {
+            text(mi.error, fSub, cBad, 26, 86, MUS_W - 52.0f, StringAlignmentNear);
+        } else {
+            text(sub, fSub, cDim, 26, 86, MUS_W - 52.0f, StringAlignmentNear);
+        }
         // line 4: progress (local) or LIVE and the listening time (radio)
         const float bx = 26.0f, by = 134.0f, bw = 440.0f;
         SolidBrush back(Color(255, 58, 58, 52)), fill(cAcc);
@@ -93,7 +123,9 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
             SolidBrush live(st == music::ST_PLAYING ? cAcc : Color(255, 90, 88, 80));
             g.FillPath(&live, &lp);
             text(L"LIVE", fSm, cTxt, lx, by - 7.0f, lw, StringAlignmentCenter);
-            if (st == music::ST_PLAYING) text(musTime(mi.pos), fSm, cDim, lx + lw + 12.0f, by - 7.0f, 200, StringAlignmentNear);
+            if (st == music::ST_PLAYING) {
+                text(musTime(mi.pos), fSm, cDim, lx + lw + 12.0f, by - 7.0f, 200, StringAlignmentNear);
+            }
         } else if (!radio) {
             g.FillRectangle(&back, bx, by, bw, 8.0f);
             const float f = mi.dur > 0.0 ? (float)std::fmin(1.0, mi.pos / mi.dur) : 0.0f;
@@ -126,14 +158,20 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
         bmp.UnlockBits(&bd);
     }
 }
+
 static DWORD WINAPI musThread(void *) {
     std::vector<unsigned char> img;
     for (;;) {
-        if (!g_musVisible) { Sleep(50); continue; }
+        if (!g_musVisible) {
+            Sleep(50);
+            continue;
+        }
         drawMusic(music::info(), img);
         if (g_musAlpha < 100) {  // straight (unpremultiplied) alpha: scale the alpha byte only
             const unsigned a = (unsigned)(g_musAlpha * 256 / 100);
-            for (size_t i = 3; i < img.size(); i += 4) img[i] = (unsigned char)((img[i] * a) >> 8);
+            for (size_t i = 3; i < img.size(); i += 4) {
+                img[i] = (unsigned char)((img[i] * a) >> 8);
+            }
         }
         {
             std::lock_guard<std::mutex> lk(g_musMx);
@@ -143,12 +181,19 @@ static DWORD WINAPI musThread(void *) {
         Sleep(150);
     }
 }
+
 // Game thread, once per headset frame: whether the popup shows (a change in the player shows it for the popup time).
 static bool musicPopupWanted() {
-    if (!g_musStarted) return false;
+    if (!g_musStarted) {
+        return false;
+    }
     const music::Info mi = music::info();
-    if (mi.source == music::SRC_RADIO && mi.index >= 0) g_musLastStation = mi.index;
-    if (mi.change != g_musSeen) { g_musSeen = mi.change; musicShow(); }
+    if (mi.source == music::SRC_RADIO && mi.index >= 0) {
+        g_musLastStation = mi.index;
+    }
+    if (mi.change != g_musSeen) {
+        g_musSeen = mi.change;
+        musicShow();
+    }
     return !g_panelOpen && (g_musPinned || GetTickCount64() < g_musShowUntil);
 }
-

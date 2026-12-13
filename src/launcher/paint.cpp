@@ -28,12 +28,14 @@ void paint(HDC hdc) {
     // title
 #ifdef DT_FLAT
     text(g, L"DIRT TOWN", g_fam, 40.0f, FontStyleBold, cInk, 52, 62, 480);
-    text(g, std::wstring(L"SIMHUB & FORCE FEEDBACK  \x00B7  ") + LAUNCHER_VERSION + L"  \x00B7  MOD BY LAFFER", g_mono, 12.0f, FontStyleRegular, cGrey, 54, 112, 560);
+    text(g, std::wstring(L"SIMHUB & FORCE FEEDBACK  \x00B7  ") + LAUNCHER_VERSION + L"  \x00B7  MOD BY LAFFER", g_mono,
+         12.0f, FontStyleRegular, cGrey, 54, 112, 560);
 #else
     text(g, L"DIRT TOWN VR", g_fam, 40.0f, FontStyleBold, cInk, 52, 62, 480);
-    text(g, std::wstring(L"LAUNCHER & SETUP  \x00B7  ") + LAUNCHER_VERSION + L"  \x00B7  MOD BY LAFFER", g_mono, 12.0f, FontStyleRegular, cGrey, 54, 112, 560);
+    text(g, std::wstring(L"LAUNCHER & SETUP  \x00B7  ") + LAUNCHER_VERSION + L"  \x00B7  MOD BY LAFFER", g_mono, 12.0f,
+         FontStyleRegular, cGrey, 54, 112, 560);
 #endif
-    {   // red stamp, a little crooked
+    {  // red stamp, a little crooked
         GraphicsState st = g.Save();
 #ifdef DT_FLAT
         g.TranslateTransform(W - 178, 106);  // the bigger stamp clears the UPDATE LOG button
@@ -61,7 +63,8 @@ void paint(HDC hdc) {
 
     // game folder
     label(g, L"GAME FOLDER", 52, 158);
-    text(g, g_gameDir.empty() ? L"(not found - press BROWSE)" : g_gameDir, g_mono, 13.0f, FontStyleRegular, g_gameDir.empty() ? cRed : cInk, 52, 180, 520, StringAlignmentNear, true);
+    text(g, g_gameDir.empty() ? L"(not found - press BROWSE)" : g_gameDir, g_mono, 13.0f, FontStyleRegular,
+         g_gameDir.empty() ? cRed : cInk, 52, 180, 520, StringAlignmentNear, true);
     stampButton(g, B_BROWSE, L"BROWSE", W - 52 - 124, 170, 124, 32, false);
     stampButton(g, B_NEWS, L"UPDATE LOG", W - 52 - 112, 44, 112, 22, false);
 
@@ -83,8 +86,12 @@ void paint(HDC hdc) {
         text(g, st, g_fam, 13.0f, FontStyleBold, col, -34, -9, 68, StringAlignmentCenter);
         g.Restore(gs);
         text(g, c.label, g_fam, 15.0f, FontStyleBold, cInk, 140, y + 1, 300);
-        if (c.label == L"STEAMVR IS THE OPENXR RUNTIME") stampButton(g, B_XRFORCE, g_forceXr ? L"FORCE: ON" : L"FORCE: OFF", W - 52 - 124, y - 1, 124, 24, false);
-        if (!c.hint.empty()) text(g, c.hint, g_fam, 12.0f, FontStyleRegular, cGrey, 140, y + 20, W - 140 - 52);
+        if (c.label == L"STEAMVR IS THE OPENXR RUNTIME") {
+            stampButton(g, B_XRFORCE, g_forceXr ? L"FORCE: ON" : L"FORCE: OFF", W - 52 - 124, y - 1, 124, 24, false);
+        }
+        if (!c.hint.empty()) {
+            text(g, c.hint, g_fam, 12.0f, FontStyleRegular, cGrey, 140, y + 20, W - 140 - 52);
+        }
         y += c.hint.empty() ? 28.0f : 42.0f;
         g.DrawLine(&dots, 52.0f, y - 3, W - 52.0f, y - 3);
     }
@@ -95,7 +102,8 @@ void paint(HDC hdc) {
     // keybinds
     const float ky = y + 10.0f;  // worst case (every check with a hint) still ends above the buttons
     label(g, L"KEYBINDS", 52, ky);
-    text(g, L"click a key, then press the new one  (Esc cancels)", g_mono, 11.0f, FontStyleRegular, cGrey, 200, ky + 1, W - 200 - 52, StringAlignmentFar);
+    text(g, L"click a key, then press the new one  (Esc cancels)", g_mono, 11.0f, FontStyleRegular, cGrey, 200, ky + 1,
+         W - 200 - 52, StringAlignmentFar);
     for (int i = 0; i < NKEYS; i++) {
         const float ry = ky + 26 + i * 32.0f;
         text(g, g_keys[i].label, g_fam, 15.0f, FontStyleBold, cInk, 52, ry + 4, 260);
@@ -104,16 +112,21 @@ void paint(HDC hdc) {
         const bool armed = g_capture == i, hot = g_hover == B_KEY0 + i;
         GraphicsPath p;
         roundRect(p, kx, ry, kw, kh, 5);
-        SolidBrush fb(armed ? Color(255, 248, 226, 220) : (hot ? Color(255, 250, 244, 226) : Color(255, 246, 240, 222)));
+        SolidBrush fb(armed ? Color(255, 248, 226, 220)
+                            : (hot ? Color(255, 250, 244, 226) : Color(255, 246, 240, 222)));
         g.FillPath(&fb, &p);
         Pen kp(armed ? cRed : cInk, armed ? 2.4f : 1.8f);
         g.DrawPath(&kp, &p);
         Pen kb(Color(120, 38, 34, 30), 3.0f);
         g.DrawLine(&kb, kx + 6, ry + kh + 1, kx + kw - 6, ry + kh + 1);
-        text(g, armed ? L"PRESS A KEY..." : keyName(g_keys[i].vk), g_mono, 14.0f, FontStyleBold, armed ? cRed : cInk, kx, ry + 4, kw, StringAlignmentCenter);
+        text(g, armed ? L"PRESS A KEY..." : keyName(g_keys[i].vk), g_mono, 14.0f, FontStyleBold, armed ? cRed : cInk,
+             kx, ry + 4, kw, StringAlignmentCenter);
     }
     stampButton(g, B_RESET, L"RESET KEYS", W - 52 - 124, ky + 26, 124, 32, false);
-    text(g, L"Controller, joystick and wheel buttons: set them in the VR menu (F4), Buttons tab (VR / flat switch: Bindings tab).", g_fam, 12.0f, FontStyleRegular, cGrey, 52, ky + 26 + NKEYS * 32.0f + 2, W - 104);
+    text(
+        g,
+        L"Controller, joystick and wheel buttons: set them in the VR menu (F4), Buttons tab (VR / flat switch: Bindings tab).",
+        g_fam, 12.0f, FontStyleRegular, cGrey, 52, ky + 26 + NKEYS * 32.0f + 2, W - 104);
 
     // option: match the headset projection (fixes double vision on some drivers)
     {
@@ -124,27 +137,39 @@ void paint(HDC hdc) {
         const float oy2 = oy + 50.0f;
         stampButton(g, B_OVR, g_useOvr ? L"ON" : L"OFF", 52, oy2, 70, 28, g_useOvr);
         text(g, L"USE OPENVR INSTEAD OF OPENXR", g_fam, 15.0f, FontStyleBold, cInk, 136, oy2 + 1, 500);
-        hint(g, L"EXPERIMENTAL: no eye tracking (foveation stays centred). Menus, UI and loading screen are SteamVR overlays and may look off.", cRed, 136, oy2 + 20, W - 136 - 52, true);
+        hint(
+            g,
+            L"EXPERIMENTAL: no eye tracking (foveation stays centred). Menus, UI and loading screen are SteamVR overlays and may look off.",
+            cRed, 136, oy2 + 20, W - 136 - 52, true);
     }
 
-    {   // SimHub definition
+    {  // SimHub definition
         const float oy3 = ky + 26 + NKEYS * 32.0f + 26.0f + 100.0f;
         stampButton(g, B_SIMDEF, L"INSTALL", 52, oy3, 70, 28, false);
         text(g, L"INSTALL SIMHUB DEFINITION", g_fam, 15.0f, FontStyleBold, cInk, 136, oy3 + 1, 500);
-        hint(g, L"Copies the Dirt Town SimHub definition and icon to a folder you choose. The SimHub profiles are placeholders.", cGrey, 136, oy3 + 20, W - 136 - 52);
+        hint(
+            g,
+            L"Copies the Dirt Town SimHub definition and icon to a folder you choose. The SimHub profiles are placeholders.",
+            cGrey, 136, oy3 + 20, W - 136 - 52);
         const float oy4 = oy3 + 50.0f;
         stampButton(g, B_DIAG, g_diagOff ? L"ON" : L"OFF", 52, oy4, 70, 28, g_diagOff);
         text(g, L"DISABLE DIAGNOSTICS", g_fam, 15.0f, FontStyleBold, cInk, 136, oy4 + 1, 500);
-        hint(g, L"Stops the debug CSV traces and frame reports; vrprobe.log is still written. Keep this OFF when reporting a problem.", cGrey, 136, oy4 + 20, W - 136 - 52);
+        hint(
+            g,
+            L"Stops the debug CSV traces and frame reports; vrprobe.log is still written. Keep this OFF when reporting a problem.",
+            cGrey, 136, oy4 + 20, W - 136 - 52);
         const float oy5 = oy4 + 50.0f;
         stampButton(g, B_FFB, g_ffbOn ? L"ON" : L"OFF", 52, oy5, 70, 28, g_ffbOn);
         text(g, L"FORCE FEEDBACK (WHEEL / FFB JOYSTICK)", g_fam, 15.0f, FontStyleBold, cInk, 136, oy5 + 1, 500);
         auto devLabel = [](const wchar_t *pre, const std::wstring &v) {
             std::wstring n = v.empty() ? L"AUTO" : (v == L"none" ? L"NONE" : v);
-            if (n.size() > 18) n = n.substr(0, 17) + L"\x2026";
+            if (n.size() > 18) {
+                n = n.substr(0, 17) + L"\x2026";
+            }
             return std::wstring(pre) + n;
         };
-        const std::wstring sl = std::to_wstring(g_ffbStr) + L"%", sl2 = std::to_wstring(g_ffbStr2) + L"%", wl = devLabel(L"WHEEL: ", g_ffbWheel), jl = devLabel(L"STICK: ", g_ffbStick);
+        const std::wstring sl = std::to_wstring(g_ffbStr) + L"%", sl2 = std::to_wstring(g_ffbStr2) + L"%",
+                           wl = devLabel(L"WHEEL: ", g_ffbWheel), jl = devLabel(L"STICK: ", g_ffbStick);
         stampButton(g, B_FFBWHEEL, wl.c_str(), 136, oy5 + 24, 214, 22, false);
         stampButton(g, B_FFBSTR, sl.c_str(), 354, oy5 + 24, 60, 22, false);
         stampButton(g, B_FFBSTICK, jl.c_str(), 428, oy5 + 24, 214, 22, false);
@@ -152,12 +177,18 @@ void paint(HDC hdc) {
         const float oy6 = oy5 + 56.0f;
         stampButton(g, B_MLOCK, g_mouseLock ? L"ON" : L"OFF", 52, oy6, 70, 28, g_mouseLock);
         text(g, L"LOCK MOUSE LOOK IN THE COCKPIT", g_fam, 15.0f, FontStyleBold, cInk, 136, oy6 + 1, 500);
-        hint(g, L"The mouse does not turn the view while driving in the cockpit (from the start; the mouse block key still toggles it).", cGrey, 136, oy6 + 20, W - 136 - 52);
+        hint(
+            g,
+            L"The mouse does not turn the view while driving in the cockpit (from the start; the mouse block key still toggles it).",
+            cGrey, 136, oy6 + 20, W - 136 - 52);
         const float oy7 = oy6 + 50.0f;  // v0.9.99 music player
         stampButton(g, B_MUSDIR, L"FOLDER", 52, oy7, 70, 28, false);
         text(g, L"MUSIC PLAYER", g_fam, 15.0f, FontStyleBold, cInk, 136, oy7 + 1, 300);
         stampButton(g, B_RADIO, L"RADIO STATIONS", W - 52 - 150, oy7, 150, 28, false);
-        hint(g, (g_musFolder.empty() ? std::wstring(L"Music: your Windows Music folder") : L"Music: " + g_musFolder) + L". Media keys play / skip; more in the VR menu, Music tab.", cGrey, 136, oy7 + 20, W - 136 - 52);
+        hint(g,
+             (g_musFolder.empty() ? std::wstring(L"Music: your Windows Music folder") : L"Music: " + g_musFolder) +
+                 L". Media keys play / skip; more in the VR menu, Music tab.",
+             cGrey, 136, oy7 + 20, W - 136 - 52);
     }
 #endif
 
@@ -169,7 +200,8 @@ void paint(HDC hdc) {
     stampButton(g, B_COLLECT, L"COLLECT LOGS", 464, by, 126, 46, false);
     stampButton(g, B_LAUNCH, L"LAUNCH", 598, by, W - 52 - 598, 46, true);
     g.DrawLine(&rule2, 52.0f, by + 56.0f, W - 52.0f, by + 56.0f);
-    text(g, g_status.empty() ? L"Ready." : g_status, g_mono, 12.0f, FontStyleRegular, g_statusRed ? cRed : cGrey, 52, by + 60, W - 104, StringAlignmentNear, true);
+    text(g, g_status.empty() ? L"Ready." : g_status, g_mono, 12.0f, FontStyleRegular, g_statusRed ? cRed : cGrey, 52,
+         by + 60, W - 104, StringAlignmentNear, true);
 
     Graphics wg(hdc);
     wg.DrawImage(&bmp, 0, 0, pw, ph);

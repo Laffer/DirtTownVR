@@ -7,7 +7,10 @@ static std::unordered_set<std::string> g_glNames;
 static unsigned long long g_glSwaps = 0, g_rendererPresents = 0;
 
 static void logWindow(const char *how, SDL_Window *w) {
-    if (!w) { logf("%s -> NULL window", how); return; }
+    if (!w) {
+        logf("%s -> NULL window", how);
+        return;
+    }
     const Uint64 f = g_real.SDL_GetWindowFlags ? g_real.SDL_GetWindowFlags(w) : 0;
     logf("%s -> window %p flags=0x%llx%s%s%s%s%s", how, (void *)w, (unsigned long long)f,
          (f & SDL_WINDOW_OPENGL) ? " OPENGL" : "", (f & SDL_WINDOW_VULKAN) ? " VULKAN" : "",
@@ -32,7 +35,10 @@ static SDL_Window *SDLCALL H_SDL_CreateWindowWithProperties(SDL_PropertiesID a) 
 }
 
 static bool SDLCALL H_SDL_GL_SetAttribute(SDL_GLAttr a, int b) {
-    { Lock l; logf("SDL_GL_SetAttribute(attr=%d, value=%d)", (int)a, b); }
+    {
+        Lock l;
+        logf("SDL_GL_SetAttribute(attr=%d, value=%d)", (int)a, b);
+    }
     return g_real.SDL_GL_SetAttribute(a, b);
 }
 
@@ -46,7 +52,9 @@ static SDL_GLContext SDLCALL H_SDL_GL_CreateContext(SDL_Window *a) {
 static SDL_FunctionPointer SDLCALL H_SDL_GL_GetProcAddress(const char *a) {
     SDL_FunctionPointer r = g_real.SDL_GL_GetProcAddress(a);
     Lock l;
-    if (a && g_glNames.size() < 1500 && g_glNames.insert(a).second) logf("GL proc: %s%s", a, r ? "" : "  (NOT FOUND)");
+    if (a && g_glNames.size() < 1500 && g_glNames.insert(a).second) {
+        logf("GL proc: %s%s", a, r ? "" : "  (NOT FOUND)");
+    }
     return r;
 }
 
@@ -54,7 +62,9 @@ static bool SDLCALL H_SDL_GL_SwapWindow(SDL_Window *a) {
     bool r = g_real.SDL_GL_SwapWindow(a);
     Lock l;
     g_glSwaps++;
-    if (g_glSwaps <= 3 || g_glSwaps % 1800 == 0) logf("SDL_GL_SwapWindow #%llu", g_glSwaps);
+    if (g_glSwaps <= 3 || g_glSwaps % 1800 == 0) {
+        logf("SDL_GL_SwapWindow #%llu", g_glSwaps);
+    }
     return r;
 }
 
@@ -78,7 +88,9 @@ static bool SDLCALL H_SDL_RenderPresent(SDL_Renderer *a) {
     bool r = g_real.SDL_RenderPresent(a);
     Lock l;
     g_rendererPresents++;
-    if (g_rendererPresents <= 3 || g_rendererPresents % 1800 == 0) logf("SDL_RenderPresent #%llu", g_rendererPresents);
+    if (g_rendererPresents <= 3 || g_rendererPresents % 1800 == 0) {
+        logf("SDL_RenderPresent #%llu", g_rendererPresents);
+    }
     return r;
 }
 
@@ -89,4 +101,3 @@ static bool SDLCALL H_SDL_Vulkan_CreateSurface(SDL_Window *a, VkInstance b, cons
     logf("SDL_Vulkan_CreateSurface -> %d  (game owns a raw Vulkan instance)", (int)r);
     return r;
 }
-

@@ -5,7 +5,7 @@
 // ---------------------------------------------------------------------------
 extern "C" {
 // NOLINTNEXTLINE(bugprone-macro-parentheses): rc is a type
-#define SDL_DYNAPI_PROC(rc, fn, params, args, ret) typedef rc (SDLCALL *PFN_##fn) params;
+#define SDL_DYNAPI_PROC(rc, fn, params, args, ret) typedef rc(SDLCALL *PFN_##fn) params;
 #include "SDL_dynapi_procs.h"
 #undef SDL_DYNAPI_PROC
 
@@ -25,4 +25,3 @@ const char vrprobe_version_tag[] = "VRPROBE_VERSION=" VR_VERSION;
 }
 
 static JumpTable g_real;  // real SDL implementations (from SDL3_real.dll)
-

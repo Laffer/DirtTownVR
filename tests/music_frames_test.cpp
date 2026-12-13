@@ -11,7 +11,9 @@ static const uint8_t kAdts[7] = {0xFF, 0xF1, 0x50, 0x80, 0x19, 0x00, 0xFC};
 static void put(std::vector<uint8_t> &buf, const uint8_t *hdr, size_t hdrLen, int frameLen) {
     const size_t at = buf.size();
     buf.resize(at + frameLen, 0x00);
-    for (size_t i = 0; i < hdrLen; i++) buf[at + i] = hdr[i];
+    for (size_t i = 0; i < hdrLen; i++) {
+        buf[at + i] = hdr[i];
+    }
 }
 
 TEST(music_mp3_header) {
@@ -35,7 +37,8 @@ TEST(music_adts_header) {
 }
 
 TEST(music_find_frame_skips_false_sync) {
-    std::vector<uint8_t> buf = {0x00, 0x12, 0xFF, 0xFB, 0x90, 0x00, 0x55};  // a lone header that is not followed by another
+    std::vector<uint8_t> buf = {0x00, 0x12, 0xFF, 0xFB,
+                                0x90, 0x00, 0x55};  // a lone header that is not followed by another
     buf.resize(buf.size() + 20, 0x00);
     const size_t first = buf.size();
     put(buf, kMp3, 4, 417);

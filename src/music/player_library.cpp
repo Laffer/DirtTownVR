@@ -6,15 +6,24 @@
 namespace music {
 
 void Player::scan(const std::wstring &dir, int depth) {
-    if (depth > 12 || files.size() >= 50000) return;
+    if (depth > 12 || files.size() >= 50000) {
+        return;
+    }
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return;
-    static const wchar_t *ext[] = {L".mp3", L".flac", L".wav", L".m4a", L".aac", L".wma", L".mp4", L".ogg", L".opus", L".aiff", L".aif", L".alac"};
+    if (h == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    static const wchar_t *ext[] = {L".mp3", L".flac", L".wav",  L".m4a",  L".aac", L".wma",
+                                   L".mp4", L".ogg",  L".opus", L".aiff", L".aif", L".alac"};
     do {
         const std::wstring n = fd.cFileName;
-        if (n == L"." || n == L"..") continue;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) continue;
+        if (n == L"." || n == L"..") {
+            continue;
+        }
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) {
+            continue;
+        }
         std::wstring path = dir;
         path += L'\\';
         path += n;
@@ -23,33 +32,52 @@ void Player::scan(const std::wstring &dir, int depth) {
             continue;
         }
         const size_t dot = n.find_last_of(L'.');
-        if (dot == std::wstring::npos) continue;
+        if (dot == std::wstring::npos) {
+            continue;
+        }
         const std::wstring e = lowerW(n.substr(dot));
-        for (const wchar_t *x : ext)
+        for (const wchar_t *x : ext) {
             if (e == x) {
                 files.push_back(path);
                 break;
             }
+        }
     } while (FindNextFileW(h, &fd) && files.size() < 50000);
     FindClose(h);
 }
 
 void Player::makeOrder(int keepFile) {
     order.resize(files.size());
-    for (size_t i = 0; i < order.size(); i++) order[i] = (int)i;
+    for (size_t i = 0; i < order.size(); i++) {
+        order[i] = (int)i;
+    }
     if (shuffle && order.size() > 1) {
         std::shuffle(order.begin(), order.end(), rng);
-        if (keepFile >= 0) for (size_t i = 0; i < order.size(); i++) if (order[i] == keepFile) { std::swap(order[0], order[i]); break; }
+        if (keepFile >= 0) {
+            for (size_t i = 0; i < order.size(); i++) {
+                if (order[i] == keepFile) {
+                    std::swap(order[0], order[i]);
+                    break;
+                }
+            }
+        }
         orderPos = 0;
-    } else orderPos = (keepFile >= 0 && keepFile < (int)files.size()) ? keepFile : 0;
+    } else {
+        orderPos = (keepFile >= 0 && keepFile < (int)files.size()) ? keepFile : 0;
+    }
 }
 
 void Player::loadLibrary(int keepFile) {
     files.clear();
     std::wstring d = folder;
-    while (!d.empty() && (d.back() == L'\\' || d.back() == L'/')) d.pop_back();
-    if (!d.empty()) scan(d, 0);
-    std::sort(files.begin(), files.end(), [](const std::wstring &a, const std::wstring &b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; });
+    while (!d.empty() && (d.back() == L'\\' || d.back() == L'/')) {
+        d.pop_back();
+    }
+    if (!d.empty()) {
+        scan(d, 0);
+    }
+    std::sort(files.begin(), files.end(),
+              [](const std::wstring &a, const std::wstring &b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; });
     makeOrder(keepFile);
     logf("music: %zu music files in %s", files.size(), u8(folder).c_str());
 }
@@ -95,27 +123,47 @@ void Player::loadStations() {
         std::string all;
         char b[4096];
         size_t n;
-        while ((n = fread(b, 1, sizeof b, f)) > 0) all.append(b, n);
+        while ((n = fread(b, 1, sizeof b, f)) > 0) {
+            all.append(b, n);
+        }
         fclose(f);
-        if (all.size() >= 3 && (unsigned char)all[0] == 0xEF && (unsigned char)all[1] == 0xBB && (unsigned char)all[2] == 0xBF) all.erase(0, 3);
+        if (all.size() >= 3 && (unsigned char)all[0] == 0xEF && (unsigned char)all[1] == 0xBB &&
+            (unsigned char)all[2] == 0xBF) {
+            all.erase(0, 3);
+        }
         size_t i = 0;
         while (i < all.size()) {
             size_t e = all.find_first_of("\r\n", i);
-            if (e == std::string::npos) e = all.size();
+            if (e == std::string::npos) {
+                e = all.size();
+            }
             std::wstring line = trimW(fromBytes(all.substr(i, e - i)));
             i = e + 1;
-            if (line.empty() || line[0] == L'#') continue;
+            if (line.empty() || line[0] == L'#') {
+                continue;
+            }
             Station s;
             const size_t bar = line.find(L'|');
-            if (bar != std::wstring::npos) { s.name = trimW(line.substr(0, bar)); s.url = trimW(line.substr(bar + 1)); }
-            else s.url = line;
+            if (bar != std::wstring::npos) {
+                s.name = trimW(line.substr(0, bar));
+                s.url = trimW(line.substr(bar + 1));
+            } else {
+                s.url = line;
+            }
             const std::wstring lu = lowerW(s.url);
-            if (lu.rfind(L"http://", 0) != 0 && lu.rfind(L"https://", 0) != 0) continue;
-            if (s.name.empty()) { Url u; s.name = crack(s.url, u) ? u.host : s.url; }
+            if (lu.rfind(L"http://", 0) != 0 && lu.rfind(L"https://", 0) != 0) {
+                continue;
+            }
+            if (s.name.empty()) {
+                Url u;
+                s.name = crack(s.url, u) ? u.host : s.url;
+            }
             stations.push_back(s);
         }
     }
-    if (station >= (int)stations.size()) station = 0;
+    if (station >= (int)stations.size()) {
+        station = 0;
+    }
     logf("music: %zu radio stations in %s", stations.size(), u8(stationsPath).c_str());
 }
 
@@ -128,14 +176,19 @@ void Player::tags(const std::wstring &path, std::wstring &title, std::wstring &a
             std::wstring out;
             if (SUCCEEDED(ps->GetValue(k, &v))) {
                 PWSTR s = nullptr;
-                if (v.vt != VT_EMPTY && SUCCEEDED(PropVariantToStringAlloc(v, &s)) && s) { out = s; CoTaskMemFree(s); }
+                if (v.vt != VT_EMPTY && SUCCEEDED(PropVariantToStringAlloc(v, &s)) && s) {
+                    out = s;
+                    CoTaskMemFree(s);
+                }
             }
             PropVariantClear(&v);
             return trimW(out);
         };
         title = get(PKEY_Title);
         artist = get(PKEY_Music_Artist);
-        if (artist.empty()) artist = get(PKEY_Music_AlbumArtist);
+        if (artist.empty()) {
+            artist = get(PKEY_Music_AlbumArtist);
+        }
         album = get(PKEY_Music_AlbumTitle);
         ps->Release();
     }
@@ -143,7 +196,9 @@ void Player::tags(const std::wstring &path, std::wstring &title, std::wstring &a
         size_t s = path.find_last_of(L"\\/");
         title = s == std::wstring::npos ? path : path.substr(s + 1);
         const size_t dot = title.find_last_of(L'.');
-        if (dot != std::wstring::npos) title = title.substr(0, dot);
+        if (dot != std::wstring::npos) {
+            title = title.substr(0, dot);
+        }
     }
 }
 

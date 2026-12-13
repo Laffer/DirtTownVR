@@ -8,12 +8,21 @@ static const float kDeg = 3.14159265f / 180.0f;
 
 static void axisAngle(float x, float y, float z, float deg, float q[4]) {
     const float s = std::sin(deg * kDeg * 0.5f);
-    q[0] = x * s; q[1] = y * s; q[2] = z * s; q[3] = std::cos(deg * kDeg * 0.5f);
+    q[0] = x * s;
+    q[1] = y * s;
+    q[2] = z * s;
+    q[3] = std::cos(deg * kDeg * 0.5f);
 }
+
 static bool sameMat(const float *a, const float *b, float eps = 1e-5f) {
-    for (int i = 0; i < 9; i++) if (std::fabs(a[i] - b[i]) > eps) return false;
+    for (int i = 0; i < 9; i++) {
+        if (std::fabs(a[i] - b[i]) > eps) {
+            return false;
+        }
+    }
     return true;
 }
+
 static bool sameRotation(const float *qa, const float *qb, float eps = 1e-5f) {  // q and -q are the same rotation
     const float d = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
     return std::fabs(std::fabs(d) - 1.0f) < eps;
@@ -55,7 +64,9 @@ TEST(math_quat_mul_matches_matrix_product) {
     axisAngle(0, 1, 0, 30, a);
     axisAngle(0.6f, 0, 0.8f, -50, b);
     quatMul(a, b, ab);
-    quatToMat(a, ma); quatToMat(b, mb); quatToMat(ab, mab);
+    quatToMat(a, ma);
+    quatToMat(b, mb);
+    quatToMat(ab, mab);
     m3mul(ma, mb, prod);
     CHECK(sameMat(prod, mab));
 }
@@ -88,7 +99,8 @@ TEST(math_angle_between_orientations) {
     float qa[4], qb[4], ma[9], mb[9];
     axisAngle(0, 0, 1, 10, qa);
     axisAngle(0, 0, 1, 40, qb);
-    quatToMat(qa, ma); quatToMat(qb, mb);
+    quatToMat(qa, ma);
+    quatToMat(qb, mb);
     CHECK_NEAR(matAngle(ma, mb), 30.0f * kDeg, 1e-3);
     CHECK_NEAR(matAngle(ma, ma), 0.0f, 1e-3);
 }
@@ -103,7 +115,7 @@ TEST(math_quat_normalize) {
 }
 
 TEST(math_soft_limit) {
-    CHECK(softLimit(10.0f, 60.0f) == 10.0f);    // linear below 70 %
+    CHECK(softLimit(10.0f, 60.0f) == 10.0f);  // linear below 70 %
     CHECK(softLimit(-42.0f, 60.0f) == -42.0f);
     const float a = softLimit(50.0f, 60.0f), b = softLimit(100.0f, 60.0f), c = softLimit(1000.0f, 60.0f);
     CHECK(a > 42.0f && a < b && b < c && c <= 60.0f);  // eases toward the limit, never past it
@@ -119,7 +131,7 @@ TEST(history_push_and_interpolate) {
     CHECK(histAt(h, 0.0f) == 3.0f);
     CHECK(histAt(h, 1.0f) == 2.0f);
     CHECK_NEAR(histAt(h, 1.5f), 1.5f, 1e-6);
-    CHECK(histAt(h, -4.0f) == 3.0f);  // clamped to now
+    CHECK(histAt(h, -4.0f) == 3.0f);            // clamped to now
     CHECK_NEAR(histAt(h, 100.0f), 0.0f, 1e-6);  // clamped to the oldest
     histScale(h, 2.0f);
     CHECK(histAt(h, 0.0f) == 6.0f);

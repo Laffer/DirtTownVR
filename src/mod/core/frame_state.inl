@@ -25,15 +25,15 @@ struct CmdState {
     int curPass = -1;  // index into g_passes
     void *pipeline = nullptr;
     bool acquiredSwap = false;
-    int recIdx = -1;                      // index into g_replay while a recorded pass is open on this command buffer
+    int recIdx = -1;                        // index into g_replay while a recorded pass is open on this command buffer
     std::vector<unsigned char> last[2][4];  // last pushed uniform data per stage (0 vertex, 1 fragment) and slot
     bool waterOn = false;                   // a water pipeline is bound and its fragment camera block starts at the eye
 };
 
 static std::unordered_map<void *, TexInfo> g_tex;
 static std::unordered_map<void *, CmdState> g_cmd;
-static std::unordered_map<void *, int> g_passByPtr;  // SDL_GPURenderPass* -> g_passes index
-static std::vector<PassRec> g_passes;                // this frame
+static std::unordered_map<void *, int> g_passByPtr;              // SDL_GPURenderPass* -> g_passes index
+static std::vector<PassRec> g_passes;                            // this frame
 static std::unordered_map<std::string, unsigned> g_uniformSigs;  // this frame
 static std::unordered_set<uint64_t> g_seenMats;
 
@@ -45,5 +45,6 @@ static int g_traceCount = 0;
 static unsigned g_texLogged = 0, g_candLogged = 0;
 static bool g_f9Down = false;
 
-static bool traceOn() { return g_tracing && g_trace; }
-
+static bool traceOn() {
+    return g_tracing && g_trace;
+}

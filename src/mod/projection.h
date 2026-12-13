@@ -15,11 +15,21 @@ inline EyeFrustum eyeFrustum(float tanL, float tanR, float tanU, float tanD) {
     EyeFrustum f;
     f.tanH = std::fmax(std::fabs(tanL), std::fabs(tanR));
     f.tanV = std::fmax(std::fabs(tanU), std::fabs(tanD));
-    if (!(f.tanH > 0.1f)) f.tanH = 1.0f;
-    if (!(f.tanV > 0.1f)) f.tanV = 1.0f;
-    f.tL = tanL; f.tR = tanR; f.tU = tanU; f.tD = tanD;
+    if (!(f.tanH > 0.1f)) {
+        f.tanH = 1.0f;
+    }
+    if (!(f.tanV > 0.1f)) {
+        f.tanV = 1.0f;
+    }
+    f.tL = tanL;
+    f.tR = tanR;
+    f.tU = tanU;
+    f.tD = tanD;
     if (!(f.tR - f.tL > 0.2f) || !(f.tU - f.tD > 0.2f)) {  // unusable values: fall back to the symmetric frustum
-        f.tL = -f.tanH; f.tR = f.tanH; f.tU = f.tanV; f.tD = -f.tanV;
+        f.tL = -f.tanH;
+        f.tR = f.tanH;
+        f.tU = f.tanV;
+        f.tD = -f.tanV;
     }
     return f;
 }

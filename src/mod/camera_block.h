@@ -16,14 +16,21 @@
 namespace dtvr {
 
 constexpr uint32_t kCamMax = 2128;
-inline bool isCamLen(uint32_t n) { return n == 1744 || n == 2128; }
+
+inline bool isCamLen(uint32_t n) {
+    return n == 1744 || n == 2128;
+}
 
 inline bool isCameraBlock(const float *f) {
-    if (!nearf(f[63], 1.0f, 1e-3f) || std::fabs(f[51]) > 1e-3f || std::fabs(f[55]) > 1e-3f || std::fabs(f[59]) > 1e-3f)
+    if (!nearf(f[63], 1.0f, 1e-3f) || std::fabs(f[51]) > 1e-3f || std::fabs(f[55]) > 1e-3f ||
+        std::fabs(f[59]) > 1e-3f) {
         return false;
+    }
     for (int c = 0; c < 3; c++) {
         const float *v = f + 48 + 4 * c;
-        if (std::fabs(std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) - 1.0f) > 0.02f) return false;
+        if (std::fabs(std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) - 1.0f) > 0.02f) {
+            return false;
+        }
     }
     // M's w row must equal the camera forward direction (= -row 2 of the view rotation)
     return nearf(f[3], -f[50], 2e-3f) && nearf(f[7], -f[54], 2e-3f) && nearf(f[11], -f[58], 2e-3f);

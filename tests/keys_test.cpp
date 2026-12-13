@@ -14,8 +14,12 @@ TEST(keys_function_keys_round_trip) {
 }
 
 TEST(keys_letters_digits_numpad_round_trip) {
-    for (int vk = 'A'; vk <= 'Z'; vk++) CHECK(textToVk(vkToText(vk).c_str(), -1) == vk);
-    for (int vk = '0'; vk <= '9'; vk++) CHECK(textToVk(vkToText(vk).c_str(), -1) == vk);
+    for (int vk = 'A'; vk <= 'Z'; vk++) {
+        CHECK(textToVk(vkToText(vk).c_str(), -1) == vk);
+    }
+    for (int vk = '0'; vk <= '9'; vk++) {
+        CHECK(textToVk(vkToText(vk).c_str(), -1) == vk);
+    }
     for (int d = 0; d <= 9; d++) {
         CHECK(vkToText(VK_NUMPAD0 + d) == "Num" + std::to_string(d));
         CHECK(textToVk(vkToText(VK_NUMPAD0 + d).c_str(), -1) == VK_NUMPAD0 + d);

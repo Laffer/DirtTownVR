@@ -6,6 +6,7 @@
 namespace dtvr {
 
 #pragma pack(push, 1)
+
 struct SimHubPacket {
     uint32_t GameSignature, TelemetrySignature;
     uint16_t LayoutMajorVersion, LayoutMinorVersion;
@@ -21,6 +22,7 @@ struct SimHubPacket {
     char VehicleName[256];  // UTF-8, zero padded
     char VehicleId[128];
 };
+
 #pragma pack(pop)
 static_assert(sizeof(SimHubPacket) == 467, "SimHub packet layout mismatch");
 

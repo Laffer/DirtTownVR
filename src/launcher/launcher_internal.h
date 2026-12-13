@@ -23,9 +23,9 @@ using dtvr::vkToText;
 using namespace Gdiplus;
 
 #define LAUNCHER_VERSION L"v1.0"
-// v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same mod files,
-// started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback and the effects
-// (the game reloads vrprobe.ini while it runs).
+// v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same
+// mod files, started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback
+// and the effects (the game reloads vrprobe.ini while it runs).
 #ifdef DT_FLAT
 #define APP_TITLE L"Dirt Town: Flat Earth Edition"
 static const float W = 760.0f, H = 1000.0f;  // logical window size (scaled by the system DPI)
@@ -34,18 +34,74 @@ static const float W = 760.0f, H = 1000.0f;  // logical window size (scaled by t
 static const float W = 760.0f, H = 1174.0f;  // logical window size (scaled by the system DPI)
 #endif
 
-struct KeyRow { const wchar_t *label; const char *ini; int def; int vk; };
-struct Check { std::wstring label, hint; int state; };  // 0 ok, 1 warning, 2 missing
-enum { B_BROWSE = 1, B_INSTALL, B_LOG, B_LAUNCH, B_RESET, B_UNINSTALL, B_XRFORCE, B_COLLECT, B_MATCH, B_OVR, B_NEWS, B_SIMDEF, B_DIAG, B_FFB, B_FFBSTR, B_FFBWHEEL, B_FFBSTICK, B_FFBSTR2, B_MLOCK, B_KEY0 = 22, B_MUSDIR = 40, B_RADIO };
-struct Btn { int id; RectF r; };
+struct KeyRow {
+    const wchar_t *label;
+    const char *ini;
+    int def;
+    int vk;
+};
+
+struct Check {
+    std::wstring label, hint;
+    int state;
+};  // 0 ok, 1 warning, 2 missing
+
+enum {
+    B_BROWSE = 1,
+    B_INSTALL,
+    B_LOG,
+    B_LAUNCH,
+    B_RESET,
+    B_UNINSTALL,
+    B_XRFORCE,
+    B_COLLECT,
+    B_MATCH,
+    B_OVR,
+    B_NEWS,
+    B_SIMDEF,
+    B_DIAG,
+    B_FFB,
+    B_FFBSTR,
+    B_FFBWHEEL,
+    B_FFBSTICK,
+    B_FFBSTR2,
+    B_MLOCK,
+    B_KEY0 = 22,
+    B_MUSDIR = 40,
+    B_RADIO
+};
+
+struct Btn {
+    int id;
+    RectF r;
+};
 
 #ifdef DT_FLAT
 // flat edition options
-enum { K_TOG, K_INT, K_F1, K_WHEEL, K_STICK, K_VEH };
-struct FOpt { const wchar_t *label, *hint; const char *key; int kind; float def, lo, hi, step; const wchar_t *unit; };
-enum { B_TAB0 = 60, B_FFBTEST = 64, B_OPT0 = 100, B_FX0 = 300 };  // option controls: B_OPT0 + tab * 40 + row * 4 + part; effects: B_FX0 + fx * 8 + column * 4 + part
-#endif
+enum {
+    K_TOG,
+    K_INT,
+    K_F1,
+    K_WHEEL,
+    K_STICK,
+    K_VEH
+};
 
+struct FOpt {
+    const wchar_t *label, *hint;
+    const char *key;
+    int kind;
+    float def, lo, hi, step;
+    const wchar_t *unit;
+};
+
+enum {
+    B_TAB0 = 60,
+    B_FFBTEST = 64,
+    B_OPT0 = 100,
+    B_FX0 = 300
+};  // option controls: B_OPT0 + tab * 40 + row * 4 + part; effects: B_FX0 + fx * 8 + column * 4 + part
+#endif
 
 // main.cpp
 LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l);
@@ -132,7 +188,8 @@ void doReset();
 // draw.cpp
 extern Color cPaper, cInk, cGrey, cRed, cDot, cBoard, cGreen, cAmber;
 extern FontFamily *g_fam, *g_mono;
-void text(Graphics &g, const std::wstring &s, FontFamily *fam, float px, int style, const Color &c, float x, float y, float w, StringAlignment al = StringAlignmentNear, bool path = false);
+void text(Graphics &g, const std::wstring &s, FontFamily *fam, float px, int style, const Color &c, float x, float y,
+          float w, StringAlignment al = StringAlignmentNear, bool path = false);
 void hint(Graphics &g, const std::wstring &s, const Color &c, float x, float y, float w, bool bold = false);
 void roundRect(GraphicsPath &p, float x, float y, float w, float h, float r);
 void stampButton(Graphics &g, int id, const wchar_t *label, float x, float y, float w, float h, bool filled);

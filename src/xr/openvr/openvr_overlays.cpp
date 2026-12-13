@@ -5,8 +5,14 @@
 namespace vrxr {
 
 bool ovrEnsureTex(OvrTex &t, uint32_t w, uint32_t h, int fmt) {
-    if (t.res && t.w == w && t.h == h && t.fmt == fmt) return true;
-    if (t.res) { gpuIdle(); t.res->Release(); t.res = nullptr; }
+    if (t.res && t.w == w && t.h == h && t.fmt == fmt) {
+        return true;
+    }
+    if (t.res) {
+        gpuIdle();
+        t.res->Release();
+        t.res = nullptr;
+    }
     D3D12_HEAP_PROPERTIES hp;
     memset(&hp, 0, sizeof hp);
     hp.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -21,39 +27,54 @@ bool ovrEnsureTex(OvrTex &t, uint32_t w, uint32_t h, int fmt) {
     d.SampleDesc.Count = 1;
     d.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
     d.Flags = D3D12_RESOURCE_FLAG_NONE;
-    if (FAILED(g_dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, (D3D12_RESOURCE_STATES)0x80, nullptr, IID_PPV_ARGS(&t.res)))) {
+    if (FAILED(g_dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, (D3D12_RESOURCE_STATES)0x80, nullptr,
+                                              IID_PPV_ARGS(&t.res)))) {
         logf("OpenVR: could not create a %ux%u texture (format %d)", w, h, fmt);
         t.res = nullptr;
         return false;
     }
-    t.w = w; t.h = h; t.fmt = fmt;
+    t.w = w;
+    t.h = h;
+    t.fmt = fmt;
     logf("OpenVR: created %ux%u texture (format %d)", w, h, fmt);
     return true;
 }
 
-void ovrCopyTex(OvrTex &t, ID3D12Resource *src) {  // t.res is kept in PIXEL_SHADER_RESOURCE, as Submit / SetOverlayTexture want
+void ovrCopyTex(OvrTex &t,
+                ID3D12Resource *src) {  // t.res is kept in PIXEL_SHADER_RESOURCE, as Submit / SetOverlayTexture want
     const D3D12_RESOURCE_STATES PSR = (D3D12_RESOURCE_STATES)0x80;
     const D3D12_RESOURCE_STATES SRV = (D3D12_RESOURCE_STATES)0xC0;
     const int a = beginList();
-    D3D12_RESOURCE_BARRIER pre[2] = {transition(t.res, PSR, D3D12_RESOURCE_STATE_COPY_DEST), transition(src, SRV, D3D12_RESOURCE_STATE_COPY_SOURCE)};
+    D3D12_RESOURCE_BARRIER pre[2] = {transition(t.res, PSR, D3D12_RESOURCE_STATE_COPY_DEST),
+                                     transition(src, SRV, D3D12_RESOURCE_STATE_COPY_SOURCE)};
     g_list->ResourceBarrier(2, pre);
     g_list->CopyResource(t.res, src);
-    D3D12_RESOURCE_BARRIER post[2] = {transition(t.res, D3D12_RESOURCE_STATE_COPY_DEST, PSR), transition(src, D3D12_RESOURCE_STATE_COPY_SOURCE, SRV)};
+    D3D12_RESOURCE_BARRIER post[2] = {transition(t.res, D3D12_RESOURCE_STATE_COPY_DEST, PSR),
+                                      transition(src, D3D12_RESOURCE_STATE_COPY_SOURCE, SRV)};
     g_list->ResourceBarrier(2, post);
     endList(a);
 }
 
 bool ovrOvEnsure(OvrOv &o, const char *key, const char *name, uint32_t sort) {
-    if (!g_vro) return false;
-    if (o.h != vr::k_ulOverlayHandleInvalid) return true;
-    if (g_vro->CreateOverlay(key, name, &o.h) != vr::VROverlayError_None) { o.h = vr::k_ulOverlayHandleInvalid; return false; }
+    if (!g_vro) {
+        return false;
+    }
+    if (o.h != vr::k_ulOverlayHandleInvalid) {
+        return true;
+    }
+    if (g_vro->CreateOverlay(key, name, &o.h) != vr::VROverlayError_None) {
+        o.h = vr::k_ulOverlayHandleInvalid;
+        return false;
+    }
     g_vro->SetOverlaySortOrder(o.h, sort);
     g_vro->SetOverlayAlpha(o.h, 1.0f);
     return true;
 }
 
 void ovrOvHide(OvrOv &o) {
-    if (o.shown && g_vro && o.h != vr::k_ulOverlayHandleInvalid) g_vro->HideOverlay(o.h);
+    if (o.shown && g_vro && o.h != vr::k_ulOverlayHandleInvalid) {
+        g_vro->HideOverlay(o.h);
+    }
     o.shown = false;
 }
 
@@ -62,12 +83,17 @@ void ovrOvShow(OvrOv &o, const Quad &q) {
     quadToMat34(q, m);
     g_vro->SetOverlayWidthInMeters(o.h, q.w);
     g_vro->SetOverlayTransformAbsolute(o.h, vr::TrackingUniverseSeated, &m);
-    if (!o.shown) { g_vro->ShowOverlay(o.h); o.shown = true; }
+    if (!o.shown) {
+        g_vro->ShowOverlay(o.h);
+        o.shown = true;
+    }
 }
 
 // CPU image (RGBA8, straight alpha) -> private GPU texture -> SetOverlayTexture, refreshed every call.
 void ovrOvImage(OvrOv &o, const uint8_t *pix, uint32_t pw, uint32_t ph) {
-    if (!ovrEnsureTex(o.tex, pw, ph, 28)) return;
+    if (!ovrEnsureTex(o.tex, pw, ph, 28)) {
+        return;
+    }
     const D3D12_RESOURCE_DESC desc = o.tex.res->GetDesc();
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
     UINT rows = 0;
@@ -78,7 +104,10 @@ void ovrOvImage(OvrOv &o, const uint8_t *pix, uint32_t pw, uint32_t ph) {
         WaitForSingleObject(g_fenceEvent, 2000);
     }
     if (!o.up || o.upSize < total) {
-        if (o.up) { o.up->Release(); o.up = nullptr; }
+        if (o.up) {
+            o.up->Release();
+            o.up = nullptr;
+        }
         D3D12_HEAP_PROPERTIES hp;
         memset(&hp, 0, sizeof hp);
         hp.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -92,7 +121,8 @@ void ovrOvImage(OvrOv &o, const uint8_t *pix, uint32_t pw, uint32_t ph) {
         bd.Format = DXGI_FORMAT_UNKNOWN;
         bd.SampleDesc.Count = 1;
         bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        if (FAILED(g_dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&o.up)))) {
+        if (FAILED(g_dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                  nullptr, IID_PPV_ARGS(&o.up)))) {
             logf("OpenVR: overlay upload buffer failed");
             o.up = nullptr;
             return;
@@ -101,8 +131,12 @@ void ovrOvImage(OvrOv &o, const uint8_t *pix, uint32_t pw, uint32_t ph) {
     }
     uint8_t *mapped = nullptr;
     D3D12_RANGE none{0, 0};
-    if (FAILED(o.up->Map(0, &none, (void **)&mapped))) return;
-    for (UINT y = 0; y < rows && y < ph; y++) memcpy(mapped + fp.Offset + (size_t)y * fp.Footprint.RowPitch, pix + (size_t)y * pw * 4, (size_t)pw * 4);
+    if (FAILED(o.up->Map(0, &none, (void **)&mapped))) {
+        return;
+    }
+    for (UINT y = 0; y < rows && y < ph; y++) {
+        memcpy(mapped + fp.Offset + (size_t)y * fp.Footprint.RowPitch, pix + (size_t)y * pw * 4, (size_t)pw * 4);
+    }
     o.up->Unmap(0, nullptr);
     const D3D12_RESOURCE_STATES PSR = (D3D12_RESOURCE_STATES)0x80;
     const int a = beginList();
@@ -130,11 +164,14 @@ void ovrOvImage(OvrOv &o, const uint8_t *pix, uint32_t pw, uint32_t ph) {
     tex.eType = vr::TextureType_DirectX12;
     tex.eColorSpace = vr::ColorSpace_Auto;
     const vr::EVROverlayError oe = g_vro->SetOverlayTexture(o.h, &tex);
-    if (oe != vr::VROverlayError_None && ++g_ovrErrs <= 10) logf("OpenVR: SetOverlayTexture failed (%d)", (int)oe);
+    if (oe != vr::VROverlayError_None && ++g_ovrErrs <= 10) {
+        logf("OpenVR: SetOverlayTexture failed (%d)", (int)oe);
+    }
 }
 
 // Comfort vignette: OpenVR overlays cannot be limited to one eye, so one head-locked overlay covers both eyes' views.
-// It sits 2.5 m out, where the two eyes see it within about 1.5 % of its width of each other, so the soft edge shows no double image.
+// It sits 2.5 m out, where the two eyes see it within about 1.5 % of its width of each other, so the soft edge shows no
+// double image.
 void ovrVignette(const Overlay &ov) {
     if (!(g_shouldRender && g_viewsValid && ov.vigPix && ov.vigW && ov.vigH) ||
         !ovrOvEnsure(g_ovVig, "dirttown.vr.vignette", "Dirt Town VR Vignette", 5)) {
@@ -148,19 +185,29 @@ void ovrVignette(const Overlay &ov) {
         float l, r, tp, bt;
         g_vrs->GetProjectionRaw(i ? vr::Eye_Right : vr::Eye_Left, &l, &r, &tp, &bt);
         const float xs[2] = {l, r}, ys[2] = {-tp, -bt};
-        for (int a = 0; a < 2; a++)
+        for (int a = 0; a < 2; a++) {
             for (int b = 0; b < 2; b++) {
                 const float d[3] = {xs[a], ys[b], -1.0f};
                 float w[3];
-                for (int k = 0; k < 3; k++) w[k] = t.m[k][0] * d[0] + t.m[k][1] * d[1] + t.m[k][2] * d[2];
-                if (w[2] > -0.05f) continue;  // a corner at 90 deg or more to the side: leave it to the others
+                for (int k = 0; k < 3; k++) {
+                    w[k] = t.m[k][0] * d[0] + t.m[k][1] * d[1] + t.m[k][2] * d[2];
+                }
+                if (w[2] > -0.05f) {
+                    continue;  // a corner at 90 deg or more to the side: leave it to the others
+                }
                 const float s = (-D - t.m[2][3]) / w[2];
                 const float px = t.m[0][3] + w[0] * s, py = t.m[1][3] + w[1] * s;
-                x0 = std::fmin(x0, px); x1 = std::fmax(x1, px);
-                y0 = std::fmin(y0, py); y1 = std::fmax(y1, py);
+                x0 = std::fmin(x0, px);
+                x1 = std::fmax(x1, px);
+                y0 = std::fmin(y0, py);
+                y1 = std::fmax(y1, py);
             }
+        }
     }
-    if (!(x1 > x0 + 0.1f && y1 > y0 + 0.1f)) { ovrOvHide(g_ovVig); return; }
+    if (!(x1 > x0 + 0.1f && y1 > y0 + 0.1f)) {
+        ovrOvHide(g_ovVig);
+        return;
+    }
     const size_t n = (size_t)ov.vigW * ov.vigH * 4;
     if (g_ovVigLast.size() != n || memcmp(g_ovVigLast.data(), ov.vigPix, n) != 0) {
         g_ovVigLast.assign(ov.vigPix, ov.vigPix + n);
@@ -174,7 +221,8 @@ void ovrVignette(const Overlay &ov) {
     if (!g_ovVig.shown) {
         g_vro->ShowOverlay(g_ovVig.h);
         g_ovVig.shown = true;
-        logf("OpenVR vignette overlay: %.2f x %.2f m at %.1f m, centre %.3f %.3f", W, H, D, 0.5f * (x0 + x1), 0.5f * (y0 + y1));
+        logf("OpenVR vignette overlay: %.2f x %.2f m at %.1f m, centre %.3f %.3f", W, H, D, 0.5f * (x0 + x1),
+             0.5f * (y0 + y1));
     }
 }
 

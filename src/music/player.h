@@ -8,19 +8,34 @@ namespace music {
 // ------------------------------------------------------------------------------------------------ audio output
 struct VoiceCb : public IXAudio2VoiceCallback {
     HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    void STDMETHODCALLTYPE OnBufferEnd(void *) override { SetEvent(ev); }
+
+    void STDMETHODCALLTYPE OnBufferEnd(void *) override {
+        SetEvent(ev);
+    }
+
     void STDMETHODCALLTYPE OnStreamEnd() override {}
+
     void STDMETHODCALLTYPE OnVoiceProcessingPassEnd() override {}
+
     void STDMETHODCALLTYPE OnVoiceProcessingPassStart(UINT32) override {}
+
     void STDMETHODCALLTYPE OnBufferStart(void *) override {}
+
     void STDMETHODCALLTYPE OnLoopEnd(void *) override {}
+
     void STDMETHODCALLTYPE OnVoiceError(void *, HRESULT) override {}
 };
+
 struct EngineCb : public IXAudio2EngineCallback {
     std::atomic<bool> lost{false};
+
     void STDMETHODCALLTYPE OnProcessingPassStart() override {}
+
     void STDMETHODCALLTYPE OnProcessingPassEnd() override {}
-    void STDMETHODCALLTYPE OnCriticalError(HRESULT) override { lost = true; }  // e.g. the audio device went away
+
+    void STDMETHODCALLTYPE OnCriticalError(HRESULT) override {
+        lost = true;
+    }  // e.g. the audio device went away
 };
 
 // ------------------------------------------------------------------------------------------------ the player
@@ -51,9 +66,9 @@ struct Player {
     IMFSourceReader *rd = nullptr;
     IMFMediaSource *src = nullptr;
     RadioStream *rs = nullptr;
-    IMFTransform *mft = nullptr;      // radio: the MP3 / AAC decoder
+    IMFTransform *mft = nullptr;  // radio: the MP3 / AAC decoder
     bool radioAac = false;
-    std::vector<uint8_t> acc;         // radio: received bytes not yet fed to the decoder
+    std::vector<uint8_t> acc;  // radio: received bytes not yet fed to the decoder
     std::vector<uint8_t> pcmOut;
     unsigned titleGen = 0;
     bool eos = false;

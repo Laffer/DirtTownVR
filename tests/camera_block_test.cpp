@@ -19,10 +19,14 @@ static std::vector<float> gameBlock(float yawDeg, float pitchDeg) {
         f[49 + 4 * k] = up[k];
         f[50 + 4 * k] = back[k];
     }
-    f[3] = fwd[0]; f[7] = fwd[1]; f[11] = fwd[2];  // M's w row: the forward direction
+    f[3] = fwd[0];
+    f[7] = fwd[1];
+    f[11] = fwd[2];  // M's w row: the forward direction
     f[5] = 1.0f / std::tan(0.5f * 70.0f * 3.14159265f / 180.0f);
     f[63] = 1.0f;
-    f[64] = 10.0f; f[65] = 2.0f; f[66] = -5.0f;
+    f[64] = 10.0f;
+    f[65] = 2.0f;
+    f[66] = -5.0f;
     return f;
 }
 
@@ -41,9 +45,11 @@ TEST(camera_block_sizes) {
 }
 
 TEST(camera_block_recognised_at_any_angle) {
-    for (float yaw = -180.0f; yaw <= 180.0f; yaw += 30.0f)
-        for (float pitch = -80.0f; pitch <= 80.0f; pitch += 20.0f)
+    for (float yaw = -180.0f; yaw <= 180.0f; yaw += 30.0f) {
+        for (float pitch = -80.0f; pitch <= 80.0f; pitch += 20.0f) {
             CHECK(isCameraBlock(gameBlock(yaw, pitch).data()));
+        }
+    }
 }
 
 TEST(camera_block_rejects_other_data) {

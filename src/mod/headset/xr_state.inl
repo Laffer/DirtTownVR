@@ -20,15 +20,17 @@
 static SDL_GPUDevice *g_device = nullptr;
 static SDL_Window *g_window = nullptr;
 static bool g_stereo = true;
-// v0.9.97 flat mode: the game plays on the monitor as without the mod (own camera and FOV, render scale 100 %, vsync, no headset
-// rendering) while the headset shows a "flat mode" panel. F10, the VR menu key or the gamepad menu gesture returns to VR.
+// v0.9.97 flat mode: the game plays on the monitor as without the mod (own camera and FOV, render scale 100 %, vsync,
+// no headset rendering) while the headset shows a "flat mode" panel. F10, the VR menu key or the gamepad menu gesture
+// returns to VR.
 static bool g_flat = false, g_flatReq = false;  // current state; wanted state (applied between frames)
-// v0.10.3: flat edition ("Dirt Town SimHub FFB" launcher, env DTVR_FLAT=1): no headset at all. The game draws as it is; the mod
-// only reads the vehicle from the game's camera and part data for SimHub and force feedback, and reloads those settings live.
+// v0.10.3: flat edition ("Dirt Town SimHub FFB" launcher, env DTVR_FLAT=1): no headset at all. The game draws as it is;
+// the mod only reads the vehicle from the game's camera and part data for SimHub and force feedback, and reloads those
+// settings live.
 static bool g_flatOnly = false;
 static bool g_xrOk = false;
-static bool observeOnly();  // flat edition, or the VR edition's flat mode: read the game, change nothing
-static int g_gamePresent = 0;                    // present mode the game last asked for (0 = SDL_GPU_PRESENTMODE_VSYNC until it calls)
+static bool observeOnly();     // flat edition, or the VR edition's flat mode: read the game, change nothing
+static int g_gamePresent = 0;  // present mode the game last asked for (0 = SDL_GPU_PRESENTMODE_VSYNC until it calls)
 static bool g_swapEyes = false;
 static float g_ipd = 0.064f;  // world units (assumed metres)
 static int g_eye = 0;         // eye rendered by the current game frame
@@ -44,23 +46,29 @@ static int g_failDumps = 0;
 static unsigned long long g_patchedTotal = 0;
 static bool g_keyF10 = false, g_keyF11 = false, g_keyUp = false, g_keyDown = false;
 
-
 // ---- OpenXR bridge state (stage 2b) ----
 typedef void *(SDLCALL *PFN_VR_Ptr)(void *);
 static HMODULE g_realMod = nullptr;
 static PFN_VR_Ptr g_vrGetDevice = nullptr, g_vrGetQueue = nullptr, g_vrGetTexRes = nullptr;
 static bool g_isD3D12 = false;
 static bool g_xrTried = false, g_xrFrameValid = false;
-static bool observeOnly() { return g_flatOnly || (g_xrOk && g_flat); }
+
+static bool observeOnly() {
+    return g_flatOnly || (g_xrOk && g_flat);
+}
+
 static float g_xrScale = 1.0f;  // world units per metre of head movement
 static bool g_recenter = true, g_haveRef = false, g_keyF7 = false;
 static float g_qref[4] = {0, 0, 0, 1}, g_pref[3] = {0, 0, 0};
+
 struct XrEyeData {
-    float Q[9];   // rotation eye -> recentered head frame (row-major)
-    float ev[3];  // eye position in the recentered head frame (scaled)
+    float Q[9];        // rotation eye -> recentered head frame (row-major)
+    float ev[3];       // eye position in the recentered head frame (scaled)
     float tanH, tanV;  // symmetric frustum used for rendering
-    float tL, tR, tU, tD;  // the headset's own (asymmetric) view frustum tangents, used when "match headset projection" is on
+    float tL, tR, tU,
+        tD;  // the headset's own (asymmetric) view frustum tangents, used when "match headset projection" is on
 };
+
 static XrEyeData g_xe[2];
 static float g_Mnew[16];
 static float g_obsF5 = 0.0f, g_obsF0 = 0.0f;  // the game's own projection scale (1/tan(fovY/2)) as last seen
@@ -73,4 +81,3 @@ static HWND g_hwnd = nullptr;
 static bool g_diag = true;  // vrprobe.ini diagnostics=0 (launcher option): no CSV traces, no periodic frame reports
 static volatile bool g_collect = true;  // lean mode: per-draw / uniform bookkeeping only on diagnostic frames
 static const double kPi = 3.14159265358979323846;
-

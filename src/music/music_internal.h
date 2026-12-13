@@ -33,12 +33,37 @@
 namespace music {
 
 // ------------------------------------------------------------------------------------------------ shared state
-struct Station { std::wstring name, url; };
-enum CmdType { C_TOGGLE, C_PLAY, C_PAUSE, C_NEXT, C_PREV, C_SOURCE, C_VOLUME, C_SHUFFLE, C_RESCAN, C_RELOAD, C_QUIT };
-struct Cmd { CmdType t; int v; std::wstring s; };
+struct Station {
+    std::wstring name, url;
+};
+
+enum CmdType {
+    C_TOGGLE,
+    C_PLAY,
+    C_PAUSE,
+    C_NEXT,
+    C_PREV,
+    C_SOURCE,
+    C_VOLUME,
+    C_SHUFFLE,
+    C_RESCAN,
+    C_RELOAD,
+    C_QUIT
+};
+
+struct Cmd {
+    CmdType t;
+    int v;
+    std::wstring s;
+};
 
 class RadioStream;
-struct Url { bool https = false; std::wstring host, path; INTERNET_PORT port = 80; };
+
+struct Url {
+    bool https = false;
+    std::wstring host, path;
+    INTERNET_PORT port = 80;
+};
 
 // music.cpp
 void logf(const char *fmt, ...);

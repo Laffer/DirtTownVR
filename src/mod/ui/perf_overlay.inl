@@ -2,21 +2,25 @@
 // Part of vrprobe.cpp, which includes the files of src/mod in order as one translation unit.
 // ---------------------------------------------------------------------------------------------------------------------------
 // Performance overlay (v0.9.74): game frame rate against the headset refresh, CPU / GPU load, and a frame time graph
-// (green = the frame made the refresh, red = it missed). Its own compositor layer, so it can sit beside the menu / FFB card.
+// (green = the frame made the refresh, red = it missed). Its own compositor layer, so it can sit beside the menu / FFB
+// card.
 // ---------------------------------------------------------------------------------------------------------------------------
 static const int HUD_W = 520, HUD_H = 270, HUD_N = 160;
-static float g_hudFt[HUD_N];                 // game frame times in ms (ring)
+static float g_hudFt[HUD_N];  // game frame times in ms (ring)
 static unsigned g_hudFtN = 0;
-static float g_hudCpuMs = 0.0f, g_hudGpuMs = 0.0f;  // smoothed: game thread time per frame, GPU time per frame (timestamps)
+static float g_hudCpuMs = 0.0f,
+             g_hudGpuMs = 0.0f;  // smoothed: game thread time per frame, GPU time per frame (timestamps)
 static std::atomic<float> g_loadCpu{-1.0f}, g_loadCore{-1.0f}, g_loadGpu{-1.0f};  // percent, -1 = no reading yet
 static std::vector<unsigned char> g_hudPix;
 static bool g_hudThread = false;
-static std::mutex g_hudMx;                    // v0.9.79: the overlay is drawn on its own thread; the game thread only swaps in the new image
+static std::mutex
+    g_hudMx;  // v0.9.79: the overlay is drawn on its own thread; the game thread only swaps in the new image
 static std::vector<unsigned char> g_hudNext;
 static bool g_hudNew = false;
 static void drawHud(double P, std::vector<unsigned char> &out);
 
 static float g_hudLastDt = 0.0f;
+
 static void hudFrame(double dtMs) {  // once per game frame
     g_hudFt[g_hudFtN % HUD_N] = (float)dtMs;
     g_hudFtN++;
@@ -25,22 +29,43 @@ static void hudFrame(double dtMs) {  // once per game frame
     static int n = 0, red = 0, amber = 0, hist[8] = {0};
     static float mx = 0.0f;
     static ULONGLONG t0 = 0;
-    if (!g_perfHud) { n = red = amber = 0; mx = 0.0f; memset(hist, 0, sizeof hist); t0 = 0; return; }
+    if (!g_perfHud) {
+        n = red = amber = 0;
+        mx = 0.0f;
+        memset(hist, 0, sizeof hist);
+        t0 = 0;
+        return;
+    }
     const double P = vrxr::displayPeriodMs();
-    if (P <= 1.0) return;
+    if (P <= 1.0) {
+        return;
+    }
     n++;
-    if (dtMs > 1.25 * P) red++; else if (dtMs > 1.1 * P) amber++;
-    if (dtMs > mx) mx = (float)dtMs;
+    if (dtMs > 1.25 * P) {
+        red++;
+    } else if (dtMs > 1.1 * P) {
+        amber++;
+    }
+    if (dtMs > mx) {
+        mx = (float)dtMs;
+    }
     int b = (int)(dtMs / P * 4.0);  // quarter-period buckets: <0.25P .. >=1.75P
     hist[b < 0 ? 0 : (b > 7 ? 7 : b)]++;
     const ULONGLONG now = GetTickCount64();
-    if (!t0) t0 = now;
+    if (!t0) {
+        t0 = now;
+    }
     if (now - t0 >= 10000) {
-        logf("perf overlay: last %.0f s %d frames, %d red (over %.1f ms), %d over 1.1x, longest %.1f ms | per quarter period: %d %d %d %d %d %d %d %d | "
-             "cpu %.0f%% core %.0f%% gpu %.0f%%, game thread %.1f ms, gpu %.1f ms, menu %s, both eyes %s",
-             (now - t0) / 1000.0, n, red, 1.25 * P, amber, mx, hist[0], hist[1], hist[2], hist[3], hist[4], hist[5], hist[6], hist[7],
-             g_loadCpu.load(), g_loadCore.load(), g_loadGpu.load(), g_hudCpuMs, g_hudGpuMs, g_panelOpen ? "open" : "closed", g_dual ? "yes" : "no");
-        n = red = amber = 0; mx = 0.0f; memset(hist, 0, sizeof hist); t0 = now;
+        logf(
+            "perf overlay: last %.0f s %d frames, %d red (over %.1f ms), %d over 1.1x, longest %.1f ms | per quarter period: %d %d %d %d %d %d %d %d | "
+            "cpu %.0f%% core %.0f%% gpu %.0f%%, game thread %.1f ms, gpu %.1f ms, menu %s, both eyes %s",
+            (now - t0) / 1000.0, n, red, 1.25 * P, amber, mx, hist[0], hist[1], hist[2], hist[3], hist[4], hist[5],
+            hist[6], hist[7], g_loadCpu.load(), g_loadCore.load(), g_loadGpu.load(), g_hudCpuMs, g_hudGpuMs,
+            g_panelOpen ? "open" : "closed", g_dual ? "yes" : "no");
+        n = red = amber = 0;
+        mx = 0.0f;
+        memset(hist, 0, sizeof hist);
+        t0 = now;
     }
 }
 
@@ -53,22 +78,30 @@ static DWORD WINAPI hudLoadThread(void *) {
     auto arr = [&](PDH_HCOUNTER c, DWORD &count) -> PDH_FMT_COUNTERVALUE_ITEM_W * {
         DWORD size = 0;
         count = 0;
-        if (!c) return nullptr;
+        if (!c) {
+            return nullptr;
+        }
         PDH_STATUS st = PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, &size, &count, nullptr);
-        if (st != PDH_MORE_DATA || !size) return nullptr;
+        if (st != PDH_MORE_DATA || !size) {
+            return nullptr;
+        }
         buf.resize(size);
-        st = PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, &size, &count, (PDH_FMT_COUNTERVALUE_ITEM_W *)buf.data());
+        st = PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, &size, &count,
+                                          (PDH_FMT_COUNTERVALUE_ITEM_W *)buf.data());
         return st == ERROR_SUCCESS ? (PDH_FMT_COUNTERVALUE_ITEM_W *)buf.data() : nullptr;
     };
     std::vector<unsigned char> img;
     ULONGLONG lastSample = 0;
     for (;;) {
         if (!g_perfHud) {
-            if (q) { PdhCloseQuery(q); q = nullptr; }
+            if (q) {
+                PdhCloseQuery(q);
+                q = nullptr;
+            }
             Sleep(200);
             continue;
         }
-        {   // draw the card (~15 times a second) off the game thread: GDI+ text took ~8 ms and made every 6th frame late
+        {  // draw the card (~15 times a second) off the game thread: GDI+ text took ~8 ms and made every 6th frame late
             drawHud(vrxr::displayPeriodMs(), img);
             std::lock_guard<std::mutex> lk(g_hudMx);
             g_hudNext.swap(img);
@@ -76,19 +109,32 @@ static DWORD WINAPI hudLoadThread(void *) {
         }
         Sleep(66);
         const ULONGLONG now = GetTickCount64();
-        if (now - lastSample < 500) continue;
+        if (now - lastSample < 500) {
+            continue;
+        }
         lastSample = now;
         if (!q || now - made > 20000) {  // re-made now and then so new GPU engine instances (processes) are picked up
-            if (q) PdhCloseQuery(q);
+            if (q) {
+                PdhCloseQuery(q);
+            }
             q = nullptr;
             cGpu = cCpu = nullptr;
             if (PdhOpenQueryW(nullptr, 0, &q) == ERROR_SUCCESS) {
-                if (PdhAddEnglishCounterW(q, L"\\GPU Engine(*)\\Utilization Percentage", 0, &cGpu) != ERROR_SUCCESS) cGpu = nullptr;
-                if (PdhAddEnglishCounterW(q, L"\\Processor(*)\\% Processor Time", 0, &cCpu) != ERROR_SUCCESS) cCpu = nullptr;
+                if (PdhAddEnglishCounterW(q, L"\\GPU Engine(*)\\Utilization Percentage", 0, &cGpu) != ERROR_SUCCESS) {
+                    cGpu = nullptr;
+                }
+                if (PdhAddEnglishCounterW(q, L"\\Processor(*)\\% Processor Time", 0, &cCpu) != ERROR_SUCCESS) {
+                    cCpu = nullptr;
+                }
                 PdhCollectQueryData(q);
                 static bool logged = false;
-                if (!logged) { logged = true; logf("perf overlay: load counters gpu=%s cpu=%s", cGpu ? "ok" : "missing", cCpu ? "ok" : "missing"); }
-            } else q = nullptr;
+                if (!logged) {
+                    logged = true;
+                    logf("perf overlay: load counters gpu=%s cpu=%s", cGpu ? "ok" : "missing", cCpu ? "ok" : "missing");
+                }
+            } else {
+                q = nullptr;
+            }
             made = now;
             continue;
         }
@@ -97,28 +143,50 @@ static DWORD WINAPI hudLoadThread(void *) {
             if (PDH_FMT_COUNTERVALUE_ITEM_W *it = arr(cCpu, n)) {
                 double tot = -1.0, mx = 0.0;
                 for (DWORD i = 0; i < n; i++) {
-                    if (it[i].FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && it[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA) continue;
+                    if (it[i].FmtValue.CStatus != PDH_CSTATUS_VALID_DATA &&
+                        it[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA) {
+                        continue;
+                    }
                     const double v = it[i].FmtValue.doubleValue;
-                    if (wcsstr(it[i].szName, L"_Total")) tot = v;
-                    else if (v > mx) mx = v;
+                    if (wcsstr(it[i].szName, L"_Total")) {
+                        tot = v;
+                    } else if (v > mx) {
+                        mx = v;
+                    }
                 }
-                if (tot >= 0.0) g_loadCpu = (float)(std::min)(tot, 100.0);
+                if (tot >= 0.0) {
+                    g_loadCpu = (float)(std::min)(tot, 100.0);
+                }
                 g_loadCore = (float)(std::min)(mx, 100.0);
             }
             if (PDH_FMT_COUNTERVALUE_ITEM_W *it = arr(cGpu, n)) {
-                // instance names: pid_<p>_luid_<hi>_<lo>_phys_<n>_eng_<e>_engtype_<type>. Sum each engine (adapter + engine) over the
-                // processes and show the busiest engine, as Task Manager does (v0.9.79; 3D only read ~1 % here).
+                // instance names: pid_<p>_luid_<hi>_<lo>_phys_<n>_eng_<e>_engtype_<type>. Sum each engine (adapter +
+                // engine) over the processes and show the busiest engine, as Task Manager does (v0.9.79; 3D only read
+                // ~1 % here).
                 std::vector<std::pair<std::wstring, double>> per;
                 for (DWORD i = 0; i < n; i++) {
-                    if (it[i].FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && it[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA) continue;
+                    if (it[i].FmtValue.CStatus != PDH_CSTATUS_VALID_DATA &&
+                        it[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA) {
+                        continue;
+                    }
                     const wchar_t *l = wcsstr(it[i].szName, L"luid_"), *e = l ? wcsstr(l, L"_engtype") : nullptr;
                     const std::wstring key = (l && e) ? std::wstring(l, e) : std::wstring(L"?");
                     bool found = false;
-                    for (auto &pr : per) if (pr.first == key) { pr.second += it[i].FmtValue.doubleValue; found = true; break; }
-                    if (!found) per.push_back({key, it[i].FmtValue.doubleValue});
+                    for (auto &pr : per) {
+                        if (pr.first == key) {
+                            pr.second += it[i].FmtValue.doubleValue;
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        per.push_back({key, it[i].FmtValue.doubleValue});
+                    }
                 }
                 double mx = 0.0;
-                for (auto &pr : per) mx = (std::max)(mx, pr.second);
+                for (auto &pr : per) {
+                    mx = (std::max)(mx, pr.second);
+                }
                 g_loadGpu = (float)(std::min)(mx, 100.0);
             }
         }
@@ -135,16 +203,19 @@ static void drawHud(double P, std::vector<unsigned char> &out) {
         g.SetTextRenderingHint(TextRenderingHintAntiAlias);
         FontFamily fh(L"Bahnschrift"), fs(L"Segoe UI"), fmn(L"Consolas");
         FontFamily *ff = fh.IsAvailable() ? &fh : &fs;
-        Font fBig(ff, 46.0f, FontStyleBold, UnitPixel), fMid(ff, 20.0f, FontStyleBold, UnitPixel), fSm(ff, 17.0f, FontStyleRegular, UnitPixel),
+        Font fBig(ff, 46.0f, FontStyleBold, UnitPixel), fMid(ff, 20.0f, FontStyleBold, UnitPixel),
+            fSm(ff, 17.0f, FontStyleRegular, UnitPixel),
             fNum(fmn.IsAvailable() ? &fmn : ff, 18.0f, FontStyleBold, UnitPixel);
-        const Color cTxt(255, 232, 226, 208), cDim(255, 150, 146, 132), cGood(255, 86, 196, 96), cBad(255, 226, 64, 52), cWarn(255, 230, 176, 60);
-        auto text = [&](const std::wstring &t, const Font &f, const Color &c, float x, float y, float w, StringAlignment al) {
+        const Color cTxt(255, 232, 226, 208), cDim(255, 150, 146, 132), cGood(255, 86, 196, 96), cBad(255, 226, 64, 52),
+            cWarn(255, 230, 176, 60);
+        auto text = [&](const std::wstring &t, const Font &f, const Color &c, float x, float y, float w,
+                        StringAlignment al) {
             StringFormat sf(StringFormatFlagsNoWrap | StringFormatFlagsNoClip);
             sf.SetAlignment(al);
             SolidBrush br(c);
             g.DrawString(t.c_str(), -1, &f, RectF(x, y, w, 60.0f), &sf, &br);
         };
-        {   // card
+        {  // card
             GraphicsPath gp;
             const float r = 14.0f, w = (float)HUD_W - 2, h = (float)HUD_H - 2;
             gp.AddArc(1.0f, 1.0f, 2 * r, 2 * r, 180, 90);
@@ -156,22 +227,32 @@ static void drawHud(double P, std::vector<unsigned char> &out) {
             g.FillPath(&bg, &gp);
         }
         const bool haveP = P > 1.0;
-        const double hz = haveP ? 1000.0 / P : 0.0, limit = P * 1.25;  // a frame longer than 1.25 refresh periods missed the refresh
+        const double hz = haveP ? 1000.0 / P : 0.0,
+                     limit = P * 1.25;  // a frame longer than 1.25 refresh periods missed the refresh
         const unsigned have = g_hudFtN < (unsigned)HUD_N ? g_hudFtN : (unsigned)HUD_N;
         // frame rate over the last ~half second of frames, misses over the whole graph
         double sum = 0.0;
         int k = 0, miss = 0;
         for (unsigned i = 0; i < have; i++) {
             const float ft = g_hudFt[(g_hudFtN - 1 - i) % HUD_N];
-            if (i < 45) { sum += ft; k++; }
-            if (haveP && ft > limit) miss++;
+            if (i < 45) {
+                sum += ft;
+                k++;
+            }
+            if (haveP && ft > limit) {
+                miss++;
+            }
         }
         const double fps = (k && sum > 0.0) ? 1000.0 * k / sum : 0.0;
         const Color cFps = !haveP ? cTxt : (fps >= 0.95 * hz ? cGood : (fps >= 0.8 * hz ? cWarn : cBad));
         wchar_t s[96];
         swprintf(s, 96, L"%.0f", fps);
         text(s, fBig, cFps, 14, 4, 120, StringAlignmentFar);
-        if (haveP) swprintf(s, 96, L"FPS  /  %.0f Hz", hz); else swprintf(s, 96, L"FPS");
+        if (haveP) {
+            swprintf(s, 96, L"FPS  /  %.0f Hz", hz);
+        } else {
+            swprintf(s, 96, L"FPS");
+        }
         text(s, fMid, cTxt, 140, 14, 220, StringAlignmentNear);
         swprintf(s, 96, L"%.1f ms", k ? sum / k : 0.0);
         text(s, fSm, cDim, 140, 38, 220, StringAlignmentNear);
@@ -192,9 +273,17 @@ static void drawHud(double P, std::vector<unsigned char> &out) {
             text(val, fNum, cTxt, 252, y, 254, StringAlignmentNear);
         };
         const float lc = g_loadCpu.load(), lk = g_loadCore.load(), lg = g_loadGpu.load();
-        if (lc >= 0.0f) swprintf(s, 96, L"%3.0f%%  core %3.0f%%  %4.1f ms", lc, lk, g_hudCpuMs); else swprintf(s, 96, L" --   %4.1f ms", g_hudCpuMs);
+        if (lc >= 0.0f) {
+            swprintf(s, 96, L"%3.0f%%  core %3.0f%%  %4.1f ms", lc, lk, g_hudCpuMs);
+        } else {
+            swprintf(s, 96, L" --   %4.1f ms", g_hudCpuMs);
+        }
         bar(70, L"CPU", lc, s);
-        if (lg >= 0.0f) swprintf(s, 96, L"%3.0f%%  %4.1f ms", lg, g_hudGpuMs); else swprintf(s, 96, L" --   %4.1f ms", g_hudGpuMs);
+        if (lg >= 0.0f) {
+            swprintf(s, 96, L"%3.0f%%  %4.1f ms", lg, g_hudGpuMs);
+        } else {
+            swprintf(s, 96, L" --   %4.1f ms", g_hudGpuMs);
+        }
         bar(98, L"GPU", lg, s);
         // frame time graph: 0 .. 2 refresh periods, newest at the right
         const float gx = 16.0f, gy = 132.0f, gw = (float)HUD_W - 32.0f, gh = (float)HUD_H - gy - 14.0f;
@@ -236,4 +325,3 @@ static void drawHud(double P, std::vector<unsigned char> &out) {
         bmp.UnlockBits(&bd);
     }
 }
-

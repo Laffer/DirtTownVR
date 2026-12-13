@@ -2,7 +2,6 @@
 #pragma once
 #include "vrxr.h"
 
-
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -27,13 +26,13 @@
 
 namespace vrxr {
 
-#define CHECK(x)                                                         \
-    do {                                                                 \
-        XrResult r_ = (x);                                               \
-        if (XR_FAILED(r_)) {                                             \
-            logf("OpenXR: %s failed (result %d)", #x, (int)r_);          \
-            return false;                                                \
-        }                                                                \
+#define CHECK(x)                                                                                                       \
+    do {                                                                                                               \
+        XrResult r_ = (x);                                                                                             \
+        if (XR_FAILED(r_)) {                                                                                           \
+            logf("OpenXR: %s failed (result %d)", #x, (int)r_);                                                        \
+            return false;                                                                                              \
+        }                                                                                                              \
     } while (0)
 
 struct Swap {
@@ -45,13 +44,24 @@ struct Swap {
     bool bgra = false;  // chosen format has B,G,R,A channel order
     XrPosef pose{};
     float tanH = 1.0f, tanV = 1.0f;
-    bool exact = false;                         // submit tanL..tanD (the runtime's own view FOV) instead of the symmetric tanH / tanV
+    bool exact = false;  // submit tanL..tanD (the runtime's own view FOV) instead of the symmetric tanH / tanV
     float tanL = -1.0f, tanR = 1.0f, tanU = 1.0f, tanD = -1.0f;
 };
 
 // OpenVR textures and overlays
-struct OvrTex { ID3D12Resource *res = nullptr; uint32_t w = 0, h = 0; int fmt = 0; };
-struct OvrOv { vr::VROverlayHandle_t h = vr::k_ulOverlayHandleInvalid; bool shown = false; OvrTex tex; ID3D12Resource *up = nullptr; UINT64 upSize = 0, upFence = 0; };
+struct OvrTex {
+    ID3D12Resource *res = nullptr;
+    uint32_t w = 0, h = 0;
+    int fmt = 0;
+};
+
+struct OvrOv {
+    vr::VROverlayHandle_t h = vr::k_ulOverlayHandleInvalid;
+    bool shown = false;
+    OvrTex tex;
+    ID3D12Resource *up = nullptr;
+    UINT64 upSize = 0, upFence = 0;
+};
 
 // vrxr.cpp
 extern bool g_ovr;
@@ -108,7 +118,8 @@ void endList(int a);
 bool copyToSwap(Swap &s, ID3D12Resource *src);
 bool uploadImage(Swap &s, ID3D12Resource *&up, UINT64 &upSize, UINT64 &upFence, const uint8_t *pix, uint32_t pw,
                  uint32_t ph);
-void fillQuad(XrCompositionLayerQuad &l, const Swap &s, const Quad &q, XrCompositionLayerFlags flags, XrSpace sp = XR_NULL_HANDLE);
+void fillQuad(XrCompositionLayerQuad &l, const Swap &s, const Quad &q, XrCompositionLayerFlags flags,
+              XrSpace sp = XR_NULL_HANDLE);
 
 // openxr/openxr_cursor.cpp
 extern uint8_t g_curPix[64 * 64 * 4];
@@ -145,7 +156,8 @@ void ovrOvImage(OvrOv &o, const uint8_t *pix, uint32_t pw, uint32_t ph);
 void ovrVignette(const Overlay &ov);
 
 // openvr/openvr_end_frame.cpp
-void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dxgiFormat, float tH, float tV, const Overlay &ov);
+void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dxgiFormat, float tH, float tV,
+                 const Overlay &ov);
 void ovrLoadingFrame(double t);
 
 // loading_screen.cpp

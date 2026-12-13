@@ -6,10 +6,17 @@ namespace vrxr {
 
 void quatToMat(const float q[4], float m[9]) {  // row-major rotation matrix of the unit quaternion x,y,z,w
     const float x = q[0], y = q[1], z = q[2], w = q[3];
-    m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y - z * w);     m[2] = 2 * (x * z + y * w);
-    m[3] = 2 * (x * y + z * w);     m[4] = 1 - 2 * (x * x + z * z); m[5] = 2 * (y * z - x * w);
-    m[6] = 2 * (x * z - y * w);     m[7] = 2 * (y * z + x * w);     m[8] = 1 - 2 * (x * x + y * y);
+    m[0] = 1 - 2 * (y * y + z * z);
+    m[1] = 2 * (x * y - z * w);
+    m[2] = 2 * (x * z + y * w);
+    m[3] = 2 * (x * y + z * w);
+    m[4] = 1 - 2 * (x * x + z * z);
+    m[5] = 2 * (y * z - x * w);
+    m[6] = 2 * (x * z - y * w);
+    m[7] = 2 * (y * z + x * w);
+    m[8] = 1 - 2 * (x * x + y * y);
 }
+
 static Swap g_dbgSw[2], g_vigSw[2];
 static ID3D12Resource *g_vigUp[2] = {nullptr, nullptr};
 static UINT64 g_vigUpSize[2] = {0, 0}, g_vigFence[2] = {0, 0};
@@ -22,20 +29,36 @@ static UINT64 g_hudUploadSize = 0, g_hudFenceVal = 0;
 static ID3D12Resource *g_musUpload = nullptr;
 static UINT64 g_musUploadSize = 0, g_musFenceVal = 0;
 
-
-
 void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dxgiFormat, float renderedTanH,
               float renderedTanV, const Overlay &ov) {
     g_lastActive = GetTickCount64();
-    for (int i = 0; i < 5; i++) g_efT[i] = 0;
+    for (int i = 0; i < 5; i++) {
+        g_efT[i] = 0;
+    }
     const double tEf0 = qms();
     std::lock_guard<std::mutex> lk(g_mx);
-    struct Touch { double t0; ~Touch() { g_lastActive = GetTickCount64(); g_efT[4] = qms() - t0; } } touch_{tEf0};
-    if (!g_frameBegun) return;
-    if (g_ovr) { ovrEndFrame(renderedEye, eyeResource, w, h, dxgiFormat, renderedTanH, renderedTanV, ov); return; }
+
+    struct Touch {
+        double t0;
+
+        ~Touch() {
+            g_lastActive = GetTickCount64();
+            g_efT[4] = qms() - t0;
+        }
+    } touch_{tEf0};
+
+    if (!g_frameBegun) {
+        return;
+    }
+    if (g_ovr) {
+        ovrEndFrame(renderedEye, eyeResource, w, h, dxgiFormat, renderedTanH, renderedTanV, ov);
+        return;
+    }
 
     auto copyEye = [&](int e, void *res, float tH, float tV) {
-        if (!(g_shouldRender && g_viewsValid && (e == 0 || e == 1) && res)) return;
+        if (!(g_shouldRender && g_viewsValid && (e == 0 || e == 1) && res)) {
+            return;
+        }
         if (ensureSwapchain(g_swap[e], e ? "eye 1" : "eye 0", w, h, dxgiFormat, false) &&
             copyToSwap(g_swap[e], (ID3D12Resource *)res)) {
             Swap &s = g_swap[e];
@@ -44,7 +67,10 @@ void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dx
             s.tanH = tH;
             s.tanV = tV;
             s.exact = ov.exactFov;
-            s.tanL = g_eye[e].tanL; s.tanR = g_eye[e].tanR; s.tanU = g_eye[e].tanU; s.tanD = g_eye[e].tanD;
+            s.tanL = g_eye[e].tanL;
+            s.tanR = g_eye[e].tanR;
+            s.tanU = g_eye[e].tanU;
+            s.tanD = g_eye[e].tanD;
             s.everRendered = true;
         }
     };
@@ -53,38 +79,53 @@ void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dx
 
     bool uiOk = false, curOk = false;
     if (g_shouldRender && ov.uiRes && ensureSwapchain(g_ui, "ui", ov.uiW, ov.uiH, ov.uiFmt, false) &&
-        copyToSwap(g_ui, (ID3D12Resource *)ov.uiRes))
+        copyToSwap(g_ui, (ID3D12Resource *)ov.uiRes)) {
         uiOk = true;
-    if (g_shouldRender && uiOk && ov.cursor && ensureSwapchain(g_cur, "cursor", 64, 64, 28, true) && uploadCursor(g_cur))
+    }
+    if (g_shouldRender && uiOk && ov.cursor && ensureSwapchain(g_cur, "cursor", 64, 64, 28, true) &&
+        uploadCursor(g_cur)) {
         curOk = true;
+    }
 
     bool panelOk = false;
     if (g_shouldRender && ov.panelPix && ov.panelW && ov.panelH &&
         ensureSwapchain(g_panel, "panel", ov.panelW, ov.panelH, 28, true) &&
-        uploadImage(g_panel, g_panelUpload, g_panelUploadSize, g_panelFenceVal, ov.panelPix, ov.panelW, ov.panelH))
+        uploadImage(g_panel, g_panelUpload, g_panelUploadSize, g_panelFenceVal, ov.panelPix, ov.panelW, ov.panelH)) {
         panelOk = true;
+    }
     bool hudOk = false;
-    if (g_shouldRender && ov.hudPix && ov.hudW && ov.hudH && ensureSwapchain(g_hud, "perf hud", ov.hudW, ov.hudH, 28, true) &&
-        uploadImage(g_hud, g_hudUpload, g_hudUploadSize, g_hudFenceVal, ov.hudPix, ov.hudW, ov.hudH))
+    if (g_shouldRender && ov.hudPix && ov.hudW && ov.hudH &&
+        ensureSwapchain(g_hud, "perf hud", ov.hudW, ov.hudH, 28, true) &&
+        uploadImage(g_hud, g_hudUpload, g_hudUploadSize, g_hudFenceVal, ov.hudPix, ov.hudW, ov.hudH)) {
         hudOk = true;
+    }
     bool musOk = false;
-    if (g_shouldRender && ov.musPix && ov.musW && ov.musH && ensureSwapchain(g_mus, "music", ov.musW, ov.musH, 28, true) &&
-        uploadImage(g_mus, g_musUpload, g_musUploadSize, g_musFenceVal, ov.musPix, ov.musW, ov.musH))
+    if (g_shouldRender && ov.musPix && ov.musW && ov.musH &&
+        ensureSwapchain(g_mus, "music", ov.musW, ov.musH, 28, true) &&
+        uploadImage(g_mus, g_musUpload, g_musUploadSize, g_musFenceVal, ov.musPix, ov.musW, ov.musH)) {
         musOk = true;
+    }
 
     bool dbgOk[2] = {false, false};
-    if (g_shouldRender && ov.dbgW && ov.dbgH)
-        for (int i = 0; i < 2; i++)
-            if (ov.dbgPix[i] && ensureSwapchain(g_dbgSw[i], i ? "fov debug 1" : "fov debug 0", ov.dbgW, ov.dbgH, 28, true) &&
-                uploadImage(g_dbgSw[i], g_dbgUp[i], g_dbgUpSize[i], g_dbgFence[i], ov.dbgPix[i], ov.dbgW, ov.dbgH))
+    if (g_shouldRender && ov.dbgW && ov.dbgH) {
+        for (int i = 0; i < 2; i++) {
+            if (ov.dbgPix[i] &&
+                ensureSwapchain(g_dbgSw[i], i ? "fov debug 1" : "fov debug 0", ov.dbgW, ov.dbgH, 28, true) &&
+                uploadImage(g_dbgSw[i], g_dbgUp[i], g_dbgUpSize[i], g_dbgFence[i], ov.dbgPix[i], ov.dbgW, ov.dbgH)) {
                 dbgOk[i] = true;
+            }
+        }
+    }
 
     bool vigOk[2] = {false, false};
-    if (g_shouldRender && ov.vigPix && ov.vigW && ov.vigH)
-        for (int i = 0; i < 2; i++)
+    if (g_shouldRender && ov.vigPix && ov.vigW && ov.vigH) {
+        for (int i = 0; i < 2; i++) {
             if (ensureSwapchain(g_vigSw[i], i ? "vignette 1" : "vignette 0", ov.vigW, ov.vigH, 28, true) &&
-                uploadImage(g_vigSw[i], g_vigUp[i], g_vigUpSize[i], g_vigFence[i], ov.vigPix, ov.vigW, ov.vigH))
+                uploadImage(g_vigSw[i], g_vigUp[i], g_vigUpSize[i], g_vigFence[i], ov.vigPix, ov.vigW, ov.vigH)) {
                 vigOk[i] = true;
+            }
+        }
+    }
 
     XrCompositionLayerProjectionView pv[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                               {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
@@ -123,46 +164,82 @@ void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dx
         layer.views = pv;
         layers[nl++] = (const XrCompositionLayerBaseHeader *)&layer;
     }
-    if (both)
+    if (both) {
         for (int i = 0; i < 2; i++) {
-            if (!dbgOk[i]) continue;
+            if (!dbgOk[i]) {
+                continue;
+            }
             const Swap &s = g_swap[i];
             float tl, tr, tu, td;
-            if (s.exact) { tl = s.tanL; tr = s.tanR; tu = s.tanU; td = s.tanD; }
-            else { tl = -s.tanH; tr = s.tanH; tu = s.tanV; td = -s.tanV; }
+            if (s.exact) {
+                tl = s.tanL;
+                tr = s.tanR;
+                tu = s.tanU;
+                td = s.tanD;
+            } else {
+                tl = -s.tanH;
+                tr = s.tanH;
+                tu = s.tanV;
+                td = -s.tanV;
+            }
             const float D = 1.0f;
             float R[9];
             quatToMat(g_eye[i].q, R);
             const float lx = D * 0.5f * (tr + tl), ly = D * 0.5f * (tu + td), lz = -D;
             Quad q;
-            for (int k = 0; k < 4; k++) q.q[k] = g_eye[i].q[k];
-            for (int k = 0; k < 3; k++) q.p[k] = g_eye[i].p[k] + R[3 * k] * lx + R[3 * k + 1] * ly + R[3 * k + 2] * lz;
+            for (int k = 0; k < 4; k++) {
+                q.q[k] = g_eye[i].q[k];
+            }
+            for (int k = 0; k < 3; k++) {
+                q.p[k] = g_eye[i].p[k] + R[3 * k] * lx + R[3 * k + 1] * ly + R[3 * k + 2] * lz;
+            }
             q.w = D * (tr - tl);
             q.h = D * (tu - td);
-            fillQuad(dbgLayer[i], g_dbgSw[i], q, XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT);
+            fillQuad(dbgLayer[i], g_dbgSw[i], q,
+                     XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
+                         XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT);
             dbgLayer[i].eyeVisibility = i ? XR_EYE_VISIBILITY_RIGHT : XR_EYE_VISIBILITY_LEFT;
             layers[nl++] = (const XrCompositionLayerBaseHeader *)&dbgLayer[i];
         }
-    if (both)
+    }
+    if (both) {
         for (int i = 0; i < 2; i++) {
-            if (!vigOk[i]) continue;
+            if (!vigOk[i]) {
+                continue;
+            }
             const Swap &s = g_swap[i];
             float tl, tr, tu, td;
-            if (s.exact) { tl = s.tanL; tr = s.tanR; tu = s.tanU; td = s.tanD; }
-            else { tl = -s.tanH; tr = s.tanH; tu = s.tanV; td = -s.tanV; }
+            if (s.exact) {
+                tl = s.tanL;
+                tr = s.tanR;
+                tu = s.tanU;
+                td = s.tanD;
+            } else {
+                tl = -s.tanH;
+                tr = s.tanH;
+                tu = s.tanV;
+                td = -s.tanV;
+            }
             const float D = 0.9f;  // just in front of the debug zones, same view-filling quad
             float R[9];
             quatToMat(g_eye[i].q, R);
             const float lx = D * 0.5f * (tr + tl), ly = D * 0.5f * (tu + td), lz = -D;
             Quad q;
-            for (int k = 0; k < 4; k++) q.q[k] = g_eye[i].q[k];
-            for (int k = 0; k < 3; k++) q.p[k] = g_eye[i].p[k] + R[3 * k] * lx + R[3 * k + 1] * ly + R[3 * k + 2] * lz;
+            for (int k = 0; k < 4; k++) {
+                q.q[k] = g_eye[i].q[k];
+            }
+            for (int k = 0; k < 3; k++) {
+                q.p[k] = g_eye[i].p[k] + R[3 * k] * lx + R[3 * k + 1] * ly + R[3 * k + 2] * lz;
+            }
             q.w = D * (tr - tl);
             q.h = D * (tu - td);
-            fillQuad(vigLayer[i], g_vigSw[i], q, XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT);
+            fillQuad(vigLayer[i], g_vigSw[i], q,
+                     XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
+                         XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT);
             vigLayer[i].eyeVisibility = i ? XR_EYE_VISIBILITY_RIGHT : XR_EYE_VISIBILITY_LEFT;
             layers[nl++] = (const XrCompositionLayerBaseHeader *)&vigLayer[i];
         }
+    }
     if (uiOk) {  // premultiplied alpha (ImGui blends SRC_ALPHA / ONE_MINUS_SRC_ALPHA into a cleared target)
         fillQuad(uiLayer, g_ui, ov.ui, XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT);
         layers[nl++] = (const XrCompositionLayerBaseHeader *)&uiLayer;
@@ -172,11 +249,13 @@ void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dx
         layers[nl++] = (const XrCompositionLayerBaseHeader *)&panelLayer;
     }
     if (hudOk) {
-        fillQuad(hudLayer, g_hud, ov.hud, XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT);
+        fillQuad(hudLayer, g_hud, ov.hud,
+                 XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT);
         layers[nl++] = (const XrCompositionLayerBaseHeader *)&hudLayer;
     }
     if (musOk) {
-        fillQuad(musLayer, g_mus, ov.mus, XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT);
+        fillQuad(musLayer, g_mus, ov.mus,
+                 XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT);
         layers[nl++] = (const XrCompositionLayerBaseHeader *)&musLayer;
     }
     if (curOk) {
@@ -192,11 +271,15 @@ void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dx
     const double tE = qms();
     XrResult r = xrEndFrame(g_sess, &ei);
     g_efT[3] = qms() - tE;
-    if (XR_FAILED(r)) logf("OpenXR: xrEndFrame failed (%d)", (int)r);
+    if (XR_FAILED(r)) {
+        logf("OpenXR: xrEndFrame failed (%d)", (int)r);
+    }
     g_frameBegun = false;
     g_framesSubmitted++;
-    if (g_framesSubmitted == 1 || g_framesSubmitted % 1800 == 0)
-        logf("OpenXR frames submitted: %u (ui layer %s, cursor %s)", g_framesSubmitted, uiOk ? "on" : "off", curOk ? "on" : "off");
+    if (g_framesSubmitted == 1 || g_framesSubmitted % 1800 == 0) {
+        logf("OpenXR frames submitted: %u (ui layer %s, cursor %s)", g_framesSubmitted, uiOk ? "on" : "off",
+             curOk ? "on" : "off");
+    }
 }
 
 }  // namespace vrxr

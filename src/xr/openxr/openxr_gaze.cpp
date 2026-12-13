@@ -15,16 +15,24 @@ static unsigned g_gazeSamples = 0, g_gazeActive = 0;
 static ULONGLONG g_gazeLogT = 0;
 
 void gazeInit() {
-    if (!g_gazeExt) return;
+    if (!g_gazeExt) {
+        return;
+    }
     XrActionSetCreateInfo asi{XR_TYPE_ACTION_SET_CREATE_INFO};
     strcpy(asi.actionSetName, "gaze");
     strcpy(asi.localizedActionSetName, "Eye gaze");
-    if (XR_FAILED(xrCreateActionSet(g_inst, &asi, &g_gazeSet))) { logf("OpenXR gaze: xrCreateActionSet failed"); return; }
+    if (XR_FAILED(xrCreateActionSet(g_inst, &asi, &g_gazeSet))) {
+        logf("OpenXR gaze: xrCreateActionSet failed");
+        return;
+    }
     XrActionCreateInfo ai{XR_TYPE_ACTION_CREATE_INFO};
     ai.actionType = XR_ACTION_TYPE_POSE_INPUT;
     strcpy(ai.actionName, "gaze_pose");
     strcpy(ai.localizedActionName, "Gaze pose");
-    if (XR_FAILED(xrCreateAction(g_gazeSet, &ai, &g_gazeAct))) { logf("OpenXR gaze: xrCreateAction failed"); return; }
+    if (XR_FAILED(xrCreateAction(g_gazeSet, &ai, &g_gazeAct))) {
+        logf("OpenXR gaze: xrCreateAction failed");
+        return;
+    }
     XrPath prof = 0, pose = 0;
     xrStringToPath(g_inst, "/interaction_profiles/ext/eye_gaze_interaction", &prof);
     xrStringToPath(g_inst, "/user/eyes_ext/input/gaze_ext/pose", &pose);
@@ -34,23 +42,34 @@ void gazeInit() {
     ib.countSuggestedBindings = 1;
     ib.suggestedBindings = &sb;
     XrResult r = xrSuggestInteractionProfileBindings(g_inst, &ib);
-    if (XR_FAILED(r)) { logf("OpenXR gaze: suggest bindings failed (%d)", (int)r); return; }
+    if (XR_FAILED(r)) {
+        logf("OpenXR gaze: suggest bindings failed (%d)", (int)r);
+        return;
+    }
     XrSessionActionSetsAttachInfo at{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
     at.countActionSets = 1;
     at.actionSets = &g_gazeSet;
     r = xrAttachSessionActionSets(g_sess, &at);
-    if (XR_FAILED(r)) { logf("OpenXR gaze: attach action sets failed (%d)", (int)r); return; }
+    if (XR_FAILED(r)) {
+        logf("OpenXR gaze: attach action sets failed (%d)", (int)r);
+        return;
+    }
     XrActionSpaceCreateInfo si{XR_TYPE_ACTION_SPACE_CREATE_INFO};
     si.action = g_gazeAct;
     si.poseInActionSpace.orientation.w = 1.0f;
     r = xrCreateActionSpace(g_sess, &si, &g_gazeSpace);
-    if (XR_FAILED(r)) { logf("OpenXR gaze: create action space failed (%d)", (int)r); return; }
+    if (XR_FAILED(r)) {
+        logf("OpenXR gaze: create action space failed (%d)", (int)r);
+        return;
+    }
     g_gazeReady = true;
     logf("OpenXR gaze: action ready (reading /user/eyes_ext/input/gaze_ext/pose)");
 }
 
 void gazePoll() {
-    if (!g_gazeReady) return;
+    if (!g_gazeReady) {
+        return;
+    }
     XrActiveActionSet as{g_gazeSet, XR_NULL_PATH};
     XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
     sync.countActiveActionSets = 1;
@@ -69,7 +88,9 @@ void gazePoll() {
             const XrQuaternionf q = loc.pose.orientation;  // gaze looks down -z of this pose
             const float x = -2.0f * (q.x * q.z + q.w * q.y), y = -2.0f * (q.y * q.z - q.w * q.x),
                         z = -(1.0f - 2.0f * (q.x * q.x + q.y * q.y));
-            g_gazeDir[0] = x; g_gazeDir[1] = y; g_gazeDir[2] = z;
+            g_gazeDir[0] = x;
+            g_gazeDir[1] = y;
+            g_gazeDir[2] = z;
             g_gazeYaw = atan2f(x, -z) * 57.29578f;
             g_gazePitch = atan2f(y, sqrtf(x * x + z * z)) * 57.29578f;
             g_gazeLive = true;
@@ -79,23 +100,40 @@ void gazePoll() {
     const ULONGLONG now = GetTickCount64();
     if (now - g_gazeLogT > 5000) {
         g_gazeLogT = now;
-        if (g_gazeLive)
-            logf("OpenXR gaze: live (LOCAL space)  yaw %+.1f deg  pitch %+.1f deg  (valid samples %u of %u)", g_gazeYaw, g_gazePitch, g_gazeActive, g_gazeSamples);
-        else
-            logf("OpenXR gaze: no data (action %s, valid samples %u of %u)", st.isActive ? "active but pose invalid" : "inactive", g_gazeActive, g_gazeSamples);
+        if (g_gazeLive) {
+            logf("OpenXR gaze: live (LOCAL space)  yaw %+.1f deg  pitch %+.1f deg  (valid samples %u of %u)", g_gazeYaw,
+                 g_gazePitch, g_gazeActive, g_gazeSamples);
+        } else {
+            logf("OpenXR gaze: no data (action %s, valid samples %u of %u)",
+                 st.isActive ? "active but pose invalid" : "inactive", g_gazeActive, g_gazeSamples);
+        }
     }
 }
 
-int gazeStatus() { return !g_gazeExt ? 0 : (g_gazeLive ? 2 : 1); }
+int gazeStatus() {
+    return !g_gazeExt ? 0 : (g_gazeLive ? 2 : 1);
+}
+
 bool gazeDir(float d[3]) {
-    if (!g_gazeLive) return false;
-    for (int i = 0; i < 3; i++) d[i] = g_gazeDir[i];
+    if (!g_gazeLive) {
+        return false;
+    }
+    for (int i = 0; i < 3; i++) {
+        d[i] = g_gazeDir[i];
+    }
     return true;
 }
+
 bool gazeAngles(float *yawDeg, float *pitchDeg) {
-    if (!g_gazeLive) return false;
-    if (yawDeg) *yawDeg = g_gazeYaw;
-    if (pitchDeg) *pitchDeg = g_gazePitch;
+    if (!g_gazeLive) {
+        return false;
+    }
+    if (yawDeg) {
+        *yawDeg = g_gazeYaw;
+    }
+    if (pitchDeg) {
+        *pitchDeg = g_gazePitch;
+    }
     return true;
 }
 

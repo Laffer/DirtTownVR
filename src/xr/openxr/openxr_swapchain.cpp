@@ -5,12 +5,16 @@
 namespace vrxr {
 
 static void destroySwap(Swap &s) {
-    if (s.sc != XR_NULL_HANDLE) xrDestroySwapchain(s.sc);
+    if (s.sc != XR_NULL_HANDLE) {
+        xrDestroySwapchain(s.sc);
+    }
     s = Swap();
 }
 
 bool ensureSwapchain(Swap &s, const char *name, uint32_t w, uint32_t h, int dxgiFormat, bool relaxed) {
-    if (s.sc != XR_NULL_HANDLE && s.w == w && s.h == h && s.srcFmt == dxgiFormat) return true;
+    if (s.sc != XR_NULL_HANDLE && s.w == w && s.h == h && s.srcFmt == dxgiFormat) {
+        return true;
+    }
     destroySwap(s);
 
     uint32_t n = 0;
@@ -20,13 +24,32 @@ bool ensureSwapchain(Swap &s, const char *name, uint32_t w, uint32_t h, int dxgi
     // DXGI: 87 B8G8R8A8_UNORM, 91 B8G8R8A8_UNORM_SRGB, 28 R8G8B8A8_UNORM, 29 R8G8B8A8_UNORM_SRGB.
     // Copies need the same channel order; the game's output is display-encoded, so prefer the sRGB view.
     int64_t prefer[4] = {0, 0, 0, 0};
-    if (dxgiFormat == 87 || dxgiFormat == 91) { prefer[0] = 91; prefer[1] = 87; }
-    else if (dxgiFormat == 28 || dxgiFormat == 29) { prefer[0] = 29; prefer[1] = 28; }
-    if (relaxed) { prefer[2] = 91; prefer[3] = 87; }  // black/white cursor: channel order does not matter
+    if (dxgiFormat == 87 || dxgiFormat == 91) {
+        prefer[0] = 91;
+        prefer[1] = 87;
+    } else if (dxgiFormat == 28 || dxgiFormat == 29) {
+        prefer[0] = 29;
+        prefer[1] = 28;
+    }
+    if (relaxed) {
+        prefer[2] = 91;
+        prefer[3] = 87;
+    }  // black/white cursor: channel order does not matter
     int64_t chosen = 0;
-    for (int k = 0; k < 4 && !chosen; k++)
-        if (prefer[k]) for (int64_t f : fmts) if (f == prefer[k]) { chosen = f; break; }
-    if (!chosen) { logf("OpenXR: no swapchain format compatible with source DXGI format %d (%s)", dxgiFormat, name); return false; }
+    for (int k = 0; k < 4 && !chosen; k++) {
+        if (prefer[k]) {
+            for (int64_t f : fmts) {
+                if (f == prefer[k]) {
+                    chosen = f;
+                    break;
+                }
+            }
+        }
+    }
+    if (!chosen) {
+        logf("OpenXR: no swapchain format compatible with source DXGI format %d (%s)", dxgiFormat, name);
+        return false;
+    }
 
     XrSwapchainCreateInfo sci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     sci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
@@ -42,8 +65,12 @@ bool ensureSwapchain(Swap &s, const char *name, uint32_t w, uint32_t h, int dxgi
     CHECK(xrEnumerateSwapchainImages(s.sc, 0, &cnt, nullptr));
     std::vector<XrSwapchainImageD3D12KHR> imgs(cnt, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
     CHECK(xrEnumerateSwapchainImages(s.sc, cnt, &cnt, (XrSwapchainImageBaseHeader *)imgs.data()));
-    for (auto &im : imgs) s.images.push_back(im.texture);
-    s.w = w; s.h = h; s.srcFmt = dxgiFormat;
+    for (auto &im : imgs) {
+        s.images.push_back(im.texture);
+    }
+    s.w = w;
+    s.h = h;
+    s.srcFmt = dxgiFormat;
     s.bgra = (chosen == 87 || chosen == 91);
     logf("OpenXR %s swapchain %ux%u format %lld, %u images", name, w, h, (long long)chosen, cnt);
     return true;
@@ -91,8 +118,13 @@ static bool acquire(Swap &s, ID3D12Resource **dst) {
     wi.timeout = XR_INFINITE_DURATION;
     const XrResult wr = xrWaitSwapchainImage(s.sc, &wi);
     g_efT[0] += qms() - t0;
-    if (XR_FAILED(wr)) { logf("OpenXR: xrWaitSwapchainImage failed (result %d)", (int)wr); return false; }
-    if (idx >= s.images.size()) return false;
+    if (XR_FAILED(wr)) {
+        logf("OpenXR: xrWaitSwapchainImage failed (result %d)", (int)wr);
+        return false;
+    }
+    if (idx >= s.images.size()) {
+        return false;
+    }
     *dst = s.images[idx];
     return true;
 }
@@ -102,31 +134,40 @@ static bool release(Swap &s) {
     const double t0 = qms();
     const XrResult rr = xrReleaseSwapchainImage(s.sc, &ri);
     g_efT[2] += qms() - t0;
-    if (XR_FAILED(rr)) { logf("OpenXR: xrReleaseSwapchainImage failed (result %d)", (int)rr); return false; }
+    if (XR_FAILED(rr)) {
+        logf("OpenXR: xrReleaseSwapchainImage failed (result %d)", (int)rr);
+        return false;
+    }
     return true;
 }
 
 bool copyToSwap(Swap &s, ID3D12Resource *src) {
     ID3D12Resource *dst = nullptr;
-    if (!acquire(s, &dst)) return false;
+    if (!acquire(s, &dst)) {
+        return false;
+    }
     const int a = beginList();
-    const D3D12_RESOURCE_STATES SRV = (D3D12_RESOURCE_STATES)0xC0;  // ALL_SHADER_RESOURCE: SDL_GPU's default for sampled textures
-    D3D12_RESOURCE_BARRIER pre[2] = {transition(dst, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST),
-                                     transition(src, SRV, D3D12_RESOURCE_STATE_COPY_SOURCE)};
+    const D3D12_RESOURCE_STATES SRV =
+        (D3D12_RESOURCE_STATES)0xC0;  // ALL_SHADER_RESOURCE: SDL_GPU's default for sampled textures
+    D3D12_RESOURCE_BARRIER pre[2] = {
+        transition(dst, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST),
+        transition(src, SRV, D3D12_RESOURCE_STATE_COPY_SOURCE)};
     g_list->ResourceBarrier(2, pre);
     g_list->CopyResource(dst, src);
-    D3D12_RESOURCE_BARRIER post[2] = {transition(dst, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET),
-                                      transition(src, D3D12_RESOURCE_STATE_COPY_SOURCE, SRV)};
+    D3D12_RESOURCE_BARRIER post[2] = {
+        transition(dst, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET),
+        transition(src, D3D12_RESOURCE_STATE_COPY_SOURCE, SRV)};
     g_list->ResourceBarrier(2, post);
     endList(a);
     return release(s);
 }
 
-
 bool uploadImage(Swap &s, ID3D12Resource *&up, UINT64 &upSize, UINT64 &upFence, const uint8_t *pix, uint32_t pw,
-                        uint32_t ph) {
+                 uint32_t ph) {
     ID3D12Resource *dst = nullptr;
-    if (!acquire(s, &dst)) return false;
+    if (!acquire(s, &dst)) {
+        return false;
+    }
 
     const D3D12_RESOURCE_DESC desc = dst->GetDesc();
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
@@ -139,7 +180,10 @@ bool uploadImage(Swap &s, ID3D12Resource *&up, UINT64 &upSize, UINT64 &upFence, 
         WaitForSingleObject(g_fenceEvent, 2000);
     }
     if (!up || upSize < total) {
-        if (up) { up->Release(); up = nullptr; }
+        if (up) {
+            up->Release();
+            up = nullptr;
+        }
         D3D12_HEAP_PROPERTIES hp;
         memset(&hp, 0, sizeof hp);
         hp.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -153,8 +197,8 @@ bool uploadImage(Swap &s, ID3D12Resource *&up, UINT64 &upSize, UINT64 &upFence, 
         bd.Format = DXGI_FORMAT_UNKNOWN;
         bd.SampleDesc.Count = 1;
         bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        if (FAILED(g_dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                                  IID_PPV_ARGS(&up)))) {
+        if (FAILED(g_dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                  nullptr, IID_PPV_ARGS(&up)))) {
             logf("OpenXR: cursor upload buffer failed");
             release(s);
             return false;
@@ -163,16 +207,22 @@ bool uploadImage(Swap &s, ID3D12Resource *&up, UINT64 &upSize, UINT64 &upFence, 
     }
     uint8_t *mapped = nullptr;
     D3D12_RANGE none{0, 0};
-    if (FAILED(up->Map(0, &none, (void **)&mapped))) { release(s); return false; }
+    if (FAILED(up->Map(0, &none, (void **)&mapped))) {
+        release(s);
+        return false;
+    }
     for (UINT y = 0; y < rows && y < ph; y++) {
         uint8_t *dstRow = mapped + fp.Offset + (size_t)y * fp.Footprint.RowPitch;
         const uint8_t *srcRow = pix + (size_t)y * pw * 4;
-        if (!s.bgra) memcpy(dstRow, srcRow, (size_t)pw * 4);
-        else for (uint32_t x = 0; x < pw; x++) {
-            dstRow[4 * x + 0] = srcRow[4 * x + 2];
-            dstRow[4 * x + 1] = srcRow[4 * x + 1];
-            dstRow[4 * x + 2] = srcRow[4 * x + 0];
-            dstRow[4 * x + 3] = srcRow[4 * x + 3];
+        if (!s.bgra) {
+            memcpy(dstRow, srcRow, (size_t)pw * 4);
+        } else {
+            for (uint32_t x = 0; x < pw; x++) {
+                dstRow[4 * x + 0] = srcRow[4 * x + 2];
+                dstRow[4 * x + 1] = srcRow[4 * x + 1];
+                dstRow[4 * x + 2] = srcRow[4 * x + 0];
+                dstRow[4 * x + 3] = srcRow[4 * x + 3];
+            }
         }
     }
     up->Unmap(0, nullptr);
@@ -196,7 +246,6 @@ bool uploadImage(Swap &s, ID3D12Resource *&up, UINT64 &upSize, UINT64 &upFence, 
     upFence = g_fenceValue;
     return release(s);
 }
-
 
 void fillQuad(XrCompositionLayerQuad &l, const Swap &s, const Quad &q, XrCompositionLayerFlags flags, XrSpace sp) {
     l.layerFlags = flags;
