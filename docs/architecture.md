@@ -91,7 +91,7 @@ up axis, so the view still tilts with the vehicle.
 | `ffbThread` | `SDL_DYNAPI_entry` | Runs the force-feedback effects on the wheel and joystick (SDL haptic). |
 | `hudLoadThread` | `xrFrameEnd` | Draws the performance overlay image (GDI+). |
 | `musThread` | `xrFrameEnd` | Draws the music popup card (GDI+). |
-| Loading watchdog | `vrxr.cpp` `wdStart` | Keeps the headset fed with a loading panel when the game stops submitting frames. |
+| Loading watchdog | `src/xr/loading_screen.cpp` `wdStart` | Keeps the headset fed with a loading panel when the game stops submitting frames. |
 | Music player and radio | `music.cpp` | Decoding (Media Foundation), output (XAudio2), and HTTP streams (WinHTTP). |
 
 ## Source map
@@ -122,14 +122,28 @@ interfaces is the next step of the cleanup.
 The pure helpers (maths, camera block, projection, SimHub packet) are headers in `src/mod`, see "Shared and pure
 code" below.
 
-### `src/xr/vrxr.cpp` / `vrxr.h` (1,754 + 111 lines)
+### `src/xr`: the headset backend
 
-The headset backend behind a small C-style interface (`namespace vrxr`):
-- OpenXR with D3D12: instance, session, swapchains, quad layers (UI, cursor, panel, performance overlay, music card,
-  foveation debug, vignette), and events.
-- OpenVR backend (`backend_openvr=1`, lines 953–1560): the same contract through `openvr_api.dll`, delay-loaded.
-- Eye gaze (`XR_EXT_eye_gaze_interaction`), variable-rate-shading images, GPU timestamps, and the loading-screen
-  watchdog.
+A small C-style interface, `vrxr.h` (`namespace vrxr`), over OpenXR with D3D12 and an optional OpenVR backend
+(`backend_openvr=1`, `openvr_api.dll` delay-loaded). Each file is compiled on its own. The state and helpers that the
+files share are declared in `xr_internal.h`, which is not part of the public interface; anything used by one file only
+stays `static` in that file.
+
+| File | What |
+|---|---|
+| `vrxr.cpp` | backend choice, logging, the shared state, the small public getters |
+| `openxr/openxr_session.cpp` | `init()` for both backends, OpenXR instance and session, event polling, `beginFrame()` |
+| `openxr/openxr_swapchain.cpp` | swapchains, the D3D12 copy command list, image uploads, quad layer setup |
+| `openxr/openxr_end_frame.cpp` | `endFrame()`: eye images and the overlay layers (UI, panel, HUD, music, foveation debug, vignette) |
+| `openxr/openxr_cursor.cpp` | the mouse cursor image |
+| `openxr/openxr_gaze.cpp` | eye gaze (`XR_EXT_eye_gaze_interaction`) |
+| `openvr/openvr_session.cpp` | OpenVR state, start-up, per-frame pose wait |
+| `openvr/openvr_overlays.cpp` | eye textures, `IVROverlay` overlays, the vignette |
+| `openvr/openvr_end_frame.cpp` | frame submission and the loading-screen frame |
+| `vrs.cpp` | variable-rate-shading images (foveation) |
+| `gpu_timing.cpp` | GPU frame timing from D3D12 timestamps |
+| `loading_screen.cpp` | the watchdog that keeps the headset alive while the game is not rendering |
+| `diagnostics.cpp` | hardware and API layer summary in the log |
 
 ### `src/music/music.cpp` / `music.h` (1,254 + 46 lines)
 

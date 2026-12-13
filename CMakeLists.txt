@@ -95,7 +95,22 @@ set_target_properties(SDL3-shared PROPERTIES OUTPUT_NAME "SDL3_real")
 set_target_properties(SDL3-shared PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>/mod")
 
 # Headset backend (src/xr): OpenXR, plus OpenVR as the optional second backend
-add_library(dtvr_xr STATIC "${SRC}/xr/vrxr.cpp")
+add_library(dtvr_xr STATIC
+    "${SRC}/xr/vrxr.h"
+    "${SRC}/xr/xr_internal.h"
+    "${SRC}/xr/vrxr.cpp"
+    "${SRC}/xr/diagnostics.cpp"
+    "${SRC}/xr/loading_screen.cpp"
+    "${SRC}/xr/gpu_timing.cpp"
+    "${SRC}/xr/vrs.cpp"
+    "${SRC}/xr/openxr/openxr_session.cpp"
+    "${SRC}/xr/openxr/openxr_swapchain.cpp"
+    "${SRC}/xr/openxr/openxr_end_frame.cpp"
+    "${SRC}/xr/openxr/openxr_cursor.cpp"
+    "${SRC}/xr/openxr/openxr_gaze.cpp"
+    "${SRC}/xr/openvr/openvr_session.cpp"
+    "${SRC}/xr/openvr/openvr_overlays.cpp"
+    "${SRC}/xr/openvr/openvr_end_frame.cpp")
 target_include_directories(dtvr_xr PUBLIC "${SRC}/xr" PRIVATE ${openvr_SOURCE_DIR}/headers)
 target_link_libraries(dtvr_xr PUBLIC openxr_loader "${openvr_SOURCE_DIR}/lib/win64/openvr_api.lib")
 
