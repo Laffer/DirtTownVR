@@ -57,7 +57,7 @@ python tools/lint.py --update-baseline  # after paying down debt (see below)
 - **Repository checks** (`tools/check_repo.py`): files under 400 lines; every `src/mod` section file included once by
   `vrprobe.cpp`; every module source listed in `CMakeLists.txt`; each file in `src` starts with `// <name> - <what it
   is>.`; every source file described in `docs/architecture.md`; every path the documents name exists; UTF-8, LF line
-  endings, no tabs or trailing spaces.
+  endings (`.gitattributes` keeps every checkout LF), no tabs or trailing spaces.
 - **clang-tidy** (`.clang-tidy`): bug-finding checks plus the Core Guidelines and readability rules below, on every
   source file and both launcher editions, including the compiler's unused and unreachable code warnings. The first run
   configures a Ninja build in `build-lint/` for the compile commands.
@@ -76,7 +76,8 @@ A false positive is silenced on its own line, with the reason: `// NOLINTNEXTLIN
 here`. Never a bare `NOLINT`, never a whole check.
 
 CI (`.github/workflows/build.yml`) builds with warnings as errors, runs the unit tests and `tools/lint.py` on every push
-and pull request. Nothing is done until CI passes.
+and pull request. Nothing is done until CI passes. A failing lint repeats its first problems as annotations on the run
+page and the pull request; the full list is in the log of the lint step.
 
 ## Testing limits: say what was not tested
 

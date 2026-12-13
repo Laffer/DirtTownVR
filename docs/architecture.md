@@ -264,6 +264,7 @@ with `git config core.hooksPath tools/hooks`) checks formatting and the reposito
 project's own targets build at `/W4`; `-DDTVR_WARNINGS_AS_ERRORS=ON` turns warnings into errors.
 
 CI (`.github/workflows/build.yml`) builds everything with warnings as errors, runs the tests and the lint, and uploads
-the release layout on every push and pull request. What needs the game or a headset is checked by playing. `vrprobe.log`
-reports what the mod found (camera-block layout, cab lock, coupling calibration) and is the first thing to read when
-something breaks.
+the release layout on every push and pull request; a failing lint also reports its first problems as annotations.
+`.gitattributes` keeps every checkout LF, including on the Windows runners. What needs the game or a headset is checked
+by playing. `vrprobe.log` reports what the mod found (camera-block layout, cab lock, coupling calibration) and is the
+first thing to read when something breaks.

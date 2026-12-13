@@ -34,6 +34,35 @@ CPP_SUFFIXES = {".cpp", ".h", ".inl"}
 sys.path.insert(0, str(ROOT / "tools"))
 import check_repo  # noqa: E402  (tools/ is not a package)
 
+# GitHub keeps at most 10 error annotations per step; the full list is in the log.
+MAX_ANNOTATIONS = 10
+problems = []
+
+
+def problem(msg):
+    """Report one lint failure: printed now, and repeated as an annotation at the end in GitHub Actions."""
+    print("  " + msg)
+    problems.append(msg)
+
+
+def annotate():
+    """In GitHub Actions, repeat the problems as error annotations: they show on the run page and on pull requests, and
+    the checks API serves them without the sign-in the logs need."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    shown = problems[:MAX_ANNOTATIONS]
+    if len(problems) > len(shown):
+        shown[-1] = f"{len(problems) - len(shown) + 1} more problem(s): see the log of the lint step"
+    for msg in shown:
+        text = msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=lint::{text}")
+
+
+def fatal(msg):
+    problems.append(msg)
+    annotate()
+    sys.exit(msg)
+
 
 def tool(name):
     found = shutil.which(name)
@@ -43,7 +72,7 @@ def tool(name):
         cand = d / f"{name}.exe"
         if cand.exists():
             return str(cand)
-    sys.exit(f"lint: {name} not found: python -m pip install -r tools/requirements-lint.txt")
+    fatal(f"lint: {name} not found: python -m pip install -r tools/requirements-lint.txt")
 
 
 def cpp_files():
@@ -79,10 +108,10 @@ def compare(counts, base, kinds):
             continue
         now, was = counts.get(key, 0), base.get(key, 0)
         if now > was:
-            print(f"  {key[1]}: {key[0]}: {now} (baseline {was}): fix the new ones")
+            problem(f"{key[1]}: {key[0]}: {now} (baseline {was}): fix the new ones")
             ok = False
         elif now < was:
-            print(f"  {key[1]}: {key[0]}: {now} (baseline {was}): debt went down, run python tools/lint.py --update-baseline")
+            problem(f"{key[1]}: {key[0]}: {now} (baseline {was}): debt went down, run python tools/lint.py --update-baseline")
             ok = False
     return ok
 
@@ -91,6 +120,7 @@ def compare(counts, base, kinds):
 def run_checks(base, counts):
     print("== repo checks")
     ok = check_repo.main(sizes=counts) == 0
+    problems.extend(check_repo.errors)
     return compare(counts, base, lambda c: c == "file-lines") and ok
 
 
@@ -103,7 +133,7 @@ def run_format(fix):
     r = subprocess.run([cf, "--dry-run", "--Werror", "--style=file", *files], cwd=ROOT, capture_output=True, text=True)
     bad = sorted({check_repo.rel(pathlib.Path(m).resolve()) for m in re.findall(r"^(.+?):\d+:\d+: error:", r.stderr, re.M)})
     for b in bad:
-        print(f"  {b}: not formatted")
+        problem(f"{b}: not formatted")
     if bad:
         print("  (python tools/lint.py --fix formats them; editors format on save, see AGENTS.md)")
     else:
@@ -117,9 +147,13 @@ def run_docs():
     r = subprocess.run([sys.executable, "-m", "pymarkdown", "--config", ".pymarkdown.json", "scan", *docs], cwd=ROOT,
                        capture_output=True, text=True)
     if "No module named pymarkdown" in r.stderr:
-        sys.exit("lint: pymarkdown not found: python -m pip install -r tools/requirements-lint.txt")
+        fatal("lint: pymarkdown not found: python -m pip install -r tools/requirements-lint.txt")
     for line in (r.stdout + r.stderr).splitlines():
-        print("  " + line.replace(str(ROOT) + "\\", "").replace(str(ROOT) + "/", ""))
+        line = line.replace(str(ROOT) + "\\", "").replace(str(ROOT) + "/", "")
+        if r.returncode != 0:
+            problem(line)
+        else:
+            print("  " + line)
     print("markdown ok" if r.returncode == 0 else "  (fix the documents; the rules are in .pymarkdown.json)")
     return r.returncode == 0
 
@@ -132,17 +166,26 @@ def vcvars():
     return pathlib.Path(vs) / "VC/Auxiliary/Build/vcvars64.bat"
 
 
+def compiled_files(db):
+    return {pathlib.Path(e["file"]).resolve() for e in json.loads(db.read_text(encoding="utf-8"))}
+
+
 def configure_lint_build():
+    """Configure build-lint, again whenever a source file is missing from its compile commands: CMake globs tests/*.cpp
+    at configure time, so a new file would otherwise never be linted here (CI configures from scratch and would)."""
     db = LINT_BUILD / "compile_commands.json"
-    if db.exists():
+    sources = {p.resolve() for p in cpp_files() if p.suffix == ".cpp"}
+    if db.exists() and sources <= compiled_files(db):
         return db
     print("configuring build-lint (Ninja, compile commands for clang-tidy)...")
     args = f'-S "{ROOT}" -B "{LINT_BUILD}" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON'
     cmd = f"cmake {args}" if shutil.which("cl") else f'call "{vcvars()}" >nul && cmake {args}'
-    r = subprocess.run(["cmd", "/c", cmd], cwd=ROOT, capture_output=True, text=True)
+    # One string, not a list: subprocess would escape the inner quotes as \" for the C runtime, which cmd does not
+    # understand. /s makes cmd drop only the outer pair of quotes.
+    r = subprocess.run(f'cmd /d /s /c "{cmd}"', cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0 or not db.exists():
         print(r.stdout[-3000:], r.stderr[-3000:])
-        sys.exit("lint: configuring build-lint failed")
+        fatal("lint: configuring build-lint failed")
     return db
 
 
@@ -187,7 +230,7 @@ def run_tidy(jobs, base, counts):
     over = {k for k in counts if k[0] != "file-lines" and counts[k] > base.get(k, 0)}
     for (check, path, line, col), msg in sorted(findings.items(), key=lambda kv: (kv[0][1], kv[0][2])):
         if (check, path) in over:
-            print(f"  {path}:{line}:{col}: {msg} [{check}]")
+            problem(f"{path}:{line}:{col}: {msg} [{check}]")
     total = sum(v for k, v in counts.items() if k[0] != "file-lines")
     debt = sum(v for k, v in base.items() if k[0] != "file-lines")
     print(f"{len(units)} files checked, {total} finding(s), baseline {debt}")
@@ -223,6 +266,7 @@ def main():
         write_baseline(counts)
         print(f"baseline written: {sum(counts.values())} findings in {len(counts)} entries")
         return 0
+    annotate()
     print("lint: ok" if ok else "lint: FAILED")
     return 0 if ok else 1
 

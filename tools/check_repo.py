@@ -10,7 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAX_LINES = 400  # AGENTS.md: files under about 400 lines
 CODE_SUFFIXES = {".cpp", ".h", ".inl"}
 TEXT_SUFFIXES = CODE_SUFFIXES | {".py", ".yml", ".rc", ".json"}
-TEXT_NAMES = {"CMakeLists.txt", ".clang-format", ".clang-tidy", ".gitignore"}
+TEXT_NAMES = {"CMakeLists.txt", ".clang-format", ".clang-tidy", ".gitignore", ".gitattributes", ".editorconfig"}
 
 errors = []
 
