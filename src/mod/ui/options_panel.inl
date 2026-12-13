@@ -85,7 +85,6 @@ static void drawPanel() {
             g.FillRectangle(&tk, 70.0f, 70.0f, 640.0f, 560.0f);
             Pen edge(Color(255, 206, 190, 120), 2.0f);
             g.DrawRectangle(&edge, 70.0f, 70.0f, 640.0f, 560.0f);
-            Font &fHead = F(false, 32, true), &fSmall = F(true, 18, false);
             SolidBrush ink(cInk);
             g.FillRectangle(&ink, 100.0f, 150.0f, 580.0f, 4.0f);
             Pen ringBg(Color(255, 214, 198, 134), 16.0f), ring(cRed, 16.0f);

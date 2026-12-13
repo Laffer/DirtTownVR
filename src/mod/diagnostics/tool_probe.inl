@@ -16,7 +16,6 @@ static std::unordered_map<int, double> g_dlLastRow;
 static std::vector<SDL_GPUBuffer *> g_cpRW;                                   // read-write buffers of the open compute pass
 static std::string g_cpSeq;                                                   // kernels of one frame (logged once in a vehicle)
 static bool g_cpSeqWant = false;
-static double qpcSeconds();
 static int toolBufIdx(void *b) { auto it = g_bufIdx.find(b); if (it != g_bufIdx.end()) return it->second; const int n = (int)g_bufIdx.size() + 1; g_bufIdx[b] = n; return n; }
 
 static SDL_GPUComputePipeline *SDLCALL H_SDL_CreateGPUComputePipeline(SDL_GPUDevice *dev, const SDL_GPUComputePipelineCreateInfo *ci) {
@@ -63,9 +62,15 @@ static void SDLCALL H_SDL_BindGPUComputePipeline(SDL_GPUComputePass *p, SDL_GPUC
         const std::string &nm = it != g_cpName.end() ? it->second : std::string("?");
         for (SDL_GPUBuffer *b : g_cpRW) {
             std::string &w = g_bufWriters[toolBufIdx(b)];
-            if (w.find(nm) == std::string::npos && w.size() < 400) { if (!w.empty()) w += ","; w += nm; }
+            if (w.find(nm) == std::string::npos && w.size() < 400) {
+                if (!w.empty()) w += ',';
+                w += nm;
+            }
         }
-        if (g_cpSeqWant && g_cpSeq.size() < 3000) { g_cpSeq += " "; g_cpSeq += nm; }
+        if (g_cpSeqWant && g_cpSeq.size() < 3000) {
+            g_cpSeq += ' ';
+            g_cpSeq += nm;
+        }
     }
     g_real.SDL_BindGPUComputePipeline(p, pl);
 }

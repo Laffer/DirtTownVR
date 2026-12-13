@@ -37,8 +37,7 @@ static SDL_HapticEffectID SDLCALL H_SDL_CreateHapticEffect(SDL_Haptic *a, const 
     const SDL_HapticEffectID id = g_real.SDL_CreateHapticEffect(a, e);
     if (dgShould(5)) {
         Lock l;
-        logf("game: SDL_CreateHapticEffect type 0x%x -> id %d%s", e ? (unsigned)e->type : 0u, (int)id,
-             e && e->type == SDL_HAPTIC_CONSTANT ? "" : "");
+        logf("game: SDL_CreateHapticEffect type 0x%x -> id %d", e ? (unsigned)e->type : 0u, (int)id);
         if (e && e->type == SDL_HAPTIC_CONSTANT) logf("  constant: level %d length %u ms", (int)e->constant.level, (unsigned)e->constant.length);
         else if (e && e->type >= SDL_HAPTIC_SINE && e->type <= SDL_HAPTIC_SAWTOOTHDOWN) logf("  periodic: magnitude %d period %u ms length %u ms", (int)e->periodic.magnitude, (unsigned)e->periodic.period, (unsigned)e->periodic.length);
     }

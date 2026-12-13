@@ -200,3 +200,16 @@ if(DTVR_BUILD_TESTS)
   set_target_properties(dtvr_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
   add_test(NAME dtvr_tests COMMAND dtvr_tests)
 endif()
+
+# Compiler warnings for the project's own code (not the downloaded dependencies). CMake no longer adds MSVC's default /W3,
+# so without this the code is built at /W1. _CRT_SECURE_NO_WARNINGS: the standard C functions (fopen, sscanf, strncpy...) are
+# used on purpose; MSVC's *_s replacements are not portable. CI builds with DTVR_WARNINGS_AS_ERRORS=ON.
+option(DTVR_WARNINGS_AS_ERRORS "Treat compiler warnings in the project's own code as errors" OFF)
+set(DTVR_OWN_TARGETS vrprobe dtvr_xr dtvr_music DirtTownVR DirtTownFlat)
+if(TARGET dtvr_tests)
+  list(APPEND DTVR_OWN_TARGETS dtvr_tests)
+endif()
+foreach(t IN LISTS DTVR_OWN_TARGETS)
+  target_compile_options(${t} PRIVATE /W4 $<$<BOOL:${DTVR_WARNINGS_AS_ERRORS}>:/WX>)
+  target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
+endforeach()

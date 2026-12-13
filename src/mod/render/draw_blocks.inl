@@ -93,7 +93,6 @@ static bool cabNowSolve(float Rout[9], float gout[3], int &nUsed) {
     nUsed = n;
     return true;
 }
-static void labSample(const float *f);
 static void partFeed(PartBuf &pb) {  // once per frame and buffer, at its first part draw: rows near the camera become cab lock candidates
     if (pb.fed == g_frame) return;
     pb.fed = g_frame;

@@ -26,7 +26,6 @@ std::wstring widen(const std::string &s) {
     return w;
 }
 std::wstring lower(std::wstring s) { for (auto &c : s) c = (wchar_t)towlower(c); return s; }
-static float fmaxf2(float a, float b) { return a > b ? a : b; }
 
 #ifdef DT_FLAT
 std::wstring launcherIni() { return g_exeDir + L"DirtTownSimHubFFB.ini"; }

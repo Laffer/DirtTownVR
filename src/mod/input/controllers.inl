@@ -215,7 +215,8 @@ static void joysticksStep(ULONGLONG now) {
         bool down = false;
         if (b.ax > 0) {  // axis binding (bucket dump): a third of its travel from rest, in the captured direction
             for (int i = 0; i < g_nJoy && !down; i++) {
-                if (strcmp(g_joy[i].name, b.dev) || !g_real.SDL_GetNumJoystickAxes || b.ax > g_real.SDL_GetNumJoystickAxes(g_joy[i].j)) continue;
+                if (strcmp(g_joy[i].name, b.dev) != 0 || !g_real.SDL_GetNumJoystickAxes || b.ax > g_real.SDL_GetNumJoystickAxes(g_joy[i].j))
+                    continue;
                 const int v = g_real.SDL_GetJoystickAxis(g_joy[i].j, b.ax - 1);
                 const int travel = b.axDir > 0 ? 32767 - b.axRest : b.axRest + 32768;
                 down = (v - b.axRest) * b.axDir > (travel > 6000 ? travel : 6000) / 3;
@@ -223,7 +224,7 @@ static void joysticksStep(ULONGLONG now) {
         }
         if (b.nb > 0) {
             for (int i = 0; i < g_nJoy && !down; i++) {
-                if (strcmp(g_joy[i].name, b.dev)) continue;
+                if (strcmp(g_joy[i].name, b.dev) != 0) continue;
                 bool all = true;
                 for (int k = 0; k < b.nb; k++) if (b.btn[k] > 127 || !g_joyMask[i].get(b.btn[k])) all = false;
                 down = all;

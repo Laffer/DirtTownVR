@@ -68,7 +68,6 @@ static void coupleTrace(float hy, float hp, const float tgt[2], const float pxo[
     if ((lines & 15) == 0) fflush(f);
 }
 
-static void simUpdate();
 static void coupleStep() {
     {   // mouse smoothing: release a share of the collected mouse counts each frame (fractions carry over, nothing is lost)
         static LARGE_INTEGER qf = {}, qp = {};

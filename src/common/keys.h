@@ -29,6 +29,7 @@ inline int textToVk(const char *s, int def) {
         const int n = atoi(s + 1);
         if (n >= 1 && n <= 24) return VK_F1 + n - 1;
     }
+    // NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): s[3] is only read once "Num" matched 3 characters
     if (!_strnicmp(s, "Num", 3) && isdigit((unsigned char)s[3])) return VK_NUMPAD0 + (s[3] - '0');
     if (s[1] == 0 && isalnum((unsigned char)s[0])) return toupper((unsigned char)s[0]);
     char *e = nullptr;

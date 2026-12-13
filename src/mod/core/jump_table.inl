@@ -4,6 +4,7 @@
 // Jump table layout, generated from SDL's own X-macro list (same as SDL_dynapi.c)
 // ---------------------------------------------------------------------------
 extern "C" {
+// NOLINTNEXTLINE(bugprone-macro-parentheses): rc is a type
 #define SDL_DYNAPI_PROC(rc, fn, params, args, ret) typedef rc (SDLCALL *PFN_##fn) params;
 #include "SDL_dynapi_procs.h"
 #undef SDL_DYNAPI_PROC

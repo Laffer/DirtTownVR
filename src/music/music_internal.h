@@ -1,7 +1,7 @@
 // music_internal.h - helpers, state and types shared by the files of the music module. Not part of music.h.
 #pragma once
 #ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0A00
+#define _WIN32_WINNT 0x0A00  // NOLINT(bugprone-reserved-identifier): the Windows SDK's target version macro
 #endif
 #define NOMINMAX
 #include <windows.h>
@@ -56,6 +56,6 @@ extern RadioStream *g_curRadio;
 // radio.cpp
 bool crack(const std::wstring &url, Url &u);
 std::wstring resolvePlaylist(const std::wstring &url);
-void radioThread(RadioStream *rs, std::wstring url);
+void radioThread(RadioStream *rs, const std::wstring &url);
 
 }  // namespace music

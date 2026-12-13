@@ -108,7 +108,13 @@ void doCollect() {
         ok = runHidden(L"tar.exe -a -c -f \"" + zip + L"\" -C \"" + dir.substr(0, dir.size() - 1) + L"\"" + files, 30000);
         if (!ok) {
             std::wstring paths;
-            for (auto &n : names) paths += std::wstring(paths.empty() ? L"" : L",") + L"'" + dir + n + L"'";
+            for (auto &n : names) {
+                if (!paths.empty()) paths += L',';
+                paths += L'\'';
+                paths += dir;
+                paths += n;
+                paths += L'\'';
+            }
             ok = runHidden(L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Compress-Archive -Force -Path " + paths + L" -DestinationPath '" + zip + L"'\"", 60000);
         }
     }

@@ -15,11 +15,21 @@ void Player::scan(const std::wstring &dir, int depth) {
         const std::wstring n = fd.cFileName;
         if (n == L"." || n == L"..") continue;
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) continue;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { scan(dir + L"\\" + n, depth + 1); continue; }
+        std::wstring path = dir;
+        path += L'\\';
+        path += n;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            scan(path, depth + 1);
+            continue;
+        }
         const size_t dot = n.find_last_of(L'.');
         if (dot == std::wstring::npos) continue;
         const std::wstring e = lowerW(n.substr(dot));
-        for (const wchar_t *x : ext) if (e == x) { files.push_back(dir + L"\\" + n); break; }
+        for (const wchar_t *x : ext)
+            if (e == x) {
+                files.push_back(path);
+                break;
+            }
     } while (FindNextFileW(h, &fd) && files.size() < 50000);
     FindClose(h);
 }

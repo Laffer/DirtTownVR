@@ -33,17 +33,17 @@ static void clockFrame() {
         logf("game clock: steady, offset %.2f ms; the game read SDL_GetTicksNS %llu, SDL_GetTicks %llu, SDL_GetPerformanceCounter %llu times so far", (want - now) * 1e-6,
              g_clkCalls[0], g_clkCalls[1], g_clkCalls[2]);
 }
-static Uint64 SDLCALL H_SDL_GetTicksNS(void) {
+static Uint64 SDLCALL H_SDL_GetTicksNS() {
     g_clkCalls[0]++;
     const long long v = (long long)g_real.SDL_GetTicksNS() + g_clkOff.load(std::memory_order_relaxed);
     return (Uint64)clkMono(g_clkLastNs, v < 0 ? 0 : v);
 }
-static Uint64 SDLCALL H_SDL_GetTicks(void) {
+static Uint64 SDLCALL H_SDL_GetTicks() {
     g_clkCalls[1]++;
     const long long v = ((long long)g_real.SDL_GetTicksNS() + g_clkOff.load(std::memory_order_relaxed)) / 1000000LL;
     return (Uint64)clkMono(g_clkLastMs, v < 0 ? 0 : v);
 }
-static Uint64 SDLCALL H_SDL_GetPerformanceCounter(void) {
+static Uint64 SDLCALL H_SDL_GetPerformanceCounter() {
     g_clkCalls[2]++;
     static const long long freq = (long long)g_real.SDL_GetPerformanceFrequency();
     long long off = g_clkOff.load(std::memory_order_relaxed);

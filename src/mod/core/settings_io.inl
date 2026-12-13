@@ -15,7 +15,7 @@ static std::string vkDisplay(int vk) {
     if (t.rfind("0x", 0) == 0) {
         char n[64] = {0};
         const UINT sc = MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC);
-        if (GetKeyNameTextA((LONG)(sc << 16), n, sizeof n) > 0) return std::string(n) + " (" + t + ")";
+        if (GetKeyNameTextA((LONG)sc << 16, n, sizeof n) > 0) return std::string(n) + " (" + t + ")";
     }
     return t;
 }

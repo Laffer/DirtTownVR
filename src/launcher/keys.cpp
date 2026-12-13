@@ -8,7 +8,7 @@ std::wstring keyName(int vk) {
     if (vk >= VK_F1 && vk <= VK_F24) { wchar_t b[8]; swprintf(b, 8, L"F%d", vk - VK_F1 + 1); return b; }
     if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) { wchar_t b[12]; swprintf(b, 12, L"NUM %d", vk - VK_NUMPAD0); return b; }
     UINT sc = MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC);
-    LONG lp = (LONG)(sc << 16);
+    LONG lp = (LONG)sc << 16;
     if (vk == VK_INSERT || vk == VK_DELETE || vk == VK_HOME || vk == VK_END || vk == VK_PRIOR || vk == VK_NEXT || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN)
         lp |= (1 << 24);
     wchar_t b[64] = L"";

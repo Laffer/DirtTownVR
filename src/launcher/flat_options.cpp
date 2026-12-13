@@ -84,8 +84,11 @@ static std::wstring optText(const FOpt &o) {
     const float v = iniGetF(o.key, o.def);
     wchar_t b[64];
     if (o.kind == K_F1) swprintf(b, 64, L"%.1f%s", v, o.unit);
-    else if (o.kind == K_VEH) { int k = (int)v; if (k < 0 || k > 5) k = 0; return kVehLabel[k]; }
-    else swprintf(b, 64, L"%d%s", (int)(v + 0.5f), o.unit);
+    else if (o.kind == K_VEH) {
+        int k = (int)v;
+        if (k < 0 || k > 5) k = 0;
+        return kVehLabel[k];
+    } else swprintf(b, 64, L"%d%s", (int)std::lround(v), o.unit);
     return b;
 }
 // One step of an option: dir +1 / -1 (toggles and device lists ignore the sign of a click on their button).
@@ -185,7 +188,9 @@ void paintFlatTabs(Graphics &g, float y0) {
     y += 24;
     for (int i = 0; i < 10; i++) {
         text(g, kFxLabel[i], g_fam, 14.0f, FontStyleBold, cInk, 52, y + 5, W - 104 - 300);
-        for (int col = 0; col < 2; col++) stepper(g, B_FX0 + i * 8 + col * 4, std::to_wstring((int)(fxGet(i, col) + 0.5f)) + L" %", W - 52 - 290 + col * 150, y + 2, 140);
+        for (int col = 0; col < 2; col++)
+            stepper(g, B_FX0 + i * 8 + col * 4, std::to_wstring((int)std::lround(fxGet(i, col))) + L" %", W - 52 - 290 + col * 150, y + 2,
+                    140);
         y += 36;
         g.DrawLine(&dots, 52.0f, y - 4, W - 52.0f, y - 4);
     }

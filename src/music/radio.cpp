@@ -83,7 +83,7 @@ std::wstring resolvePlaylist(const std::wstring &url) {
 }
 
 // The download: headers (content type, icy-metaint, station name), then the audio with the ICY title blocks taken out.
-void radioThread(RadioStream *rs, std::wstring url) {
+void radioThread(RadioStream *rs, const std::wstring &url) {
     Url u;
     HINTERNET c = nullptr, r = nullptr;
     std::string err;
@@ -110,7 +110,7 @@ void radioThread(RadioStream *rs, std::wstring url) {
         std::string ct, name;
         int metaint = 0, br = 0;
         {
-            const std::string h = u8(raw.c_str());
+            const std::string h = u8(raw.c_str());  // NOLINT(readability-redundant-string-cstr): stops at the buffer's NUL padding
             size_t i = 0;
             while (i < h.size()) {
                 size_t e = h.find("\r\n", i);

@@ -101,7 +101,7 @@ static void loadingRender(double t, uint8_t *rgba, uint32_t W, uint32_t H) {
         {
         const int dots = (int)(t * 2.5) % 4;
         std::wstring lt = L"LOADING";
-        for (int i = 0; i < dots; i++) lt += L".";
+        for (int i = 0; i < dots; i++) lt += L'.';
         g.DrawString(lt.c_str(), -1, &fBig, PointF(206.0f, 116.0f), &nf, &bInk);
         static double lastT = 1e9;
         static int tipBase = -1;

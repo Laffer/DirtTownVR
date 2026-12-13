@@ -175,7 +175,7 @@ static void labFrame() {
     if (!((g_posLock > 0) && g_inVeh)) { g_lockD[0] = g_lockD[1] = g_lockD[2] = 0.0f; g_refTrkOk = false; g_refCnt = 0; g_lockInit = false; g_lockUse = false; return; }
     int pick = -1;
     bool haveCab = false;  // tracking: cab frame found from the member parts (not from a single draw)
-    RefPose cab;
+    RefPose cab{};  // set by cabTrack when it finds the cab (haveCab)
     if (g_refTrkOk) pick = cabTrack(n, cab, haveCab);
     else pick = cabLockIn(n, nAniso);
     if (pick >= 0) {

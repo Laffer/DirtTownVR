@@ -337,7 +337,7 @@ static const void *maybePatch(SDL_GPUCommandBuffer *cmd, const void *data, Uint3
 
 static Uint32 scaledDim(Uint32 v) {
     if (g_scaleApplied == 100 || v == 0) return v;
-    Uint32 r = (Uint32)((double)v * (double)g_scaleApplied / 100.0 + 0.5);
+    Uint32 r = (Uint32)std::lround((double)v * (double)g_scaleApplied / 100.0);
     r &= ~1u;
     return r < 64 ? 64 : r;
 }

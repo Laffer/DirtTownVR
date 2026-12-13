@@ -26,6 +26,7 @@ static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
     bool r = g_real.SDL_PollEvent(a);
     while (r && a) {
         bool drop = false;
+        // NOLINTNEXTLINE(bugprone-branch-clone): several cases drop the event, each for its own reason
         if (g_panelOpen && a->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) drop = true;  // menu open: presses stay in the menu
         else if (g_panelOpen && a->type == SDL_EVENT_MOUSE_MOTION) {  // menu open: the mouse moves the menu cursor, not the game
             if (g_menuDrag) {  // dragging by the title: the menu moves, the cursor stays on it (1 panel pixel = 0.8 / PANEL_W of the distance)

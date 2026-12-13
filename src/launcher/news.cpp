@@ -199,6 +199,7 @@ static LRESULT CALLBACK newsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 case SB_TOP: p = 0; break;
                 case SB_BOTTOM: p = g_newsTotal; break;
                 case SB_THUMBTRACK: case SB_THUMBPOSITION: p = si.nTrackPos; break;
+                default: break;
             }
             scrollTo(p);
             return 0;
@@ -212,9 +213,11 @@ static LRESULT CALLBACK newsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 case VK_HOME: scrollTo(0); return 0;
                 case VK_END: scrollTo(g_newsTotal); return 0;
                 case VK_ESCAPE: DestroyWindow(h); return 0;
+                default: break;
             }
             break;
         case WM_DESTROY: g_newsWnd = nullptr; return 0;  // the launcher keeps running
+        default: break;
     }
     return DefWindowProcW(h, m, w, l);
 }

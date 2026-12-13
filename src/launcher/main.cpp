@@ -1,3 +1,4 @@
+// main.cpp - WinMain and the window procedure of the launcher.
 // Dirt Town VR launcher and setup ("DirtTown vr launcher.exe"). Finds the game, installs the mod files, edits the key bindings in
 // vrprobe.ini, checks SteamVR / OpenXR and starts the game with the mod. Drawn with GDI+ in the look of the game's menus.
 // Part of the launcher; state and helpers shared between its files are declared in launcher_internal.h.
@@ -78,9 +79,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (f) {
                     char line[256];
                     while (fgets(line, sizeof line, f)) {
-                        std::string l = line;
-                        while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
-                        if (!l.empty()) opt.push_back(utf8w(l));
+                        std::string ln = line;
+                        while (!ln.empty() && (ln.back() == '\n' || ln.back() == '\r')) ln.pop_back();
+                        if (!ln.empty()) opt.push_back(utf8w(ln));
                     }
                     fclose(f);
                 }
@@ -149,6 +150,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         case WM_DESTROY: PostQuitMessage(0); return 0;
+        default: break;
     }
     return DefWindowProcW(h, m, w, l);
 }
