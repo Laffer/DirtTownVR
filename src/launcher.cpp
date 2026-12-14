@@ -17,7 +17,7 @@
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v1.0"
+#define LAUNCHER_VERSION L"v1.0.7"
 // v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same mod files,
 // started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback and the effects
 // (the game reloads vrprobe.ini while it runs).
@@ -300,6 +300,40 @@ static std::wstring dllVersion(const std::wstring &path) {
 }
 static bool hasModFiles(const std::wstring &d) { return !d.empty() && fileExists(d + L"vrprobe.dll") && fileExists(d + L"SDL3_real.dll"); }
 
+// The OpenXR runtime the game will use: SteamVR (FORCE on, the OpenVR backend, or SteamVR is the system default) or the
+// system's active runtime, with a readable name and the process that shows it is running (when known).
+struct XrRt { bool steam = false, systemSteam = false; std::wstring name, system; const wchar_t *proc = nullptr; };
+static void xrName(const std::wstring &path, std::wstring &name, const wchar_t *&proc) {
+    const std::wstring l = lower(path);
+    proc = nullptr;
+    if (l.find(L"steamvr") != std::wstring::npos || l.find(L"steamxr") != std::wstring::npos) name = L"SteamVR";
+    else if (l.find(L"virtualdesktop") != std::wstring::npos || l.find(L"virtual desktop") != std::wstring::npos) { name = L"Virtual Desktop"; proc = L"VirtualDesktop.Streamer.exe"; }
+    else if (l.find(L"oculus") != std::wstring::npos || l.find(L"meta") != std::wstring::npos) { name = L"Meta Quest Link"; proc = L"OVRServer_x64.exe"; }
+    else if (l.find(L"pimax") != std::wstring::npos) name = L"Pimax Play";
+    else if (l.find(L"mixedreality") != std::wstring::npos) name = L"Windows Mixed Reality";
+    else if (l.find(L"varjo") != std::wstring::npos) name = L"Varjo Base";
+    else if (l.find(L"vive") != std::wstring::npos) name = L"VIVE";
+    else {
+        size_t a = path.find_last_of(L"\\/"), b = path.rfind(L'.');
+        a = a == std::wstring::npos ? 0 : a + 1;
+        name = path.substr(a, b != std::wstring::npos && b > a ? b - a : std::wstring::npos);
+    }
+}
+static XrRt xrRuntime() {
+    XrRt r;
+    std::wstring rt;
+    const wchar_t *proc = nullptr;
+    if (regString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime", KEY_WOW64_64KEY, rt) && !rt.empty()) {
+        xrName(rt, r.system, proc);
+        r.systemSteam = r.system == L"SteamVR";
+    }
+    r.steam = g_useOvr || r.systemSteam || (g_forceXr && !g_steamXr.empty());
+    if (r.steam) r.name = L"SteamVR";
+    else if (!r.system.empty()) { r.name = r.system; r.proc = proc; }
+    return r;
+}
+static std::wstring upper(std::wstring s) { for (auto &c : s) c = (wchar_t)towupper(c); return s; }
+
 static void refresh() {
     g_useOvr = GetPrivateProfileIntW(L"vr", L"backend_openvr", 0, ((g_modDir.empty() ? g_pkgDir : g_modDir) + L"vrprobe.ini").c_str()) != 0;
     g_matchFov = GetPrivateProfileIntW(L"vr", L"match_headset_fov", 0, ((g_modDir.empty() ? g_pkgDir : g_modDir) + L"vrprobe.ini").c_str()) != 0;
@@ -381,20 +415,25 @@ static void refresh() {
         if (fileExists(l + L"steamapps\\common\\SteamVR\\bin\\win64\\vrserver.exe")) vrInstalled = true;
         if (g_steamXr.empty() && fileExists(l + L"steamapps\\common\\SteamVR\\steamxr_win64.json")) g_steamXr = l + L"steamapps\\common\\SteamVR\\steamxr_win64.json";
     }
-    g_checks.push_back({L"STEAMVR INSTALLED", vrInstalled ? L"" : L"Install SteamVR from Steam (Library > Tools).", vrInstalled ? 0 : 2});
+    const XrRt xr = xrRuntime();
+    if (xr.steam || vrInstalled) g_checks.push_back({L"STEAMVR INSTALLED", vrInstalled ? L"" : L"Install SteamVR from Steam (Library > Tools).", vrInstalled ? 0 : 2});
+    else g_checks.push_back({L"STEAMVR INSTALLED", L"Not needed: the game uses " + xr.name + L".", 0});
 
-    std::wstring rt;
-    bool xrOk = false;
-    if (regString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime", KEY_WOW64_64KEY, rt)) {
-        const std::wstring l = lower(rt);
-        xrOk = l.find(L"steamvr") != std::wstring::npos || l.find(L"steamxr") != std::wstring::npos;
+    if (g_useOvr) g_checks.push_back({L"OPENXR RUNTIME: NOT USED", L"The OpenVR backend is on (USE OPENVR below): the game talks to SteamVR directly.", 0});
+    else if (xr.steam && xr.systemSteam) g_checks.push_back({L"OPENXR RUNTIME: STEAMVR", L"", 0});
+    else if (xr.steam) g_checks.push_back({L"OPENXR RUNTIME: STEAMVR", (xr.system.empty() ? std::wstring(L"No system default") : L"System default: " + xr.system) + L". FORCE starts the game with SteamVR's.", 0});
+    else if (!xr.name.empty()) g_checks.push_back({L"OPENXR RUNTIME: " + upper(xr.name), L"FORCE is off, so the game uses it. SteamVR is not needed.", 0});
+    else g_checks.push_back({L"OPENXR RUNTIME", L"No OpenXR runtime is set: turn FORCE on to use SteamVR, or make your headset's app the OpenXR runtime.", 2});
+
+    if (xr.steam || xr.name.empty()) {
+        const bool run = processRunning(L"vrserver.exe") || processRunning(L"vrmonitor.exe");
+        g_checks.push_back({L"STEAMVR RUNNING", run ? L"" : L"Start SteamVR and put the headset on before you launch.", run ? 0 : 1});
+    } else if (xr.proc) {
+        const bool run = processRunning(xr.proc);
+        g_checks.push_back({upper(xr.name) + L" RUNNING", run ? L"" : L"Start " + xr.name + L" and connect the headset before you launch.", run ? 0 : 1});
+    } else {
+        g_checks.push_back({L"HEADSET READY", L"Start " + xr.name + L" and put the headset on before you launch.", 0});
     }
-    if (xrOk) g_checks.push_back({L"STEAMVR IS THE OPENXR RUNTIME", L"", 0});
-    else if (g_forceXr && !g_steamXr.empty()) g_checks.push_back({L"STEAMVR IS THE OPENXR RUNTIME", L"Another runtime is the default: the game is started with SteamVR's (FORCE is on).", 0});
-    else g_checks.push_back({L"STEAMVR IS THE OPENXR RUNTIME", L"Turn FORCE on, or in SteamVR: Settings > OpenXR > Set SteamVR as OpenXR runtime.", 1});
-
-    const bool run = processRunning(L"vrserver.exe") || processRunning(L"vrmonitor.exe");
-    g_checks.push_back({L"STEAMVR RUNNING", run ? L"" : L"Start SteamVR and put the headset on before you launch.", run ? 0 : 1});
 #endif
 }
 
@@ -819,8 +858,12 @@ static void doLaunch() {
     SetEnvironmentVariableW(L"DTVR_FLAT", L"1");  // the mod starts without VR
     SetEnvironmentVariableW(L"XR_RUNTIME_JSON", nullptr);
 #else
-    if (!(processRunning(L"vrserver.exe") || processRunning(L"vrmonitor.exe"))) {
-        if (MessageBoxW(g_hwnd, L"SteamVR is not running. The game would start flat on the monitor.\n\nLaunch anyway?", L"Dirt Town VR", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    {   // warn only about the runtime the game will actually use
+        const XrRt xr = xrRuntime();
+        std::wstring missing;
+        if (xr.steam || xr.name.empty()) { if (!(processRunning(L"vrserver.exe") || processRunning(L"vrmonitor.exe"))) missing = L"SteamVR"; }
+        else if (xr.proc && !processRunning(xr.proc)) missing = xr.name;
+        if (!missing.empty() && MessageBoxW(g_hwnd, (missing + L" is not running. The game would start flat on the monitor.\n\nLaunch anyway?").c_str(), L"Dirt Town VR", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     }
 #endif
     removeOurAppId(g_gameDir, true);
@@ -844,7 +887,7 @@ static void doLaunch() {
 #ifdef DT_FLAT
         setStatus(L"Game started (flat, SimHub and force feedback). Settings here apply while it runs. Log: " + g_modDir + L"vrprobe.log");
 #else
-        setStatus(L"Game started" + std::wstring(g_forceXr && !g_steamXr.empty() ? L" with SteamVR as the OpenXR runtime" : L"") + L". Log: " + g_modDir + L"vrprobe.log");
+        setStatus(L"Game started with " + xrRuntime().name + std::wstring(g_useOvr ? L" (OpenVR)" : L" as the OpenXR runtime") + L". Log: " + g_modDir + L"vrprobe.log");
 #endif
     } else {
         setStatus(L"Could not start dirttown.exe (error " + std::to_wstring(GetLastError()) + L").", true);
@@ -1201,8 +1244,8 @@ static void paint(HDC hdc) {
         g.DrawPath(&sp, &p);
         text(g, st, g_fam, 13.0f, FontStyleBold, col, -34, -9, 68, StringAlignmentCenter);
         g.Restore(gs);
-        text(g, c.label, g_fam, 15.0f, FontStyleBold, cInk, 140, y + 1, 300);
-        if (c.label == L"STEAMVR IS THE OPENXR RUNTIME") stampButton(g, B_XRFORCE, g_forceXr ? L"FORCE: ON" : L"FORCE: OFF", W - 52 - 124, y - 1, 124, 24, false);
+        text(g, c.label, g_fam, 15.0f, FontStyleBold, cInk, 140, y + 1, W - 140 - 52 - 132);
+        if (c.label.rfind(L"OPENXR RUNTIME", 0) == 0) stampButton(g, B_XRFORCE, g_forceXr ? L"FORCE: ON" : L"FORCE: OFF", W - 52 - 124, y - 1, 124, 24, false);
         if (!c.hint.empty()) text(g, c.hint, g_fam, 12.0f, FontStyleRegular, cGrey, 140, y + 20, W - 140 - 52);
         y += c.hint.empty() ? 28.0f : 42.0f;
         g.DrawLine(&dots, 52.0f, y - 3, W - 52.0f, y - 3);

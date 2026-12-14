@@ -1211,3 +1211,68 @@ Version 1.0: v0.10.7 released as 1.0. Highlights since v0.9.98:
   motion and force feedback, tuned live from the launcher. Both launchers are in the same package and share the settings.
 - The VR menu can be dragged by its title with the mouse (v0.10.5).
 - The VR edition's flat mode (F10) sends SimHub motion again (v0.10.3).
+
+## v1.0.1
+- Launcher checklist follows the OpenXR runtime the game will use. With FORCE off and another runtime as the system
+  default (Virtual Desktop, Meta Quest Link, Pimax Play, Windows Mixed Reality, Varjo, VIVE ...), it shows
+  "OPENXR RUNTIME: <name>" as OK and checks that runtime instead of SteamVR: "VIRTUAL DESKTOP RUNNING" / "META QUEST LINK
+  RUNNING", or "HEADSET READY" for runtimes it cannot check. "STEAMVR INSTALLED" says it is not needed when SteamVR is
+  not installed. With SteamVR in use (FORCE on, SteamVR as the default, or the OpenVR backend) the checks are as before.
+- LAUNCH no longer warns "SteamVR is not running" when the game does not use SteamVR. It warns about the runtime that is
+  used instead (Virtual Desktop or Meta Quest Link not running), and only when that can be checked.
+
+## v1.0.2
+- New: **Anti-aliasing (edge smoothing)** for the headset image, View tab: Off / Low / High (default) / Ultra (ini `aa_mode`
+  0..3). The mod finds the jagged edges in each finished eye image and smooths them, in the style of SMAA: it follows every
+  edge along its length, rebuilds the real outline of the object (the stair steps become the slanted line they stand for)
+  and mixes each edge pixel with its neighbour by how much of it the outline covers. Thin lines (wires, the game's ink
+  outlines) keep their colour; the pixels beside them are smoothed. Low / High / Ultra set how faint an edge is still
+  smoothed and how far an edge is followed (8 / 16 / 32 pixels). It works on top of the game's own FXAA.
+- New: **Downscale above 100 % render scale**, View tab: Mod (default) / Headset runtime (ini `aa_downscale`). With a render
+  scale above 100 %, the mod now shrinks each eye image to the 100 % size itself, with a sharp Mitchell filter in linear
+  light, instead of handing the large image to the headset runtime, which samples it with a simple filter. Supersampling
+  then gives a cleaner, steadier picture for its cost. The headset also receives the smaller image.
+- Cost: about 0.3 - 0.5 ms of GPU time per eye at 4472x1872 (130 % on a 3440x1440 screen) with both on (measured on an
+  RTX 5090), less at lower resolutions. If the game is already at the limit of the graphics card, lower the render scale
+  a step when turning them on. OpenXR only (not the experimental OpenVR backend). If the passes cannot start (no
+  `d3dcompiler_47.dll`, out of video memory), the log says so and the image is copied as before.
+
+## v1.0.3
+- New: **Square pixels (headset shape)**, View tab, on by default (ini `square_pixels`). The game drew each eye in the monitor's
+  shape (for example 3840x2160, 16:9) while the headset's view is nearly square (a Pimax Dream Air wants 4028x3380 per eye),
+  so every pixel was about 1.5 times taller than wide: only 2160 rows for the whole vertical field of view. That gave blocky,
+  stair-stepped edges and soft vertical detail that no edge smoothing can fix. The mod now tells the game a size with the
+  headset's shape and the same number of pixels (for that example about 3260x2550 at 100 %), so the GPU cost stays the same
+  and the detail is spread evenly. Render scale works on top of it. Flat mode keeps the monitor's shape. If the game does
+  not take the new size, the mod switches the option off by itself (log: "render scale: ... back to 100 %").
+- The desktop mirror window shows the eye image stretched to the window while this is on.
+
+## v1.0.4
+- Square pixels (v1.0.3) is now off by default and marked experimental: the game lays out its own UI for the monitor's
+  shape, so the in-game UI was distorted, and the picture was not sharper in testing (distant objects looked a little
+  worse, as the image lost horizontal pixels). Turn it on in the View tab only to try it.
+- Anti-aliasing (v1.0.2) is now off by default. It runs after the game's own FXAA (which it does not replace or turn off),
+  and on top of that it made little visible difference in testing. Low / High / Ultra are still in the View tab.
+- The mod's downscale above 100 % render scale (v1.0.2) stays on: it was the change that visibly helped. Use it with a
+  render scale above 100 %.
+
+## v1.0.5
+- Removed the anti-aliasing (edge smoothing) option from v1.0.2 and the square pixels option from v1.0.3. Neither improved
+  the picture in testing (the anti-aliasing runs after the game's own FXAA, and square pixels distorted the game's UI). The
+  ini keys `aa_mode` and `square_pixels` are no longer read.
+- Kept: the mod's **downscale above 100 % render scale** (View tab, ini `aa_downscale`), now as its own lighter passes
+  (about 0.12 ms of GPU time per eye at 4472x1872 on an RTX 5090).
+
+## v1.0.6
+- New: the music player shows a **clock** (24 h, the PC's local time), at the bottom right of the card.
+- New: the player can be sized **horizontally and vertically**. Under "Cab player size" (the width) in the Music tab there is
+  now a **Height** row: in a placed cab it sets that cab's card height (0.5 cm steps), otherwise the height of new spots and
+  of the popup, as a percentage of the width (ini `music_height_pct`, default 31). The text is not stretched: a wider card
+  gives the title and progress bar more room, and a taller card shows a large clock in the space below. Spots placed before
+  keep their shape until the height is changed.
+
+## v1.0.7
+- New: **fine steps** for the music player rows. Hold **Shift** while changing a value (numpad 4 / 6, mouse click or wheel
+  on the arrows, gamepad): size, height and Move rows go in 1 mm steps instead of 0.5 cm, Turn / Tilt / Roll in 0.1 degree
+  instead of 1, placing distance in 1 cm, opacity in 1 %, and the popup height in 0.5 % of the width. With NumLock on,
+  Windows sends Shift + numpad 4 / 6 as the arrow keys, so Left / Right arrow in the open menu are fine steps too.

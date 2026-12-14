@@ -69,7 +69,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0"
+#define VR_VERSION "v1.0.7"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -371,6 +371,7 @@ static bool g_panelOpen = false;
 // v0.8.14/15 settings
 static float g_holdS = 2.0f;                              // hold time for the gamepad gestures (menu / recenter)
 // ---- fixed foveated rendering (variable rate shading) ----
+static bool g_downscale = true;    // v1.0.2: the mod shrinks eye images rendered above 100 % (instead of the runtime), ini aa_downscale
 static bool g_matchFov = false;   // render each eye with the headset's own asymmetric frustum and submit exactly that FOV
 static bool g_dumpReq = false, g_dumpKeyState = false;   // Shift + the key left of 1: save the eye images and the eye / frustum numbers
 static int g_fovMode = 0;                                  // 0 off, 1 fixed, 2 tracked (follows your eyes, fixed when there is no gaze data)
@@ -648,6 +649,7 @@ static unsigned long long g_musSeen = 0;
 // position relative to the game camera and card rotation, both in the cab's axes (the game camera sits still in the cab).
 static int g_musCab = 2;                       // 0 off (popup as before), 1 on changes, 2 always while the player is on
 static float g_musCabW = 0.20f;                // card width in the cab (m)
+static float g_musAsp = 196.0f / 640.0f;       // v1.0.6: card height / width for new spots and the popup, ini music_height_pct
 // v0.10.5: the menu can be dragged by its title with the mouse; offset from straight ahead, in units of its distance (so it keeps
 // its direction when the distance changes). Right click on the title puts it back.
 static float g_menuX = 0.0f, g_menuY = 0.0f;
@@ -657,7 +659,7 @@ static int g_musAlpha = 100;                    // v0.10.5: music card opacity, 
 static float g_musPlaceD = 0.60f;              // how far ahead of your eyes the card is placed (m)
 // v0.10.2: a spot per cab, recognised by the layout of the cab's own parts (the HUD vehicle detection called every vehicle a
 // truck, and the swing check called some an excavator half way through, so spots were saved under the wrong vehicle)
-struct MusSpot { float A[3], Q[4], W = 0.2f; std::vector<float> pts; };  // v0.10.4: W = card width in this cab (m)  // spot and card rotation (cab axes, from the game camera); cab part positions (same frame)
+struct MusSpot { float A[3], Q[4], W = 0.2f, H = 0.06125f; std::vector<float> pts; };  // v1.0.6: H = card height (m)  // v0.10.4: W = card width in this cab (m)  // spot and card rotation (cab axes, from the game camera); cab part positions (same frame)
 static std::vector<MusSpot> g_musSpots;
 static bool g_musMatchNeed = true;            // recognise the cab (again) on the next frame
 static int g_musSpotCur = -1;                  // the spot of the cab you sit in (-1 = none recognised)
@@ -809,6 +811,7 @@ static void saveSettings() {
     iniPutI("music_last_station", g_musLastStation);
     iniPutI("music_cab_mode", g_musCab);
     iniPutI("music_cab_width_cm", (int)std::lround(g_musCabW * 100.0f));
+    iniPutI("music_height_pct", (int)std::lround(g_musAsp * 100.0f));
     iniPutI("music_cab_place_cm", (int)std::lround(g_musPlaceD * 100.0f));
     for (int v = 0; v <= kVehN; v++) WritePrivateProfileStringA("vr", kMusCabOldIni[v], nullptr, iniPath().c_str());  // v0.10.0 per-vehicle spots
     {
@@ -819,7 +822,7 @@ static void saveSettings() {
             const MusSpot &sp = g_musSpots[i];
             std::string v;
             char b[96];
-            snprintf(b, sizeof b, "%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.4f", sp.A[0], sp.A[1], sp.A[2], sp.Q[0], sp.Q[1], sp.Q[2], sp.Q[3], sp.W);
+            snprintf(b, sizeof b, "%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.4f,%.4f", sp.A[0], sp.A[1], sp.A[2], sp.Q[0], sp.Q[1], sp.Q[2], sp.Q[3], sp.W, sp.H);
             v = b;
             for (size_t j = 0; j < sp.pts.size(); j++) { snprintf(b, sizeof b, "%s%.3f", j % 3 ? "," : ";", sp.pts[j]); v += b; }
             iniPut(k, v.c_str());
@@ -892,6 +895,7 @@ static void saveSettings() {
         iniPutI("settings_rev", 94);
         iniPutF("gesture_hold_s", g_holdS);
         iniPutI("render_scale_pct", g_renderScale);
+        iniPutI("aa_downscale", g_downscale ? 1 : 0);
     }
     iniPutI("match_headset_fov", g_matchFov ? 1 : 0);
     iniPutI("fov_mode", g_fovMode);
@@ -967,6 +971,7 @@ static void loadSettings() {
     g_musLastStation = (int)clampf(iniF("music_last_station", 0.0f), 0.0f, 9999.0f);
     g_musCab = (int)clampf(iniF("music_cab_mode", 2.0f), 0.0f, 2.0f);
     g_musCabW = clampf(iniF("music_cab_width_cm", 20.0f), 8.0f, 60.0f) / 100.0f;
+    g_musAsp = clampf(iniF("music_height_pct", 31.0f), 12.0f, 120.0f) / 100.0f;
     g_musPlaceD = clampf(iniF("music_cab_place_cm", 60.0f), 25.0f, 150.0f) / 100.0f;
     g_musSpots.clear();
     for (int i = 0; i < 32; i++) {  // music_cab_N = spot x,y,z, rotation x,y,z,w[, width m] ; part x,y,z ; part x,y,z ...
@@ -975,9 +980,10 @@ static void loadSettings() {
         snprintf(k, sizeof k, "music_cab_%d", i + 1);
         GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
         MusSpot sp;
-        const int nv = sscanf(b, "%f,%f,%f,%f,%f,%f,%f,%f", &sp.A[0], &sp.A[1], &sp.A[2], &sp.Q[0], &sp.Q[1], &sp.Q[2], &sp.Q[3], &sp.W);
+        const int nv = sscanf(b, "%f,%f,%f,%f,%f,%f,%f,%f,%f", &sp.A[0], &sp.A[1], &sp.A[2], &sp.Q[0], &sp.Q[1], &sp.Q[2], &sp.Q[3], &sp.W, &sp.H);
         if (nv < 7) continue;
         if (nv < 8 || !(sp.W >= 0.03f && sp.W <= 0.8f)) sp.W = g_musCabW;
+        if (nv < 9 || !(sp.H >= 0.005f && sp.H <= 0.8f)) sp.H = sp.W * 196.0f / 640.0f;  // older spots: the card's original shape
         for (char *c = strchr(b, ';'); c; c = strchr(c + 1, ';')) {
             float x, y, z;
             if (sscanf(c + 1, "%f,%f,%f", &x, &y, &z) == 3) { sp.pts.push_back(x); sp.pts.push_back(y); sp.pts.push_back(z); }
@@ -1083,6 +1089,7 @@ static void loadSettings() {
     g_renderScale = (g_renderScale / 5) * 5;
     g_scaleApplied = g_renderScale;
     g_matchFov = iniF("match_headset_fov", 0.0f) > 0.5f;
+    g_downscale = iniF("aa_downscale", 1.0f) > 0.5f;
     g_fovMode = (int)clampf(iniF("fov_mode", 0.0f), 0.0f, 2.0f);
     g_fovInner = (int)clampf(iniF("fov_inner_pct", 40.0f), 10.0f, 95.0f);
     g_fovOuter = (int)clampf(iniF("fov_outer_pct", 75.0f), (float)g_fovInner + 5.0f, 150.0f);
@@ -3185,7 +3192,7 @@ static int g_panelScroll[NTAB] = {};  // first row shown, per tab
 static int g_panelVis = 99;        // rows that fit on the current tab (set when the panel is drawn)
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
-    {1, 101, 2, 4, 13, 9, 26, 40, 62, 106, -1},         // pitch offset, eye height, world scale, both eyes, mirror, loading screen, render scale, headset projection
+    {1, 101, 2, 4, 13, 9, 26, 40, 154, 62, 106, -1},  // pitch offset, eye height, world scale, both eyes, mirror, loading screen, render scale, downscale, headset projection
     {3, 14, 15, 16, 41, 80, 64, 103, -1, -1, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 72, 73, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, dynamic resolution on / minimum, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, -1, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
@@ -3195,7 +3202,7 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {10, 29, 12, 44, 78, 107, 133, 134, 135, 136, 137, -1},  // recenter key, panel key, first person key, mouse block key, screenshot key, VR / flat switch key, music keys
     {45, 49, 46, 50, 47, 51, 48, 52, 65, 66, 69, 108, 109, 138, 139, 140, 141, 142, -1},  // button bindings and their hold times: VR menu, recenter, first person, mouse block, motion output on/off, bucket dump, VR / flat switch; music buttons
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
-    {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
+    {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
 };
 static int tabCount(int t) { int n = 0; while (n < TAB_MAX && TAB_ITEMS[t][n] > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
 static int panelCurItem() { return TAB_ITEMS[g_panelTab][g_panelSel]; }
@@ -3291,12 +3298,16 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         }
         case 144:
             if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) { snprintf(name, ns, "Cab player size (this cab)"); snprintf(val, vs, "%.1f cm", g_musSpots[g_musSpotCur].W * 100.0f); }
-            else { snprintf(name, ns, "Cab player size (new spots)"); snprintf(val, vs, "%.0f cm", g_musCabW * 100.0f); }
+            else { snprintf(name, ns, "Cab player size (new spots)"); snprintf(val, vs, "%.1f cm", g_musCabW * 100.0f); }
+            break;
+        case 153:  // v1.0.6: height on its own, so the card can be made wider / narrower and taller / lower
+            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) { snprintf(name, ns, "  Height (this cab)"); snprintf(val, vs, "%.1f cm", g_musSpots[g_musSpotCur].H * 100.0f); }
+            else { snprintf(name, ns, "  Height (new spots and popup)"); snprintf(val, vs, "%.1f %% of width", g_musAsp * 100.0f); }
             break;
         case 146: case 147: case 148: case 149: case 150: case 151: {  // v0.10.4: fine adjustment of this cab's spot, in the card's own axes
             static const char *nm[] = {"Move left / right", "Move down / up", "Move away / nearer", "Turn left / right", "Tilt back / forward", "Roll left / right"};
             snprintf(name, ns, "  %s", nm[i - 146]);
-            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) snprintf(val, vs, i <= 148 ? "4 / 6: 0.5 cm" : "4 / 6: 1 deg");
+            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) snprintf(val, vs, i <= 148 ? "0.5 cm, Shift 1 mm" : "1 deg, Shift 0.1 deg");
             else snprintf(val, vs, "place it first");
             break;
         }
@@ -3335,6 +3346,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             else snprintf(val, vs, "%.1f s", g_bind[a].hold);
             break;
         }
+        case 154: snprintf(name, ns, "Downscale above 100 %% render scale"); snprintf(val, vs, "%s", g_downscale ? (g_scaleApplied > 100 ? "Mod (sharp)" : "Mod (not needed now)") : "Headset runtime"); break;
         case 62: snprintf(name, ns, "Match headset projection  [5]"); snprintf(val, vs, "%s", g_matchFov ? "On" : "Off (symmetric)"); break;
         case 54: snprintf(name, ns, "Foveated rendering  [5]"); snprintf(val, vs, "%s", g_fovMode == 0 ? "Off" : (g_fovMode == 1 ? "Fixed" : "Tracked (eyes)")); break;
         case 55: snprintf(name, ns, "Sharp zone"); snprintf(val, vs, "%d %%", g_fovInner); break;
@@ -3418,7 +3430,9 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         default: snprintf(name, ns, "First person: pitch"); snprintf(val, vs, "%+.0f deg", g_fpPitch); break;
     }
 }
+static bool g_adjFine = false;  // v1.0.7: Shift held (or Shift + numpad 4 / 6, which Windows turns into the arrow keys): finer music-card steps
 static void panelAdjust(int i, int d) {
+    const bool fine = g_adjFine || (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     switch (i) {
         case 1: g_pitchOff = clampf(g_pitchOff + 1.0f * d, -60.0f, 60.0f); break;
         case 101: g_rollOff = clampf(std::round((g_rollOff + 0.5f * d) * 2.0f) / 2.0f, -15.0f, 15.0f); break;
@@ -3468,14 +3482,23 @@ static void panelAdjust(int i, int d) {
         case 125: g_musVol = (int)clampf((float)(g_musVol + 5 * d), 0.0f, 100.0f); musicEnsure(); music::setVolume(g_musVol); musicShow(); break;
         case 126: g_musShuffle = !g_musShuffle; if (g_musStarted) music::setShuffle(g_musShuffle); break;
         case 129: g_musPopup = !g_musPopup; break;
-        case 152: g_musAlpha = (int)clampf((float)(g_musAlpha + 5 * d), 10.0f, 100.0f); break;
+        case 152: g_musAlpha = (int)clampf((float)(g_musAlpha + (fine ? 1 : 5) * d), 10.0f, 100.0f); break;
         case 143: g_musCab = (g_musCab + 3 + d) % 3; break;
         case 144:
             if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) {
                 float &w = g_musSpots[g_musSpotCur].W;
-                w = clampf(std::round(w * 200.0f + d) / 200.0f, 0.04f, 0.60f);
+                const float g = fine ? 1000.0f : 200.0f;  // 1 mm / 0.5 cm
+                w = clampf(std::round(w * g + d) / g, 0.04f, 0.60f);
                 saveSettings();
-            } else g_musCabW = clampf(std::round(g_musCabW * 50.0f + d) / 50.0f, 0.08f, 0.60f);
+            } else { const float g = fine ? 200.0f : 50.0f; g_musCabW = clampf(std::round(g_musCabW * g + d) / g, 0.08f, 0.60f); }
+            break;
+        case 153:
+            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) {
+                MusSpot &sp = g_musSpots[g_musSpotCur];
+                const float g = fine ? 1000.0f : 200.0f;
+                sp.H = clampf(std::round(sp.H * g + d) / g, std::fmax(0.01f, sp.W * 0.12f), std::fmin(0.60f, sp.W * 1.2f));
+                saveSettings();
+            } else g_musAsp = fine ? clampf(std::round(g_musAsp * 200.0f + d) / 200.0f, 0.12f, 1.20f) : clampf(std::round(g_musAsp * 100.0f + 2 * d) / 100.0f, 0.12f, 1.20f);
             break;
         case 146: case 147: case 148: case 149: case 150: case 151:
             if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) {
@@ -3484,11 +3507,11 @@ static void panelAdjust(int i, int d) {
                 quatToMat(sp.Q, Rl);  // card -> cab axes: card x right, y up, z out of its face (towards you)
                 if (i <= 148) {
                     const int ax = i - 146;
-                    const float st = 0.005f * g_xrScale * (float)d;  // 0.5 cm in game units
+                    const float st = (fine ? 0.001f : 0.005f) * g_xrScale * (float)d;  // 0.5 cm (Shift: 1 mm) in game units
                     for (int k = 0; k < 3; k++) sp.A[k] += Rl[k * 3 + ax] * st;
                 } else {
                     const int ax = i == 149 ? 1 : (i == 150 ? 0 : 2);  // turn about the card's up axis, tilt about its right axis, roll about its face normal
-                    const float ang = (i == 149 ? -1.0f : 1.0f) * 0.0174533f * (float)d, s2 = std::sin(ang * 0.5f);
+                    const float ang = (i == 149 ? -1.0f : 1.0f) * (fine ? 0.00174533f : 0.0174533f) * (float)d, s2 = std::sin(ang * 0.5f);
                     float dq[4] = {0, 0, 0, std::cos(ang * 0.5f)}, nq[4];
                     dq[ax] = s2;
                     quatMul(sp.Q, dq, nq);
@@ -3499,7 +3522,7 @@ static void panelAdjust(int i, int d) {
                 saveSettings();
             }
             break;
-        case 145: g_musPlaceD = clampf(std::round(g_musPlaceD * 20.0f + d) / 20.0f, 0.25f, 1.50f); break;
+        case 145: { const float g = fine ? 100.0f : 20.0f; g_musPlaceD = clampf(std::round(g_musPlaceD * g + d) / g, 0.25f, 1.50f); break; }
         case 132:
             if (d < 0 && g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) {
                 logf("music: cab %d spot cleared", g_musSpotCur + 1);
@@ -3512,6 +3535,7 @@ static void panelAdjust(int i, int d) {
         case 131: g_musAutoplay = !g_musAutoplay; break;
         case 40: g_renderScale = (int)clampf((float)(g_renderScale + 5 * d), 50.0f, 150.0f); break;
         case 62: g_matchFov = !g_matchFov; break;
+        case 154: g_downscale = !g_downscale; break;
         case 70: g_vigMode = (g_vigMode + 3 + d) % 3; break;
         case 79: g_msSmoothMs = (int)clampf((float)(g_msSmoothMs + 5 * d), 0.0f, 100.0f); break;
         case 71: g_vigPct = (int)clampf((float)(g_vigPct + 10 * d), 10.0f, 300.0f); break;
@@ -3588,6 +3612,7 @@ static void panelAction(int i) {
     else if (i == 54) g_fovMode = (g_fovMode + 1) % 3;
     else if (i == 63) g_fovDebug = 1 - g_fovDebug;
     else if (i == 62) g_matchFov = !g_matchFov;
+    else if (i == 154) g_downscale = !g_downscale;
     else if (i == 26) { g_loadScr = !g_loadScr; vrxr::setLoadingEnabled(g_loadScr || g_flat); }
     g_panelDirty = true;
 }
@@ -4337,8 +4362,10 @@ static void drawHud(double P, std::vector<unsigned char> &out) {
 // Music player popup (v0.9.99): a card under the view with the track / station, progress and volume. Drawn on its own thread
 // like the performance overlay; shown for a few seconds when something changes, or until hidden with the show-player key.
 // ---------------------------------------------------------------------------------------------------------------------------
-static const int MUS_W = 640, MUS_H = 196;
+static const int MUS_W = 640, MUS_H = 196;  // the card's base layout; v1.0.6: it grows wider or taller with the shape chosen
 static std::atomic<bool> g_musVisible{false};
+static std::atomic<int> g_musShape{306};       // height / width x 1000 wanted by the game thread
+static int g_musPixW = MUS_W, g_musPixH = MUS_H, g_musNextW = MUS_W, g_musNextH = MUS_H;
 static bool g_musThreadOn = false;
 static std::mutex g_musMx;
 static std::vector<unsigned char> g_musPix, g_musNext;
@@ -4350,8 +4377,18 @@ static std::wstring musTime(double s) {
     else swprintf(b, 32, L"%ld:%02ld", t / 60, t % 60);
     return b;
 }
-static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
+static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out, int &outW, int &outH) {
     using namespace Gdiplus;
+    // v1.0.6: lay the card out for the shape wanted. Wider than the base: the text lines get longer. Taller: the room below the
+    // base layout shows a large clock. Text is never stretched.
+    const double asp = g_musShape.load() / 1000.0;
+    int MUS_W = 640, MUS_H = 196;
+    if (asp >= 196.0 / 640.0) MUS_H = (int)std::lround(640.0 * asp);
+    else MUS_W = (int)std::lround(196.0 / asp);
+    if (MUS_W > 2048) MUS_W = 2048;
+    if (MUS_H > 1024) MUS_H = 1024;
+    outW = MUS_W;
+    outH = MUS_H;
     Bitmap bmp(MUS_W, MUS_H, PixelFormat32bppARGB);
     {
         Graphics g(&bmp);
@@ -4417,7 +4454,7 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
         if (st == music::ST_ERROR && !mi.error.empty()) text(mi.error, fSub, cBad, 26, 86, MUS_W - 52.0f, StringAlignmentNear);
         else text(sub, fSub, cDim, 26, 86, MUS_W - 52.0f, StringAlignmentNear);
         // line 4: progress (local) or LIVE and the listening time (radio)
-        const float bx = 26.0f, by = 134.0f, bw = 440.0f;
+        const float bx = 26.0f, by = 134.0f, bw = 440.0f + (float)(MUS_W - 640);
         SolidBrush back(Color(255, 58, 58, 52)), fill(cAcc);
         if (radio && st != music::ST_ERROR) {
             GraphicsPath lp;
@@ -4441,6 +4478,21 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out) {
         g.FillRectangle(&vf, 108.0f, 167.0f, 1.8f * (float)mi.volume, 6.0f);
         swprintf(s, 160, L"%d %%", mi.volume);
         text(s, fSm, cDim, 296, 160, 80, StringAlignmentNear);
+        {   // v1.0.6: clock (24 h, the PC's local time). Bottom right of the card, or large in the room below on a tall card
+            SYSTEMTIME lt;
+            GetLocalTime(&lt);
+            swprintf(s, 160, L"%02d:%02d", lt.wHour, lt.wMinute);
+            const float room = (float)MUS_H - 196.0f;
+            if (room >= 48.0f) {
+                const float px = std::fmin(room * 0.72f, (float)MUS_W * 0.30f);
+                Font fClk(ff, px, FontStyleBold, UnitPixel);
+                const float fh = fClk.GetHeight(&g);
+                text(s, fClk, cTxt, 24.0f, 190.0f + (room - fh) * 0.5f, (float)MUS_W - 48.0f, StringAlignmentCenter);
+            } else {
+                Font fClk(ff, 26.0f, FontStyleBold, UnitPixel);
+                text(s, fClk, cTxt, (float)MUS_W - 200.0f, 154.0f, 176.0f, StringAlignmentFar);
+            }
+        }
     }
     out.resize((size_t)MUS_W * MUS_H * 4);
     BitmapData bd;
@@ -4463,7 +4515,8 @@ static DWORD WINAPI musThread(void *) {
     std::vector<unsigned char> img;
     for (;;) {
         if (!g_musVisible) { Sleep(50); continue; }
-        drawMusic(music::info(), img);
+        int iw = MUS_W, ih = MUS_H;
+        drawMusic(music::info(), img, iw, ih);
         if (g_musAlpha < 100) {  // straight (unpremultiplied) alpha: scale the alpha byte only
             const unsigned a = (unsigned)(g_musAlpha * 256 / 100);
             for (size_t i = 3; i < img.size(); i += 4) img[i] = (unsigned char)((img[i] * a) >> 8);
@@ -4471,6 +4524,8 @@ static DWORD WINAPI musThread(void *) {
         {
             std::lock_guard<std::mutex> lk(g_musMx);
             g_musNext.swap(img);
+            g_musNextW = iw;
+            g_musNextH = ih;
             g_musNew = true;
         }
         Sleep(150);
@@ -4597,6 +4652,10 @@ static void panelKeys() {
       if (keyRep(VK_NUMPAD2)) { g_panelSel = (g_panelSel + 1) % n; g_panelDirty = true; } }
     if (keyRep(VK_NUMPAD4)) panelAdjust(panelCurItem(), -1);
     if (keyRep(VK_NUMPAD6)) panelAdjust(panelCurItem(), +1);
+    g_adjFine = true;  // Shift + numpad 4 / 6 arrive as the arrow keys while NumLock is on
+    if (keyRep(VK_LEFT)) panelAdjust(panelCurItem(), -1);
+    if (keyRep(VK_RIGHT)) panelAdjust(panelCurItem(), +1);
+    g_adjFine = false;
     { static bool k5 = false; if (keyEdge(VK_NUMPAD5, k5)) panelAction(panelCurItem()); }
     if (g_frame % 45 == 0 || (g_panelOpen && (g_panelTab == 4 || g_panelTab == 5 || g_panelTab == 6 || g_panelTab == 10) && g_frame % 6 == 0)) g_panelDirty = true;  // live stats
 }
@@ -6401,7 +6460,7 @@ static void musicPlaceStart() {
     logf("music: placing the player in this cab (%s): look at the spot, 3 s", g_musSpotCur >= 0 ? "moves its saved spot" : "new cab");
 }
 // Where the card goes this frame. Returns 0 = no special place, 1 = placing (follows the view), 2 = in the cab.
-static int musCardPose(float X[3], float q[4], float &w) {
+static int musCardPose(float X[3], float q[4], float &w, float &h) {
     static float lastX[3], lastR[9];
     static bool haveLast = false;
     const ULONGLONG now = GetTickCount64();
@@ -6415,6 +6474,7 @@ static int musCardPose(float X[3], float q[4], float &w) {
             haveLast = true;
             g_musPlaceSec = (int)((g_musPlaceUntil - now + 999) / 1000);
             w = g_musCabW;
+            h = g_musCabW * g_musAsp;
             return 1;
         }
         // time is up: keep the spot, in the cab's axes relative to the game camera
@@ -6431,6 +6491,7 @@ static int musCardPose(float X[3], float q[4], float &w) {
             (void)slot;
             MusSpot sp;
             sp.W = g_musCabW;
+            sp.H = g_musCabW * g_musAsp;
             for (int i = 0; i < 3; i++) sp.A[i] = Rct[i * 3] * Pr[0] + Rct[i * 3 + 1] * Pr[1] + Rct[i * 3 + 2] * Pr[2];
             m3mul(Rct, Rw, Rl);
             matToQuat(Rl, sp.Q);
@@ -6494,6 +6555,7 @@ static int musCardPose(float X[3], float q[4], float &w) {
     matToQuat(Rx, q);
     quatNormalize(q);
     w = g_musSpots[slot].W;
+    h = g_musSpots[slot].H;
     return 2;
 }
 
@@ -6508,6 +6570,8 @@ static void xrFrameEnd(int renderedEye) {
 
     vrxr::Overlay ov;
     ov.exactFov = g_matchFov;
+    ov.downscale = g_downscale;
+    ov.scalePct = g_scaleApplied;
     if (g_fovDebug && g_vrsBuilt) {
         const int N = 256;
         for (int e = 0; e < 2; e++) {
@@ -6684,10 +6748,10 @@ static void xrFrameEnd(int renderedEye) {
         }
         {   // v0.9.99: music player popup, below the view centre. v0.10.0: or at its spot in the cab
             const bool timed = musicPopupWanted();
-            float cX[3], cQ[4], cW = 0.2f;
-            const int where = musCardPose(cX, cQ, cW);
+            float cX[3], cQ[4], cW = 0.2f, cH = 0.06f;
+            const int where = musCardPose(cX, cQ, cW, cH);
             const int selRow = g_panelOpen ? panelCurItem() : 0;
-            const bool adjusting = selRow == 144 || (selRow >= 146 && selRow <= 152);  // v0.10.4: the card stays up in the cab while its size / place is adjusted
+            const bool adjusting = selRow == 144 || selRow == 153 || (selRow >= 146 && selRow <= 152);  // v0.10.4: the card stays up in the cab while its size / place is adjusted
             if (adjusting && where == 2 && !g_musStarted) musicEnsure();
             const bool want = where == 1 || (where == 2 ? ((!g_panelOpen || adjusting) && g_musStarted && (g_musCab == 2 || timed || adjusting)) : timed);
             if (want && !g_musThreadOn) {
@@ -6701,25 +6765,28 @@ static void xrFrameEnd(int renderedEye) {
                 if (!want) { std::lock_guard<std::mutex> lk(g_musMx); g_musPix.clear(); g_musNew = false; }  // no stale card when it shows again
             }
             if (want) {
+                if (!where) cH = cW * g_musAsp;
+                g_musShape = (int)std::lround(1000.0f * clampf(cH / std::fmax(cW, 0.001f), 0.05f, 2.0f));  // v1.0.6: the card is laid out for this shape
                 {
                     std::lock_guard<std::mutex> lk(g_musMx);
-                    if (g_musNew) { g_musPix.swap(g_musNext); g_musNew = false; }
+                    if (g_musNew) { g_musPix.swap(g_musNext); g_musPixW = g_musNextW; g_musPixH = g_musNextH; g_musNew = false; }
                 }
                 if (!g_musPix.empty()) {
                     ov.musPix = g_musPix.data();
-                    ov.musW = MUS_W;
-                    ov.musH = MUS_H;
+                    ov.musW = (uint32_t)g_musPixW;
+                    ov.musH = (uint32_t)g_musPixH;
                     if (where) {
                         memcpy(ov.mus.p, cX, sizeof cX);
                         memcpy(ov.mus.q, cQ, sizeof cQ);
                         ov.mus.w = cW;
+                        ov.mus.h = cH;
                     } else {
                         const float pd = std::fmax(0.6f, g_uiDist - 0.4f);
                         for (int k = 0; k < 4; k++) ov.mus.q[k] = g_qref[k];
                         placeInHeadFrame(0.0f, -0.30f * pd, -pd + 0.02f, ov.mus.p);
                         ov.mus.w = 0.36f * pd;
+                        ov.mus.h = ov.mus.w * g_musAsp;
                     }
-                    ov.mus.h = ov.mus.w * (float)MUS_H / (float)MUS_W;
                 }
             }
         }
