@@ -1,0 +1,10 @@
+# Text files are LF in the repository and in every checkout, whatever core.autocrlf says: Git for Windows and the
+# Windows CI runners default to CRLF, and tools/check_repo.py requires LF.
+* text=auto eol=lf
+
+# cmd.exe misreads labels and goto in batch files with LF line endings.
+*.bat text eol=crlf
+
+*.ico binary
+*.jpg binary
+*.png binary

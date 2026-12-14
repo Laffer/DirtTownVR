@@ -1,5 +1,48 @@
+# Build output
 build/
-*.bak*
+build-*/
+out/
+cmake-build-*/
+dist/
+CMakeUserPresets.json
+compile_commands.json
+
+# Files the mod and the launcher write at run time (when run from the repository)
 *.ini
 *.log
 *.csv
+vrprobe_*.txt
+vrprobe_dump_*
+vrprobe_ffbtest.req
+screenshots/
+DirtTownVR-logs-*.zip
+
+# Backups
+*.bak*
+*.orig
+*.rej
+
+# Python (tools/)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors and IDEs: the shared settings are tracked, personal ones are not
+.vs/
+*.user
+*.suo
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+.cache/
+
+# Claude Code: the shared project settings are tracked, personal ones are not
+.claude/*
+!.claude/settings.json
+CLAUDE.local.md
+
+# Operating system
+Thumbs.db
+.DS_Store

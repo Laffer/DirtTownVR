@@ -1,0 +1,34 @@
+# clang-format configuration. Every C++ file is formatted with it; tools/lint.py fails on any difference and
+# `python tools/lint.py --fix` applies it. Editors format on save (.vscode/settings.json), the Claude Code hook formats
+# every file an agent edits, and the pre-commit hook (tools/hooks) checks staged files.
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: c++17
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 120
+UseTab: Never
+PointerAlignment: Right
+ReferenceAlignment: Right
+BreakBeforeBraces: Attach
+InsertBraces: true                      # every if / else / for / while / do body in braces
+IndentCaseLabels: true
+NamespaceIndentation: None
+FixNamespaceComments: true
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortLambdasOnASingleLine: Inline
+AllowShortEnumsOnASingleLine: false
+AlwaysBreakTemplateDeclarations: Yes
+SeparateDefinitionBlocks: Always
+SpacesBeforeTrailingComments: 2
+SortIncludes: Never                     # Windows headers depend on their order (windows.h before objidl.h before gdiplus.h)
+IncludeBlocks: Preserve
+ReflowComments: true
+BreakStringLiterals: false              # keep log and UI messages on one line so they can be searched for
+InsertNewlineAtEOF: true
+MaxEmptyLinesToKeep: 1
+Cpp11BracedListStyle: true
