@@ -4,7 +4,7 @@ A VR mod for **Dirt Town (Early Access)** (`dirttown.exe`, SDL3 / Direct3D 12). 
 
 Nothing is injected and the game files are not changed. The game uses SDL3 with SDL's "dynamic API" enabled, so a DLL can be named in an environment variable and supplies the SDL functions instead. The mod (`vrprobe.dll`) wraps the real SDL (`SDL3_real.dll`), reads the camera and draw data and renders the scene for both eyes.
 
-**Discord:** questions, feedback and bug reports go to the [Dirt Town VR channel](https://discord.com/channels/747967102895390741/1576100659965722734) (you need to be a member of that Discord server for the link to open).
+**Discord:** questions, feedback and bug reports go to the [Dirt Town VR channel](https://discord.com/channels/747967102895390741/1576100659965722734) (you need to be a member of that Discord server for the link to open). Not a member yet? Join through the [server invite page](https://discordtree.com/view-3229).
 
 Tested headsets:
 - Pimax Dream Air on SteamVR (main development headset)
@@ -246,7 +246,7 @@ To reset everything, delete `vrprobe.ini`.
 | My saves are gone after installing the mod | They are not deleted. Versions before v0.9.90 put a `steam_appid.txt` in the game folder, and with it the game keeps its saves in `<game folder>\out\home\<Steam id>\saves` instead of `%APPDATA%\Dirt Town\<Steam id>\saves`. Update to v0.9.90 or later and press INSTALL AND UPDATE (it removes the file), or delete `steam_appid.txt` and `vrprobe_appid.created` from the game folder yourself. Saves made while the file was there stay in the `out\home` folder; copy them across by hand if you want them (back up the normal saves folder first). |
 | Wrong vehicle in SimHub | Choose the vehicle by hand in the SimHub tab. Send `vrprobe.log` if detection fails. |
 
-Report problems in the [Discord channel](https://discord.com/channels/747967102895390741/1576100659965722734). When reporting a problem, send `vrprobe.log` (and `vrprobe_couple_trace.csv` for head-coupling issues) together with a short description of what you did and saw.
+Report problems in the [Discord channel](https://discord.com/channels/747967102895390741/1576100659965722734) (join the server first through the [invite page](https://discordtree.com/view-3229)). When reporting a problem, send `vrprobe.log` (and `vrprobe_couple_trace.csv` for head-coupling issues) together with a short description of what you did and saw.
 
 ## 11. Files
 
