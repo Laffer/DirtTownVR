@@ -1387,3 +1387,8 @@ Three changes from Patrick Veilleux's fork:
 ## v1.0.20
 - **Cockpit: seat forward / back** (new row in the 1st pers. tab): moves your eye forward or back in the cab, in 1 cm steps up to
   50 cm each way. It goes along the cab, not where your head points, and only acts in the cockpit view. Ini `cockpit_forward_m`.
+
+## v1.0.21
+- **Cockpit seat per vehicle** (1st pers. tab): the seat row is now "Cockpit seat: all vehicles", with a second row for the vehicle
+  you are in (for example "Cockpit seat: Dozer"). Its value is added to the first one and kept per vehicle. A vehicle the mod does
+  not recognise only uses the row for all vehicles. Ini `cockpit_forward_truck_m` and so on.

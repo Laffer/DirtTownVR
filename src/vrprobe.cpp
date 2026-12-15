@@ -71,7 +71,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.20"
+#define VR_VERSION "v1.0.21"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -645,6 +645,21 @@ static bool g_tpTrack = false;                               // SimHub motion in
 static float g_liveSpeed = 0.0f, g_livePitch = 0.0f, g_liveRoll = 0.0f;   // what is being sent to SimHub (for the panel)
 static int vehEffective();
 static int g_vehDet = -1;                                    // vehicle detected from the HUD panel (0..3), -1 = not decided yet
+static bool g_vehSure = false;                               // v1.0.21: recognised (cab parts or HUD panel), not the fallback "Truck"
+// v1.0.21: seat forward / back per vehicle, added to g_cabFwd (all vehicles). ini cockpit_forward_truck_m ...
+static float g_cabFwdVeh[kVehN] = {0, 0, 0, 0, 0};
+static int seatVehicle() { return g_vehSel > 0 ? g_vehSel - 1 : (g_inVeh && g_vehSure ? g_vehDet : -1); }
+static float seatForward() {  // eased over a moment: the vehicle is recognised a second or two after the cockpit view starts
+    static float cur = 0.0f;
+    static unsigned long long fr = 0;
+    if (fr != g_frame) {
+        const int v = seatVehicle();
+        const float want = g_cabFwd + (v >= 0 ? g_cabFwdVeh[v] : 0.0f);
+        cur = g_frame > fr + 30 || std::fabs(want - cur) < 0.0005f ? want : cur + 0.12f * (want - cur);
+        fr = g_frame;
+    }
+    return cur;
+}
 static int g_vehCand = -2;                                   // candidate seen in the recent frames (-1 = no panel)
 static ULONGLONG g_vehCandT = 0, g_vehEnterT = 0;
 static int g_panelW = 0, g_panelH = 0;
@@ -944,6 +959,7 @@ static void saveSettings() {
     iniPutI("recenter_on_vehicle", g_vehRecenter ? 1 : 0);
     iniPutF("height_offset_m", g_heightOff);
     iniPutF("cockpit_forward_m", g_cabFwd);
+    for (int i = 0; i < kVehN; i++) iniPutF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), g_cabFwdVeh[i]);
     iniPutI("dual_eye", g_dualSetting ? 1 : 0);
     iniPutI("cursor_mode", g_cursorMode);
     iniPutF("cursor_hide_s", g_cursorHide);
@@ -1105,6 +1121,7 @@ static void loadSettings() {
     g_vehRecenter = iniF("recenter_on_vehicle", 0.0f) != 0.0f;
     g_heightOff = clampf(iniF("height_offset_m", 0.0f), -2.0f, 3.0f);
     g_cabFwd = clampf(iniF("cockpit_forward_m", 0.0f), -0.5f, 0.5f);
+    for (int i = 0; i < kVehN; i++) g_cabFwdVeh[i] = clampf(iniF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
     g_dualSetting = iniF("dual_eye", 1.0f) != 0.0f;
     g_cursorMode = (int)clampf(iniF("cursor_mode", 0.0f), 0.0f, 2.0f);
     g_cursorHide = clampf(iniF("cursor_hide_s", 2.5f), 0.3f, 30.0f);
@@ -2438,7 +2455,7 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
         if (eye == 0) g_rotLockOn = true;
     }
     if (eye == 0) for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) g_viewVg[i * 3 + j] = Vg[i][j];
-    if (g_inVeh && g_cplMode == 2 && !g_fpValid) ev[2] -= g_cabFwd;  // along the cab (with the rotation lock), not along the head; -z is forward
+    if (g_inVeh && g_cplMode == 2 && !g_fpValid) ev[2] -= seatForward();  // along the cab (with the rotation lock), not along the head; -z is forward
     if (g_posLock > 0 && g_inVeh && g_lockUse) {  // cockpit position lock: hold the eye at the camera's slow-average spot in the cab (removes shake and sway)
         const float lam = (float)g_posLock * 0.01f;
         for (int j = 0; j < 3; j++) dp[j] *= 1.0f - lam;  // the lock's spot already includes the swing-back
@@ -3276,7 +3293,7 @@ static int g_panelVis = 99;        // rows that fit on the current tab (set when
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 101, 2, 4, 156, 13, 9, 26, 157, 40, 62, 106, -1},  // pitch offset, eye height, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
-    {3, 14, 15, 16, 158, 41, 80, 64, 103, -1, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
+    {3, 14, 15, 16, 158, 159, 41, 80, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 72, 73, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, dynamic resolution on / minimum, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, -1, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
@@ -3331,7 +3348,14 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 12: snprintf(name, ns, "First person key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyFp) ? "press a key..." : vkDisplay(g_keyFp).c_str()); break;
         case 13: snprintf(name, ns, "Both eyes every frame  [5]"); snprintf(val, vs, "%s", g_dualSetting ? "On" : "Off (alternate)"); break;
         case 14: snprintf(name, ns, "First person: eye height"); snprintf(val, vs, "%+.2f m", g_fpUp); break;
-        case 158: snprintf(name, ns, "Cockpit: seat forward / back"); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
+        case 158: snprintf(name, ns, "Cockpit seat: all vehicles"); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
+        case 159: {
+            const int v = seatVehicle();
+            snprintf(name, ns, "Cockpit seat: %s", v >= 0 ? kVehName[v] : "this vehicle");
+            if (v >= 0) snprintf(val, vs, "%+.0f cm", g_cabFwdVeh[v] * 100.0f);
+            else snprintf(val, vs, "%s", g_inVeh ? "Not recognised" : "Get in first");
+            break;
+        }
         case 15: snprintf(name, ns, "First person: eye forward"); snprintf(val, vs, "%+.2f m", g_fpFwd); break;
         case 19: snprintf(name, ns, "Recalibrate mouse sensitivity  [5]"); snprintf(val, vs, "%s", g_cplCal >= 0 ? "calibrating..." : (g_kY != 0.0f ? "calibrated" : "pending")); break;
         case 20: snprintf(name, ns, "Auto-recenter at start  [5]"); snprintf(val, vs, "%s", g_autoRecenter ? "On" : "Off"); break;
@@ -3543,6 +3567,11 @@ static void panelAdjust(int i, int d) {
         case 9: g_mirror = (g_mirror + 3 + d) % 3; break;
         case 14: g_fpUp = clampf(g_fpUp + 0.05f * d, -2.0f, 3.0f); break;
         case 158: g_cabFwd = clampf(std::round((g_cabFwd + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f); break;
+        case 159: {
+            const int v = seatVehicle();
+            if (v >= 0) g_cabFwdVeh[v] = clampf(std::round((g_cabFwdVeh[v] + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f);
+            break;
+        }
         case 15: g_fpFwd = clampf(g_fpFwd + 0.05f * d, -2.0f, 2.0f); break;
         case 16: g_fpPitch = clampf(g_fpPitch + 1.0f * d, -45.0f, 45.0f); break;
         case 13: g_dualSetting = !g_dualSetting; break;
@@ -5118,7 +5147,7 @@ static int cabVehicle();
 static void vehDetect() {
     const ULONGLONG now = GetTickCount64();
     static bool hudLogged = false;
-    if (!g_inVeh) { g_vehDet = -1; g_vehCand = -2; g_vehCandT = 0; g_vehEnterT = 0; hudLogged = false; return; }
+    if (!g_inVeh) { g_vehDet = -1; g_vehSure = false; g_vehCand = -2; g_vehCandT = 0; g_vehEnterT = 0; hudLogged = false; return; }
     if (!g_vehEnterT) g_vehEnterT = now;
     if (!hudLogged && now - g_vehEnterT > 2500) {  // full game: learn its HUD panel sizes (the demo's sizes do not show up there)
         hudLogged = true;
@@ -5136,6 +5165,8 @@ static void vehDetect() {
     }
     const int cabV = cabVehicle();
     if (cabV >= 0) {
+        if (!g_vehSure) g_panelDirty = true;
+        g_vehSure = true;
         if (g_vehDet != cabV) { g_vehDet = cabV; logf("vehicle detected: %s (cab parts)", kVehName[cabV]); g_panelDirty = true; }
         return;
     }
@@ -5171,6 +5202,7 @@ static void vehDetect() {
     if (cand != g_vehCand) { g_vehCand = cand; g_vehCandT = now; if (cand >= 0) { g_panelW = cw; g_panelH = ch; } return; }
     if (now - g_vehCandT < 1000) return;
     if (cand < 0 && (g_vehDet >= 0 || now - g_vehEnterT < 1500)) return;  // no panel only counts as the truck while still undecided
+    if (cand >= 0 && !g_vehSure) { g_vehSure = true; g_panelDirty = true; }
     if ((cand < 0 ? 0 : cand) != g_vehDet) {
         g_vehDet = cand < 0 ? 0 : cand;
         if (cand < 0) logf("vehicle detected: %s (no HUD panel)", kVehName[0]);
