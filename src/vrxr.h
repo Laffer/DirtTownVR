@@ -40,8 +40,6 @@ struct Overlay {
     Quad ui{};
     bool cursor = false;
     Quad cur{};
-    bool downscale = false; // v1.0.2: shrink an eye image rendered above 100 % to the 100 % size with the mod's filter
-    int scalePct = 100;     // render scale the eye images were made with
     bool exactFov = false;  // submit each eye with the FOV the runtime reported (asymmetric), not the symmetric frustum
     int eye2 = -1;  // optional second eye image submitted in the same call (both eyes rendered this frame)
     void *eye2Res = nullptr;

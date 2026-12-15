@@ -791,8 +791,6 @@ static bool copyToSwap(Swap &s, ID3D12Resource *src) {
     return release(s);
 }
 
-#include "vrdown.inc"
-
 // ---- mouse cursor image (64x64 straight-alpha RGBA, arrow tip at the top-left) ----
 static uint8_t g_curPix[64 * 64 * 4];
 static bool g_curMade = false;
@@ -1395,15 +1393,8 @@ void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dx
 
     auto copyEye = [&](int e, void *res, float tH, float tV) {
         if (!(g_shouldRender && g_viewsValid && (e == 0 || e == 1) && res)) return;
-        // v1.0.2: the mod's downscale to the 100 % size when rendered above it; else the plain copy
-        uint32_t dw = w, dh = h;
-        if (ov.downscale && ov.scalePct > 100) {
-            dw = (uint32_t)std::lround(w * 100.0 / ov.scalePct);
-            dh = (uint32_t)std::lround(h * 100.0 / ov.scalePct);
-        }
-        if (((dw != w || dh != h) && g_dnState >= 0 && dnToSwap(e, g_swap[e], (ID3D12Resource *)res, dxgiFormat, w, h, dw, dh)) ||
-            (ensureSwapchain(g_swap[e], e ? "eye 1" : "eye 0", w, h, dxgiFormat, false) &&
-             copyToSwap(g_swap[e], (ID3D12Resource *)res))) {
+        if (ensureSwapchain(g_swap[e], e ? "eye 1" : "eye 0", w, h, dxgiFormat, false) &&
+            copyToSwap(g_swap[e], (ID3D12Resource *)res)) {
             Swap &s = g_swap[e];
             s.pose.orientation = {g_eye[e].q[0], g_eye[e].q[1], g_eye[e].q[2], g_eye[e].q[3]};
             s.pose.position = {g_eye[e].p[0], g_eye[e].p[1], g_eye[e].p[2]};

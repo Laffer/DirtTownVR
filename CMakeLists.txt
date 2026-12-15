@@ -32,7 +32,14 @@ FetchContent_Declare(OpenVR
   GIT_SHALLOW    TRUE
   SOURCE_SUBDIR  _no_cmake_here)  # only the headers / import lib / dll are used, not its CMake project
 
-FetchContent_MakeAvailable(SDL3 OpenXR OpenVR)
+# MinHook (BSD 2-clause): hooks the game's renderer (src/gamecam, v1.0.14). Built here from its sources, not its CMake project.
+FetchContent_Declare(MinHook
+  GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
+  GIT_TAG        v1.3.4
+  GIT_SHALLOW    TRUE
+  SOURCE_SUBDIR  _no_cmake_here)
+
+FetchContent_MakeAvailable(SDL3 OpenXR OpenVR MinHook)
 
 # Expose the raw D3D12 device / queue / texture resource from SDL3_real.dll (idempotent source patch).
 set(SDL3_SRC "${sdl3_SOURCE_DIR}")
@@ -114,13 +121,35 @@ set_target_properties(SDL3-shared PROPERTIES OUTPUT_NAME "SDL3_real")
 # Release layout: only "DirtTown vr launcher.exe" and CHANGELOG.md in the root folder; vrprobe.dll, SDL3_real.dll, openvr_api.dll and simhub\ go into mod\
 set_target_properties(SDL3-shared PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>/mod")
 
+# v1.0.14 camera hook (src/gamecam, by Patrick Veilleux): detour_thunks.asm needs MASM (ml64, part of Visual Studio)
+enable_language(ASM_MASM)
+add_library(minhook STATIC
+  "${minhook_SOURCE_DIR}/src/buffer.c" "${minhook_SOURCE_DIR}/src/hook.c"
+  "${minhook_SOURCE_DIR}/src/trampoline.c" "${minhook_SOURCE_DIR}/src/hde/hde64.c")
+target_include_directories(minhook PUBLIC "${minhook_SOURCE_DIR}/include")
+add_library(dtvr_gamecam STATIC
+  "${VR_SRC_DIR}/gamecam/gamecam.cpp" "${VR_SRC_DIR}/gamecam/call_chain.cpp" "${VR_SRC_DIR}/gamecam/detours.cpp"
+  "${VR_SRC_DIR}/gamecam/camera_swap.cpp" "${VR_SRC_DIR}/gamecam/detour_thunks.asm")
+target_include_directories(dtvr_gamecam PUBLIC "${VR_SRC_DIR}/gamecam")
+target_link_libraries(dtvr_gamecam PRIVATE minhook)
+# v1.0.18: the game's machine data as it loads (src/gamedata, by Patrick Veilleux): driver seats are held still
+add_library(dtvr_gamedata STATIC "${VR_SRC_DIR}/gamedata/seat_travel.cpp")
+target_include_directories(dtvr_gamedata PUBLIC "${VR_SRC_DIR}/gamedata")
+target_link_libraries(dtvr_gamedata PRIVATE minhook)
+set_target_properties(dtvr_gamecam dtvr_gamedata minhook PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+# its tests: cmake --build build --config Release --target gamecam_tests, then build\tests\Release\gamecam_tests.exe
+add_executable(gamecam_tests EXCLUDE_FROM_ALL tests/test_main.cpp tests/gamecam_test.cpp tests/gamecam_hook_test.cpp tests/gamedata_test.cpp)
+target_include_directories(gamecam_tests PRIVATE "${VR_SRC_DIR}")
+target_link_libraries(gamecam_tests PRIVATE dtvr_gamecam minhook)
+set_target_properties(gamecam_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+
 add_library(vrprobe SHARED "${VR_SRC_DIR}/vrprobe.cpp" "${VR_SRC_DIR}/vrxr.cpp" "${VR_SRC_DIR}/music.cpp")
 target_include_directories(vrprobe PRIVATE
   ${sdl3_SOURCE_DIR}/include
   ${sdl3_SOURCE_DIR}/src
   ${sdl3_SOURCE_DIR}/src/dynapi)
 target_include_directories(vrprobe PRIVATE ${openvr_SOURCE_DIR}/headers)
-target_link_libraries(vrprobe PRIVATE openxr_loader gdiplus ws2_32 pdh "${openvr_SOURCE_DIR}/lib/win64/openvr_api.lib")
+target_link_libraries(vrprobe PRIVATE dtvr_gamecam dtvr_gamedata openxr_loader gdiplus ws2_32 pdh "${openvr_SOURCE_DIR}/lib/win64/openvr_api.lib")
 # v0.9.99 music player: Media Foundation (decoding), XAudio2 (output), WinHTTP (radio), property store (tags)
 target_link_libraries(vrprobe PRIVATE mfplat mfreadwrite mfuuid xaudio2 winhttp propsys ole32 shell32 shlwapi)
 if(MSVC)
@@ -135,6 +164,9 @@ set_target_properties(vrprobe PROPERTIES PREFIX "" RUNTIME_OUTPUT_DIRECTORY "${C
 add_dependencies(vrprobe SDL3-shared)
 add_custom_command(TARGET vrprobe POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy "${openvr_SOURCE_DIR}/bin/win64/openvr_api.dll" $<TARGET_FILE_DIR:vrprobe>)
+# MinHook's licence goes with the binary it is linked into
+add_custom_command(TARGET vrprobe POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy "${minhook_SOURCE_DIR}/LICENSE.txt" "$<TARGET_FILE_DIR:vrprobe>/MinHook-LICENSE.txt")
 # SimHub definition + icon, next to vrprobe.dll (the shim registers simhub/Dirt Town.simdef with SimHub at game start)
 add_custom_command(TARGET vrprobe POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/simhub" "$<TARGET_FILE_DIR:vrprobe>/simhub")

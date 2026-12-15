@@ -17,7 +17,7 @@
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v1.0.7"
+#define LAUNCHER_VERSION L"v1.0.18"
 // v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same mod files,
 // started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback and the effects
 // (the game reloads vrprobe.ini while it runs).
@@ -54,7 +54,7 @@ static bool g_ffbOn = false;        // vrprobe.ini ffb_on: force feedback straig
 static int g_ffbStr = 70;           // vrprobe.ini ffb_strength_pct (wheel)
 static int g_ffbStr2 = 70;          // vrprobe.ini ffb_stick_strength_pct (joystick)
 static std::wstring g_ffbWheel, g_ffbStick;  // vrprobe.ini ffb_wheel / ffb_stick: "" auto, "none", or a device name
-static bool g_mouseLock = false;    // vrprobe.ini cockpit_mouse_lock: mouse look blocked in the cockpit from the start
+static bool g_mouseLock = true;     // vrprobe.ini cockpit_mouse_lock: mouse look blocked in the cockpit from the start
 static std::wstring g_musFolder;    // vrprobe.ini music_folder (v0.9.99 music player); empty = the Windows Music folder
 static bool g_diagOff = false;    // vrprobe.ini diagnostics=0: no CSV traces or periodic frame reports (the log stays)
 static bool g_matchFov = false;     // vrprobe.ini match_headset_fov: render with the headset's own projection (for double vision)
@@ -341,7 +341,8 @@ static void refresh() {
     {
         const std::wstring ini = (g_modDir.empty() ? g_pkgDir : g_modDir) + L"vrprobe.ini";
         g_ffbOn = GetPrivateProfileIntW(L"vr", L"ffb_on", 0, ini.c_str()) != 0;
-        g_mouseLock = GetPrivateProfileIntW(L"vr", L"cockpit_mouse_lock", 0, ini.c_str()) != 0;
+        g_mouseLock = GetPrivateProfileIntW(L"vr", L"cockpit_mouse_lock", 1, ini.c_str()) != 0 ||
+                      GetPrivateProfileIntW(L"vr", L"settings_rev", 0, ini.c_str()) < 95;  // v1.0.18 turns it on once at the next start
         { wchar_t mf[1024] = L""; GetPrivateProfileStringW(L"vr", L"music_folder", L"", mf, 1024, ini.c_str()); g_musFolder = mf; }
         g_ffbStr = GetPrivateProfileIntW(L"vr", L"ffb_strength_pct", 70, ini.c_str());
         g_ffbStr2 = GetPrivateProfileIntW(L"vr", L"ffb_stick_strength_pct", g_ffbStr * GetPrivateProfileIntW(L"vr", L"ffb_stick_pct", 100, ini.c_str()) / 100, ini.c_str());

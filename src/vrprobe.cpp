@@ -34,6 +34,8 @@
 
 #include "vrxr.h"
 #include "music.h"
+#include "gamecam/gamecam.h"
+#include "gamedata/gamedata.h"
 #include <shlobj.h>
 
 #include <cmath>
@@ -69,7 +71,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.7"
+#define VR_VERSION "v1.0.18"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -371,7 +373,8 @@ static bool g_panelOpen = false;
 // v0.8.14/15 settings
 static float g_holdS = 2.0f;                              // hold time for the gamepad gestures (menu / recenter)
 // ---- fixed foveated rendering (variable rate shading) ----
-static bool g_downscale = true;    // v1.0.2: the mod shrinks eye images rendered above 100 % (instead of the runtime), ini aa_downscale
+static bool g_seatStill = true;    // v1.0.18: driver seats do not bounce the cockpit view (src/gamedata), ini seat_still, read at the start
+static bool g_camHook = true;      // v1.0.14: the game's renderer gets the headset's camera (src/gamecam), ini camera_hook
 static bool g_matchFov = false;   // render each eye with the headset's own asymmetric frustum and submit exactly that FOV
 static bool g_dumpReq = false, g_dumpKeyState = false;   // Shift + the key left of 1: save the eye images and the eye / frustum numbers
 static int g_fovMode = 0;                                  // 0 off, 1 fixed, 2 tracked (follows your eyes, fixed when there is no gaze data)
@@ -595,7 +598,7 @@ static bool g_ffbTp = true;                        // force feedback in third pe
 static int g_ffbDbgMode = 0;                       // force feedback debug overlay: 0 off, 1 wheel, 2 joystick, 3 both
 struct FfbDbg { bool on, live, test, tp; char name[48]; float spring, damper, x, y, rumble, hz, slope, load, jolt, tool, grind, thud, dump, entries; };
 static FfbDbg g_ffbDbg[2];                         // written by the FFB thread, drawn by the overlay
-static bool g_cockpitMouseLock = false;            // ini cockpit_mouse_lock: mouse look blocked in the cockpit from the start (the mouse block, kept on)
+static bool g_cockpitMouseLock = true;             // ini cockpit_mouse_lock: mouse look blocked in the cockpit from the start (the mouse block, kept on)
 static const char *kFxKey[FX_N] = {"ffb_fx_centring_pct", "ffb_fx_damper_pct", "ffb_fx_slope_pct", "ffb_fx_load_pct", "ffb_fx_jolts_pct", "ffb_fx_rumble_pct",
                                    "ffb_fx_tool_stiffness_pct", "ffb_fx_tool_grind_pct", "ffb_fx_tool_thud_pct", "ffb_fx_bucket_empty_pct"};
 static const char *kFxName[FX_N] = {"Centring spring", "Damper", "Slope pull", "Sideways / braking load", "Jolts (bumps, hits)", "Rumble (engine, road, tracks)",
@@ -617,7 +620,6 @@ static const char *kVehName[kVehN] = {"Truck", "Loaders", "Hauler", "Dozer", "Ex
 static int g_vehSel = 0;                                     // 0 = auto (HUD panel), 1..4 = the vehicle chosen by hand
 static bool g_tpTrack = false;                               // SimHub motion in third person from the camera orbit pivot (experimental)
 static float g_liveSpeed = 0.0f, g_livePitch = 0.0f, g_liveRoll = 0.0f;   // what is being sent to SimHub (for the panel)
-static bool g_excavSeen = false;  // this vehicle swings its whole cab against its tracks: an excavator
 static int vehEffective();
 static int g_vehDet = -1;                                    // vehicle detected from the HUD panel (0..3), -1 = not decided yet
 static int g_vehCand = -2;                                   // candidate seen in the recent frames (-1 = no panel)
@@ -892,10 +894,11 @@ static void saveSettings() {
         iniPutI("couple_axes", g_cplAxes);
         iniPutI("cab_pos_pct", g_posLock);
         iniPutI("cab_rot_lock", g_rotLock ? 1 : 0);
-        iniPutI("settings_rev", 94);
+        iniPutI("settings_rev", 95);
         iniPutF("gesture_hold_s", g_holdS);
         iniPutI("render_scale_pct", g_renderScale);
-        iniPutI("aa_downscale", g_downscale ? 1 : 0);
+        iniPutI("seat_still", g_seatStill ? 1 : 0);
+        iniPutI("camera_hook", g_camHook ? 1 : 0);
     }
     iniPutI("match_headset_fov", g_matchFov ? 1 : 0);
     iniPutI("fov_mode", g_fovMode);
@@ -1052,7 +1055,8 @@ static void loadSettings() {
     }
     g_fpUp = clampf(iniF("fp_head_m", 1.8f), -2.0f, 3.0f);
     loadSimFfb();
-    g_cockpitMouseLock = iniF("cockpit_mouse_lock", 0.0f) != 0.0f;
+    g_cockpitMouseLock = iniF("cockpit_mouse_lock", 1.0f) != 0.0f;
+    if (iniF("settings_rev", 0.0f) < 95.0f) g_cockpitMouseLock = true;  // v1.0.18: cockpit mouse lock on by default (one-time)
     if (g_cockpitMouseLock) g_mouseBlock = true;
     g_dynOn = iniF("dyn_res", 0.0f) != 0.0f;
     g_diagJoy = iniF("diag_joy", 1.0f) != 0.0f;
@@ -1089,7 +1093,8 @@ static void loadSettings() {
     g_renderScale = (g_renderScale / 5) * 5;
     g_scaleApplied = g_renderScale;
     g_matchFov = iniF("match_headset_fov", 0.0f) > 0.5f;
-    g_downscale = iniF("aa_downscale", 1.0f) > 0.5f;
+    g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
+    g_seatStill = iniF("seat_still", 1.0f) > 0.5f;
     g_fovMode = (int)clampf(iniF("fov_mode", 0.0f), 0.0f, 2.0f);
     g_fovInner = (int)clampf(iniF("fov_inner_pct", 40.0f), 10.0f, 95.0f);
     g_fovOuter = (int)clampf(iniF("fov_outer_pct", 75.0f), (float)g_fovInner + 5.0f, 150.0f);
@@ -2002,10 +2007,56 @@ static void waterBlock(const float *src, size_t nfl, int eye, float *out) {
     }
 }
 static void fragCamStore(int eye, const float *f, Uint32 len) { g_fragCam[eye & 1].assign(f, f + len / 4); }
+// v1.0.14 camera hook (src/gamecam, ported from Patrick Veilleux's fork). followGameCamera: this frame's game camera before the
+// mod changes the block, and the eyes as rendered in the last frame, from which it aims the renderer's next camera. Nothing in
+// the game is touched until the option has been on once.
+static void followGameCamera(const float *f) {
+    static bool used = false;
+    if (!g_camHook && !used) return;
+    used = true;
+    gamecam::Observed seen = gamecam::observe(f);
+    seen.frame = g_frame;
+    seen.inVehicle = g_inVeh;
+    seen.cameraMode = g_cplMode;
+    gamecam::EyeViews eyes;
+    eyes.valid = true;
+    for (int e = 0; e < 2; e++) {
+        memcpy(eyes.view[e], g_vwVe[e], sizeof eyes.view[e]);
+        eyes.tanH[e] = g_xe[e].tanH;
+        eyes.tanV[e] = g_xe[e].tanV;
+        eyes.valid = eyes.valid && g_vwFrame[e] != ~0ull && g_frame - g_vwFrame[e] <= 2;
+    }
+    gamecam::onCameraBlock(seen, eyes, g_camHook && g_xrOk && !g_flat && !g_flatOnly);
+}
+// With the hook on, the block shows where the headset looks. The view below is built on the game's own direction (which the mouse
+// and stick turn), so put that back. The view-projection f[0..15] stays: the per-draw blocks were built with it.
+static void restoreGameRotation(float *f) {
+    const gamecam::Observed seen = gamecam::observe(f);
+    float V[gamecam::kMatrixFloats];
+    if (!gamecam::gameRotation(seen, V)) return;
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) f[48 + 4 * j + i] = V[i * 3 + j];
+}
+
+// v1.0.18 (from Patrick Veilleux's fork): the camera mode from the game's near plane: f[27] is 1 / near, 3.33 on foot and in the
+// chase camera, 20 in the cockpit. In the cockpit the game takes the chase camera's near plane for moments (the stick's camera
+// recenter, hard bumps); the cab lock let go and the view snapped to the game's bouncing seat camera. While the cab lock still
+// sees its reference part within reach, the camera is in the cab; a real switch to the chase camera puts it metres away.
+static int cameraMode(const float *f) {
+    const int byNear = f[27] < 6.0f ? 0 : (f[27] < 15.0f ? 1 : 2);
+    if (byNear == 2 || g_cplMode != 2 || !g_inVeh || !g_lockUse) return byNear;
+    const float *t = g_refPrev.t;  // camera-relative, 0.7 to 1.5 m from the eye in the cab
+    if (!(t[0] * t[0] + t[1] * t[1] + t[2] * t[2] < 2.5f * 2.5f)) return byNear;
+    static unsigned n = 0;
+    if (n++ < 20) logf("cab lock: the game took the chase camera's near plane in the cab (frame %llu); cockpit mode kept", (unsigned long long)g_frame);
+    return 2;
+}
 static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
     if (!isCameraBlock(f)) return false;
+    if (eye == 0) followGameCamera(f);
+    restoreGameRotation(f);
     const XrEyeData &xe = g_xe[eye];
-    g_obsF5 = f[5]; g_obsF0 = f[0]; g_obsStamp = g_frame;  // what FOV the game itself used this frame
+    g_obsF5 = std::sqrt(f[1] * f[1] + f[5] * f[5] + f[9] * f[9]); g_obsF0 = std::sqrt(f[0] * f[0] + f[4] * f[4] + f[8] * f[8]); g_obsStamp = g_frame;  // the FOV the game rendered with this frame (f[0..15] is the view-projection: the row lengths are the projection scale)
     if (eye == 0) {  // diagnostics: every camera block of the frame (the trace shows whether they all agree)
         if (g_blkFrame != g_frame) { g_blkFrame = g_frame; memcpy(g_blkPrev, g_blkRec, sizeof g_blkRec); g_blkNPrev = g_cbN; g_cbN = 0; }
         if (g_cbN < 6) {
@@ -2100,7 +2151,7 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
         for (int i = 0; i < 3; i++)
             for (int j = 0; j < 3; j++) g_cplVg[i * 3 + j] = Vg[i][j];
         g_cplNew = true;
-        g_cplMode = f[27] < 6.0f ? 0 : (f[27] < 15.0f ? 1 : 2);
+        g_cplMode = cameraMode(f);
         g_camF27 = f[27];
         g_camF5 = f[5];
     }
@@ -2513,7 +2564,6 @@ struct PartBuf {
     std::vector<float> pc, rate; std::vector<int> nS; size_t nRows = 0;
 };
 static float g_partThr = 0.0035f;  // eye-point rate (m per frame) under which a part row counts as cab
-static int g_excavN = 0;          // frames in a row with the upper body swung far round against the tracks
 // v0.9.95: the game makes new row buffers as you drive around the map (8 by frame ~9100 in a 90 Hz test). Only the first 8 were
 // ever tracked, so from then on the cab's rows were not read: no exact cab pose for this frame ("0 of 0 parts used now") and the
 // view fell back to the step prediction, which turns unevenly. A new buffer now takes the slot unused for longest (over 2 s).
@@ -2583,8 +2633,7 @@ static void partFeed(PartBuf &pb) {  // once per frame and buffer, at its first 
     // round with the cab, so the view drifted. In a vehicle only rows the camera stays put in (the eye point in the row's own
     // frame) are fed: tracks under a swinging cab, a loader's other half, wheels, booms and buckets move against the eye.
     if (pb.nRows != n) { pb.nRows = n; pb.pc.assign(n * 3, 0.0f); pb.rate.assign(n, 0.05f); pb.nS.assign(n, 0); }
-    int nNear = 0, nSteady = 0, nSwung = 0;
-    float stYaw = 0.0f; bool haveSt = false;
+    int nNear = 0, nSteady = 0;
     static unsigned char skip[4096];
     for (size_t i = 0; i < n && i < 4096; i++) {
         skip[i] = 1;
@@ -2630,25 +2679,9 @@ static void partFeed(PartBuf &pb) {  // once per frame and buffer, at its first 
         const bool steady = pb.nS[i] >= 5 && pb.rate[i] < thr;
         if (steady) nSteady++;
         if (!g_inVeh || steady) skip[i] = 0;
-        // swing check: rows that stand upright (tracks, not spinning wheels) against the steady rows' heading
-        const float ux = r[1], uy = r[5], uz = r[9], ul = std::sqrt(ux * ux + uy * uy + uz * uz);
-        if (ul > 1e-4f && std::fabs(uy) / ul > 0.95f) {
-            const float yaw = std::atan2(r[8], r[0]);
-            if (steady && !haveSt) { stYaw = yaw; haveSt = true; }
-            else if (!steady && pb.nS[i] >= 5 && pb.rate[i] > std::fmax(0.006f, 2.0f * thr) && haveSt) {
-                float dy = yaw - stYaw;
-                while (dy > 3.14159265f) dy -= 6.2831853f;
-                while (dy < -3.14159265f) dy += 6.2831853f;
-                if (std::fabs(dy) > 1.05f) nSwung++;
-            }
-        }
     }
     // No steady row at all is more likely the rows being reordered than the whole machine moving against the eye: feed them all.
     const bool allSkip = g_inVeh && nNear > 0 && nSteady == 0;
-    if (g_inVeh) {
-        g_excavN = nSwung >= 3 ? g_excavN + 1 : 0;
-        if (g_excavN == 45 && !g_excavSeen) { g_excavSeen = true; logf("vehicle: the cab swings round on its tracks (%d upright parts turned more than 60 deg against it): excavator", nSwung); }
-    }
     static int loggedF = 0;
     if (g_inVeh && loggedF < 24 && (g_frame % 450) == 0 && nNear > 0) {
         loggedF++;
@@ -3192,7 +3225,7 @@ static int g_panelScroll[NTAB] = {};  // first row shown, per tab
 static int g_panelVis = 99;        // rows that fit on the current tab (set when the panel is drawn)
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
-    {1, 101, 2, 4, 13, 9, 26, 40, 154, 62, 106, -1},  // pitch offset, eye height, world scale, both eyes, mirror, loading screen, render scale, downscale, headset projection
+    {1, 101, 2, 4, 156, 13, 9, 26, 40, 62, 106, -1},  // pitch offset, eye height, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
     {3, 14, 15, 16, 41, 80, 64, 103, -1, -1, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 72, 73, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, dynamic resolution on / minimum, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, -1, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
@@ -3346,7 +3379,12 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             else snprintf(val, vs, "%.1f s", g_bind[a].hold);
             break;
         }
-        case 154: snprintf(name, ns, "Downscale above 100 %% render scale"); snprintf(val, vs, "%s", g_downscale ? (g_scaleApplied > 100 ? "Mod (sharp)" : "Mod (not needed now)") : "Headset runtime"); break;
+        case 156: {
+            static const char *const st[4] = {"On (starting)", "On (looking for the renderer)", "On", "On (not found, see log)"};
+            snprintf(name, ns, "Camera Hook (Patrix)  [5]");
+            snprintf(val, vs, "%s", g_camHook ? st[gamecam::status() & 3] : "Off");
+            break;
+        }
         case 62: snprintf(name, ns, "Match headset projection  [5]"); snprintf(val, vs, "%s", g_matchFov ? "On" : "Off (symmetric)"); break;
         case 54: snprintf(name, ns, "Foveated rendering  [5]"); snprintf(val, vs, "%s", g_fovMode == 0 ? "Off" : (g_fovMode == 1 ? "Fixed" : "Tracked (eyes)")); break;
         case 55: snprintf(name, ns, "Sharp zone"); snprintf(val, vs, "%d %%", g_fovInner); break;
@@ -3426,7 +3464,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 42: snprintf(name, ns, "View switch smoothing"); snprintf(val, vs, "%.1f s", g_simRampS); break;
         case 24: snprintf(name, ns, "Motion smoothing"); snprintf(val, vs, "%.0f ms", g_simSmoothMs); break;
         case 25: snprintf(name, ns, "Status"); snprintf(val, vs, "%s", g_simStatus == 0 ? "Disabled" : (g_simStatus == 1 ? "Idle, not in a vehicle" : "Sending motion")); break;
-        case 17: snprintf(name, ns, "Head-coupled camera (culling)  [5]"); snprintf(val, vs, "%s", g_couple ? "On" : "Off"); break;
+        case 17: snprintf(name, ns, "Head-coupled camera (culling)  [5]"); snprintf(val, vs, "%s", g_couple ? (gamecam::directControl() ? "On (not needed: camera hook)" : "On") : "Off"); break;
         default: snprintf(name, ns, "First person: pitch"); snprintf(val, vs, "%+.0f deg", g_fpPitch); break;
     }
 }
@@ -3535,7 +3573,7 @@ static void panelAdjust(int i, int d) {
         case 131: g_musAutoplay = !g_musAutoplay; break;
         case 40: g_renderScale = (int)clampf((float)(g_renderScale + 5 * d), 50.0f, 150.0f); break;
         case 62: g_matchFov = !g_matchFov; break;
-        case 154: g_downscale = !g_downscale; break;
+        case 156: g_camHook = !g_camHook; break;
         case 70: g_vigMode = (g_vigMode + 3 + d) % 3; break;
         case 79: g_msSmoothMs = (int)clampf((float)(g_msSmoothMs + 5 * d), 0.0f, 100.0f); break;
         case 71: g_vigPct = (int)clampf((float)(g_vigPct + 10 * d), 10.0f, 300.0f); break;
@@ -3612,7 +3650,7 @@ static void panelAction(int i) {
     else if (i == 54) g_fovMode = (g_fovMode + 1) % 3;
     else if (i == 63) g_fovDebug = 1 - g_fovDebug;
     else if (i == 62) g_matchFov = !g_matchFov;
-    else if (i == 154) g_downscale = !g_downscale;
+    else if (i == 156) g_camHook = !g_camHook;
     else if (i == 26) { g_loadScr = !g_loadScr; vrxr::setLoadingEnabled(g_loadScr || g_flat); }
     g_panelDirty = true;
 }
@@ -5007,12 +5045,15 @@ static bool cursorWanted(const POINT &pt) {
 // ---------------------------------------------------------------------------
 // Frame boundary
 // ---------------------------------------------------------------------------
+static int cabVehicle();
+// v1.0.15: the layout of the cab's own parts decides (cabVehicle); the HUD panel is the fallback. The game update of 14 Dec 2026
+// (build 27366926) changed the panel sizes, and they depend on the game's HUD settings too.
 // Vehicle from the HUD panel in the bottom-left corner (sizes at 3840 x 2160, scaled to the render size): dozer 627x167,
 // loaders 400x167, hauler 385x133, excavator 374x165 (full game), no panel = truck. The result must hold for about a second.
 static void vehDetect() {
     const ULONGLONG now = GetTickCount64();
     static bool hudLogged = false;
-    if (!g_inVeh) { g_vehDet = -1; g_vehCand = -2; g_vehCandT = 0; g_vehEnterT = 0; g_excavSeen = false; g_excavN = 0; hudLogged = false; return; }
+    if (!g_inVeh) { g_vehDet = -1; g_vehCand = -2; g_vehCandT = 0; g_vehEnterT = 0; hudLogged = false; return; }
     if (!g_vehEnterT) g_vehEnterT = now;
     if (!hudLogged && now - g_vehEnterT > 2500) {  // full game: learn its HUD panel sizes (the demo's sizes do not show up there)
         hudLogged = true;
@@ -5028,16 +5069,17 @@ static void vehDetect() {
         b[o] = 0;
         logf("vehicle: HUD rects this frame (%d draws, render %dx%d):%s", g_hudN, (int)g_swapW, (int)g_swapH, o ? b : " none");
     }
-    // The swing check (cab turning on its tracks) only decides when no panel is recognised: it also fired on the dozer.
-    if (g_excavSeen && g_vehCand == -1 && now - g_vehEnterT > 1500) {
-        if (g_vehDet != 4) { g_vehDet = 4; logf("vehicle detected: %s (cab swings on its tracks)", kVehName[4]); g_panelDirty = true; }
+    const int cabV = cabVehicle();
+    if (cabV >= 0) {
+        if (g_vehDet != cabV) { g_vehDet = cabV; logf("vehicle detected: %s (cab parts)", kVehName[cabV]); g_panelDirty = true; }
         return;
     }
     if (g_hudN <= 0 || g_swapH == 0) return;
     // Bottom-left HUD panel size at 3840 x 2160 -> vehicle. Demo: dozer 627x167, loaders 400x167, hauler 385x133. Full game
     // (v0.9.61 drive-through): excavator 374x165, large loader 371x165, hauler 277x141, dozer 456x117, truck 281x75. The loader
     // and excavator differ by 3 px, so the closest size wins, not the first within the tolerance.
-    static const int sz[][3] = {{627, 167, 3}, {400, 167, 1}, {385, 133, 2}, {374, 165, 4}, {371, 165, 1}, {277, 141, 2}, {456, 117, 3}, {281, 75, 0}};
+    static const int sz[][3] = {{627, 167, 3}, {400, 167, 1}, {385, 133, 2}, {374, 165, 4}, {371, 165, 1}, {277, 141, 2}, {456, 117, 3}, {281, 75, 0},
+                               {227, 196, 2}, {273, 196, 1}, {273, 136, 3}, {219, 114, 0}, {277, 196, 4}};  // game build 27366926 (v1.0.17: all five)
     const int nSz = (int)(sizeof sz / sizeof sz[0]);
     const double sc = (double)g_swapH / 2160.0;
     const int tol = (int)std::fmax(2.0, 6.0 * sc + 0.5);
@@ -6034,8 +6076,9 @@ static void coupleStep() {
     }
     // Head coupling only where the game camera is rigidly tied to what the player looks from: first person and the vehicle / cab cameras.
     // The on-foot chase camera orbits the character, so injected rotation would slide the view there.
-    const bool allowed = true;  // first person, cab, vehicle chase and on-foot third person (the camera swing is compensated in patchCameraBlockXR)
-    const bool want = (g_couple && allowed) || g_fpAct || g_cplRecal;
+    // v1.0.14: with the camera hook on, nothing is injected, and a turn injected before is wound back.
+    const bool allowed = !gamecam::directControl();  // first person, cab, vehicle chase and on-foot third person (the camera swing is compensated in patchCameraBlockXR)
+    const bool want = allowed && (g_couple || g_fpAct || g_cplRecal);
     if (g_couple && g_cplCal < 0 && g_kY != 0.0f) {
         g_cplObsSum[0] += dobs[0] - curK(0) * real[0];
         g_cplObsSum[1] += dobs[1] - curK(1) * real[1];
@@ -6099,6 +6142,10 @@ static void coupleStep() {
         return;
     }
     if (g_kY == 0.0f || g_kP == 0.0f) return;
+    if (!allowed && std::fabs(g_cplI[0]) < 0.003f && std::fabs(g_cplI[1]) < 0.003f) {  // camera hook: nothing to inject, the trace still records the game camera and the cab lock
+        const float none[2] = {0, 0};
+        coupleTrace(headYaw, headPitch, none, none, g_cplI, dobs, real);
+    }
     if (!want && std::fabs(g_cplI[0]) < 0.003f && std::fabs(g_cplI[1]) < 0.003f) { g_cplI[0] = g_cplI[1] = 0; g_fpOver = 0.0f; return; }
     if (!g_fpAct) g_fpOver = 0.0f;
 
@@ -6400,6 +6447,47 @@ static int musAlign(const std::vector<float> &sv, const std::vector<float> &cu, 
     }
     return best;
 }
+// v1.0.15: which vehicle this is, from the layout of its cab parts (positions in the cab's axes from the game camera, as in
+// musCabPoints). The five known ones were checked against the
+// machines in the game's own log (v1.0.17). An unknown cab is
+// logged once per entry so it can be added here. Called once per frame with the lock held; -1 = not known (yet).
+static int cabVehicle() {
+    static const float loader[] = {-0.321f, -0.103f, 0.688f, -0.389f, -0.671f, 0.131f, -0.446f, -0.674f, 0.156f, -0.365f, -0.627f, 0.452f, -0.503f, -0.677f, 0.180f, -0.321f, -0.596f, 0.771f, -0.021f, -1.104f, 0.021f, 0.129f, -1.074f, 0.701f, -0.231f, -1.074f, 0.701f, -0.021f, -1.748f, -0.522f};
+    static const float hauler[] = {0.000f, -0.400f, 0.615f, 0.000f, -0.438f, 0.590f, 0.000f, -0.363f, 0.640f, -0.115f, -0.409f, 0.609f, 0.115f, -0.409f, 0.609f, -0.363f, -0.542f, 0.446f, -0.530f, -0.609f, 0.039f, -0.130f, -0.445f, 0.875f, 0.000f, -1.189f, 0.069f, -0.070f, -1.154f, 0.499f, 0.170f, -1.154f, 0.499f, -0.210f, -1.154f, 0.499f};
+    static const float dozer[] = {0.266f, -0.361f, -0.531f, 0.066f, -0.001f, -0.898f, 0.946f, -0.001f, 0.306f, -0.293f, -0.726f, -0.629f, 0.066f, -0.001f, -1.139f, 1.095f, -0.261f, -0.347f, 0.126f, 0.359f, -1.139f, 0.126f, -0.361f, -1.139f, 0.906f, -0.201f, -0.839f, 0.866f, -0.001f, -1.139f, 1.066f, -0.001f, -1.139f, 1.166f, 0.649f, -1.359f, 1.166f, -0.651f, -1.359f};
+    static const float truck[] = {-0.002f, -0.364f, 0.401f, -0.002f, -0.411f, 0.490f, -0.422f, 0.121f, 0.581f, 0.093f, -0.374f, 0.686f, 0.088f, -0.178f, 0.876f, 0.018f, -0.504f, 0.831f, -0.482f, -0.166f, 0.891f, -0.132f, -0.904f, 0.721f, -0.422f, -1.834f, -0.369f};
+    static const float excavator[] = {-0.352f, -0.395f, 0.317f, -0.354f, -0.567f, 0.305f, 0.453f, -0.645f, 0.340f, 0.006f, -0.933f, 0.075f, 0.042f, 0.419f, 0.853f, 0.092f, 0.419f, 0.853f, 0.402f, -0.162f, 0.906f, -0.062f, -1.100f, 0.650f, 0.074f, -1.100f, 0.650f, -0.902f, -1.497f, -0.343f};
+    static const struct { int veh; const char *name; const float *p; int n; } known[] = {
+        {1, "large loader", loader, 10}, {2, "hauler", hauler, 12}, {3, "dozer", dozer, 13}, {0, "truck", truck, 9}, {4, "excavator", excavator, 10}};
+    static ULONGLONG enter = 0, next = 0;
+    static int found = -1;
+    static bool logged = false;
+    const ULONGLONG now = GetTickCount64();
+    if (enter != g_vehEnterT) { enter = g_vehEnterT; next = 0; found = -1; logged = false; }
+    if (found >= 0 || now < next) return found;
+    if (g_cplMode != 2 || !musCabOk()) return -1;
+    next = now + 500;
+    float R[9], G[3];
+    musCab(R, G);
+    std::vector<float> cur;
+    musCabPoints(R, cur);
+    int bestN = 0;
+    const char *name = "";
+    for (const auto &k : known) {
+        float T[3];
+        const int n = musAlign(std::vector<float>(k.p, k.p + k.n * 3), cur, T);
+        if (n >= (std::max)(5, k.n * 6 / 10) && n > bestN) { bestN = n; found = k.veh; name = k.name; }
+    }
+    if (found >= 0) logf("vehicle: cab parts match the %s (%d parts)", name, bestN);
+    else if (!logged && now - g_vehEnterT > 6000 && cur.size() >= 18) {
+        logged = true;
+        char b[900];
+        int o = 0;
+        for (size_t i = 0; i + 2 < cur.size() && i < 48 && o < 840; i += 3) o += snprintf(b + o, sizeof b - o, "%.3f,%.3f,%.3f;", cur[i], cur[i + 1], cur[i + 2]);
+        logf("vehicle: unknown cab, %zu parts: %s", cur.size() / 3, b);
+    }
+    return found;
+}
 // v0.10.1: the cab parts (the game's part rows: stretched boxes with a colour) nearest the placed spot, for finding the vehicles'
 // own radios: offset from the spot and the box axes in the cab's axes (x y z, metres; axis length = box size), and the row's
 // other 12 values (colour and material data).
@@ -6570,8 +6658,6 @@ static void xrFrameEnd(int renderedEye) {
 
     vrxr::Overlay ov;
     ov.exactFov = g_matchFov;
-    ov.downscale = g_downscale;
-    ov.scalePct = g_scaleApplied;
     if (g_fovDebug && g_vrsBuilt) {
         const int N = 256;
         for (int e = 0; e < 2; e++) {
@@ -7211,6 +7297,7 @@ static void maybeInitXr() {  // called without the lock, after the eye textures 
         return;
     }
     vrxr::setLogger(xrLogSink);
+    gamecam::setLogger(xrLogSink);
     vrxr::setLoadingScreen(loadingRender, g_loadScr);
     vrxr::setBackend(iniF("backend_openvr", 0.0f) > 0.5f ? 1 : 0);
     logElevation("at VR start");
@@ -8351,7 +8438,44 @@ static bool SDLCALL H_SDL_SetHapticGain(SDL_Haptic *a, int g) {
 // The block only acts in the vehicle cockpit view; in third person and on foot the mouse stays active.
 static bool mouseBlockNow() { return !g_flat && !g_flatOnly && g_mouseBlock && g_inVeh && g_cplMode == 2 && !menuCursorNow(); }
 
+// v1.0.8: render scale. The game is told the window has more (or fewer) pixels, and it aims its mouse ray (spray can, drill) with
+// the mouse position against that size, while SDL gives the mouse in the real window's units: with 115 % the aim landed short
+// of the cursor, towards the top left. Now the whole window looks scaled to the game: its size in window units, the mouse
+// positions in events and SDL_GetMouseState, and warps back. Mouse movement (xrel / yrel) is not scaled, so turning stays the same.
+static float mouseScaleK() {
+    if (g_realSwapW && g_window) {  // the real pixels per window unit stay as they were; only the scale is applied on top
+        return (float)scaledDim(g_realSwapW) / (float)g_realSwapW;
+    }
+    return (float)g_scaleApplied / 100.0f;
+}
+static bool pollEventInner(SDL_Event *a);
 static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
+    const bool r = pollEventInner(a);
+    if (r && a && g_scaleApplied != 100) {
+        const float k = mouseScaleK();
+        switch (a->type) {
+            case SDL_EVENT_MOUSE_MOTION: a->motion.x *= k; a->motion.y *= k; break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: a->button.x *= k; a->button.y *= k; break;
+            case SDL_EVENT_MOUSE_WHEEL: a->wheel.mouse_x *= k; a->wheel.mouse_y *= k; break;
+            case SDL_EVENT_WINDOW_RESIZED:
+                a->window.data1 = (Sint32)std::lround(a->window.data1 * k);
+                a->window.data2 = (Sint32)std::lround(a->window.data2 * k);
+                break;
+            default: break;
+        }
+    }
+    return r;
+}
+static bool SDLCALL H_SDL_GetWindowSize(SDL_Window *a, int *w, int *h) {
+    const bool r = g_real.SDL_GetWindowSize(a, w, h);
+    if (r && g_scaleApplied != 100) {
+        const float k = mouseScaleK();
+        if (w) *w = (int)std::lround(*w * k);
+        if (h) *h = (int)std::lround(*h * k);
+    }
+    return r;
+}
+static bool pollEventInner(SDL_Event *a) {
     if (a) {  // injected mouse movement for the head-coupled camera
         Lock l;
         if ((std::fabs(g_cplPend[0]) > 0.01f || std::fabs(g_cplPend[1]) > 0.01f || std::fabs(g_msOut[0]) > 0.001f || std::fabs(g_msOut[1]) > 0.001f) && menuCursorNow()) { g_cplPend[0] = g_cplPend[1] = 0; g_msOut[0] = g_msOut[1] = g_msAcc[0] = g_msAcc[1] = 0; }
@@ -8429,7 +8553,7 @@ static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
             g_cplRealPx[1] += a->motion.yrel;
         }
     }
-    if (swallow) { g_inMotion--; g_inPoll--; return H_SDL_PollEvent(a); }
+    if (swallow) { g_inMotion--; g_inPoll--; return pollEventInner(a); }
     return r;
 }
 static SDL_MouseButtonFlags SDLCALL H_SDL_GetRelativeMouseState(float *a, float *b) {
@@ -8441,7 +8565,13 @@ static SDL_MouseButtonFlags SDLCALL H_SDL_GetRelativeMouseState(float *a, float 
 }
 static SDL_MouseButtonFlags SDLCALL H_SDL_GetMouseState(float *a, float *b) {
     g_inMouseState++;
-    return g_real.SDL_GetMouseState(a, b);
+    const SDL_MouseButtonFlags r = g_real.SDL_GetMouseState(a, b);
+    if (g_scaleApplied != 100) { const float k = mouseScaleK(); if (a) *a *= k; if (b) *b *= k; }
+    return r;
+}
+static void SDLCALL H_SDL_WarpMouseInWindow(SDL_Window *w, float x, float y) {
+    const float k = g_scaleApplied != 100 ? mouseScaleK() : 1.0f;
+    g_real.SDL_WarpMouseInWindow(w, x / k, y / k);
 }
 
 static bool SDLCALL H_SDL_CancelGPUCommandBuffer(SDL_GPUCommandBuffer *a) {
@@ -8601,8 +8731,7 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     if (g_flatOnly) {
         g_stereo = false;
         g_fpOn = false;
-        g_mouseBlock = false;
-        g_cockpitMouseLock = false;
+        g_mouseBlock = false;  // the saved cockpit_mouse_lock stays as it is for the VR edition
         if (g_posLock <= 0) g_posLock = 100;  // the cab part tracking feeds the SimHub output
         for (int i = 0; i < 2; i++) {  // a still "headset" at the game camera: the shared VR code then reads the game as it is
             XrEyeData &x = g_xe[i];
@@ -8688,6 +8817,8 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     HOOK(SDL_CreateGPUGraphicsPipeline);
     HOOK(SDL_SetGPUViewport);
     HOOK(SDL_GetWindowSizeInPixels);
+    HOOK(SDL_GetWindowSize);
+    HOOK(SDL_WarpMouseInWindow);
     HOOK(SDL_OpenGamepad);
     HOOK(SDL_GetTicksNS);
     HOOK(SDL_GetTicks);
@@ -8734,6 +8865,10 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     int ver = g_real.SDL_GetVersion ? g_real.SDL_GetVersion() : 0;
     logf("SDL3_real.dll version %d.%d.%d, %d hooks installed. F9 = trace one frame, F10 = VR / flat on the monitor, F11 = swap eyes, recenter and VR menu keys: see vrprobe.ini or the launcher, F5/F6 = UI panel smaller/larger, PgUp/PgDn = IPD preview / headset world scale.", ver / 1000000,
          (ver / 1000) % 1000, ver % 1000, hooked);
+    if (g_seatStill && !g_flatOnly) {  // before the game loads its vehicles
+        gamedata::setLogger(xrLogSink);
+        gamedata::holdSeatsStill();
+    }
     return 0;
 }
 

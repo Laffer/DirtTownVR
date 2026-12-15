@@ -1276,3 +1276,100 @@ Version 1.0: v0.10.7 released as 1.0. Highlights since v0.9.98:
   on the arrows, gamepad): size, height and Move rows go in 1 mm steps instead of 0.5 cm, Turn / Tilt / Roll in 0.1 degree
   instead of 1, placing distance in 1 cm, opacity in 1 %, and the popup height in 0.5 % of the width. With NumLock on,
   Windows sends Shift + numpad 4 / 6 as the arrow keys, so Left / Right arrow in the open menu are fine steps too.
+
+## v1.0.8
+- Fix: with a render scale other than 100 %, the spray can and the drill hit away from the mouse cursor (with 115 % short of it,
+  towards the top left). The game aims its mouse ray with the mouse position against the window's pixel size, which the render
+  scale changes, while the mouse came in the real window's units. The mod now scales the window size the game reads and the
+  mouse positions it gets (events, SDL_GetMouseState, and warps back), so both agree. Mouse movement for turning is unchanged.
+
+## v1.0.9
+- New: **mouse aim marker** for the spray can, the drill and other tools aimed with the mouse (View tab, "Mouse aim marker",
+  on by default, ini `aim_marker`). In the headset the mouse arrow sits on the floating UI panel, which has its own size and
+  place, while the game aims along a ray from its camera through the mouse position: the two drifted apart, more towards the
+  edges and in third person, where your eye is away from the game camera. A small yellow ring now shows the aim point itself in
+  the world, wherever the cursor is visible; the arrow stays on the panel for the game's menus. The mod reads the scene depth
+  at 64 points along the game's mouse ray each frame (a tiny compute pass) to find where the ray meets the ground or an object;
+  with nothing hit (sky) the ring sits far away along the ray. It follows about 3 frames behind. OpenXR only. Log:
+  `aim marker: ready` at the start, then a line every 900 frames with the hit counts and the last aim distance.
+
+## v1.0.10
+- Aim marker: it showed only in the main menu and the in-game menu, and not while using the drill or the spray can. It
+  followed the Windows mouse cursor, which the game shows in menus and hides while a tool is in use (the game then draws its
+  own cursor). The marker now shows exactly then: Windows cursor hidden and the mouse free (not the mode used to look around),
+  with the VR menu closed. The log says `mouse: Windows cursor shown/hidden, relative mode on/off` when that changes.
+
+## v1.0.11
+- **Tools aim where you look** (replaces the v1.0.9 mouse aim marker; View tab, on by default, ini `aim_marker`). The log
+  showed that in play the game keeps the mouse in relative mode (it looks around with it) and aims the spray can and the
+  drill at its own mouse point, from its own camera. In the headset you see from somewhere else (in first person from the
+  head, not the game's chase camera), so the drill point sat to the right of where you looked. Now the mod reads the depth
+  at the centre of your view (an 8x8 patch, the median, about 3 frames behind), takes the point you look at, works out
+  where that point is on the game camera's screen and puts the game's mouse point there. The tools then aim at what you
+  look at, in first and third person. A small yellow ring marks the point. The game's own cursor on the UI panel may sit
+  away from it: follow the ring. Only in play (relative mode on) with the VR menu closed; menus keep the normal mouse.
+  Off in the View tab = the game's own mouse aiming. Log: `aim: ... looking at X m, game mouse set to U V of the window`
+  every 900 frames.
+
+## v1.0.12
+- The aim ring is now for the **spray can only** (the drill is left as the game does it). "Aim where you look" from v1.0.11
+  is removed: the game does not aim the spray can with the mouse point the mod set, so the spray did not land under the ring.
+- The mod follows the game's tool keys: **6** takes the spray can out, **1** (hands) or any other tool key **2-5, 7-0** puts
+  it away (log: `spray can: out` / `put away`). While the spray can is out:
+  - head coupling and mouse smoothing leave the mouse alone (they move the game camera with mouse movement, which would also
+    move the spray cursor); the view itself stays correct, as in the game's menus;
+  - the yellow ring shows where the game's own mouse ray meets the world (depth read along the ray), so it should sit where
+    the paint lands. The game's own cursor on the UI panel can sit a little away from it (the panel has its own size); follow
+    the ring. Log: `spray aim: ... game mouse at U V of the window` every 900 frames.
+- View tab row renamed "Spray can aim (key 6)", ini `aim_marker` as before.
+
+## v1.0.13
+- With the spray can out (key 6), head coupling and mouse smoothing now leave the mouse alone whether or not the ring is on.
+  In v1.0.12 this only happened with "Spray can aim" on; with it off (ini `aim_marker=0`), head tracking kept moving the
+  game camera through mouse movement, which also moved the spray cursor, more the further you tilted your head.
+
+## v1.0.14
+- New, experimental: **camera hook** (Comfort tab, off by default, ini `camera_hook`), ported from Patrick Veilleux's fork of
+  this mod (github.com/patrix87/DirtTownVR). The mod finds the game's renderer while the game runs and hands it a copy of the
+  game camera that points where the headset looks, with a field of view that covers both eyes. Head coupling (the small
+  injected mouse movements) is then not needed and pauses: no calibration, no lag of the game camera behind the head, no
+  prompts flipping to keyboard, and no mouse movement from head tracking. If the renderer is not found, for example after a
+  game update, head coupling stays in use.
+- With the hook on, the game's own direction follows only the mouse and stick, not your head. Walking direction and what your
+  tools point at may therefore no longer follow where you look.
+- Changed from the fork: the culling field of view no longer depends on the compass heading (it went to 170 degrees for half of
+  all headings, which makes the game draw far more than needed), and the game gets its own camera back when the headset view
+  stops. The spray can ring uses the game's own camera while the hook is on.
+- Uses MinHook (BSD 2-clause, `MinHook-LICENSE.txt` in `mod`). The camera layout was found by the dirttown-vr-mod project (MIT).
+- Log: `gamecam:` lines; `camera hook on game+0x...` when it works.
+
+## v1.0.15
+- **Camera hook** is now on by default and in the View tab. Turn it off there to go back to the head-coupled camera.
+- **Vehicle detection fixed** for the game update of 14 December (build 27366926), which changed the sizes of the HUD panels the
+  mod told vehicles apart by: the hauler and the large loader were reported as Truck and then as Excavator. The vehicle is now
+  recognised by the layout of its cab parts, which does not depend on HUD settings; the HUD panel is the fallback. So far the
+  large loader and the hauler are known. Other cabs are written to the log (`vehicle: unknown cab`) so they can be added.
+- The check that takes a cab swinging on its tracks for an excavator now only looks at parts under the cab. It also counted other
+  machines parked within 25 m.
+- Removed the "Downscale above 100 % render scale" option (v1.0.2): it made little difference. The headset runtime scales the image.
+- Log: the `game camera FOV` line was wrong when the camera was turned or tilted.
+
+## v1.0.16
+- Removed the spray can aim for now (yellow ring, View tab row, key 6 tracking, ini `aim_marker`). The spray can works as the game
+  does it. The mouse position correction for render scales other than 100 % (v1.0.8) stays.
+- The camera hook is now called "Camera Hook (Patrix)" in the View tab.
+
+## v1.0.17
+- **Vehicle detection** now also recognises the dozer, the truck and the excavator by their cab parts, next to the hauler and the
+  large loader, all checked against the machines in the game's own log. Their new HUD panel sizes are known as the fallback.
+- Removed the check that took a cab swinging on its tracks for an excavator: it still fired on the dozer, and the excavator is now
+  recognised directly. An unknown cab is reported as Truck and written to the log.
+
+## v1.0.18
+Three changes from Patrick Veilleux's fork:
+- **Seat held still:** the game's driver seats ride on a spring (about 3 cm) and the cockpit camera rode with them. The mod now sets
+  every vehicle's seat travel to zero as the game loads it. On by default, ini `seat_still=0` turns it off (next game start).
+- **Cockpit view no longer jumps** when the game takes the chase camera's near plane for a moment while you sit in the cab (the
+  stick's camera recenter, hard bumps): the cab lock let go there. Log: `cockpit mode kept`.
+- **Cockpit mouse lock is on by default**, and is switched on once for existing installs. Turn it off in the 1st pers. tab or the
+  launcher. The flat edition no longer clears the saved setting.
