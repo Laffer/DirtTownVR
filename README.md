@@ -90,6 +90,7 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 - Moves the eye from the chase camera into the character's head and hides the character. Eye height, forward offset and pitch can be tuned. It pauses automatically inside vehicles.
 
 ### Vehicles
+- **Cockpit: seat forward / back** (1st pers. tab, 1 cm steps, up to 50 cm each way): moves your eye along the cab. Only in the cockpit view.
 - **Cab position lock** (default 100 %): the camera is locked to the cab, so the world does not sway when you move your head or the vehicle bounces.
 - **Seat held still** (on by default, ini `seat_still`): the game's driver seats ride on a spring and the cockpit camera rode with them. The mod sets every vehicle's seat travel to zero as the game loads it, so the seat does not bounce the view. The log says `game data:` when it works. By Patrick Veilleux.
 - **Cab rotation lock** (default on): in the cockpit the view rotation is taken from the cab itself, not from the game camera, so the cab stays fixed around you and head coupling errors cannot turn the world.
@@ -168,7 +169,7 @@ output and the force feedback (wheel and FFB joystick).
 | Tab | Contents |
 |---|---|
 | View | pitch offset, eye height offset, world scale, both eyes every frame, camera hook, desktop mirror, loading screen, render scale, headset projection, play flat on the monitor |
-| 1st person | first person on foot, eye height / forward / pitch, cockpit position and rotation lock, cockpit mouse lock, face cab forward on entering |
+| 1st person | first person on foot, eye height / forward / pitch, cockpit seat forward / back, cockpit position and rotation lock, cockpit mouse lock, face cab forward on entering |
 | Comfort | head-coupled camera, axes, recalibrate mouse sensitivity, comfort vignette, dynamic resolution, steady game clock, performance overlay |
 | UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing |
 | SimHub | motion output on/off, UDP port, motion smoothing, view switch smoothing, vehicle for SimHub profile, live values and status |
@@ -195,6 +196,7 @@ Force feedback, SimHub output and controller bindings keep working in flat mode.
 |---|---|---|
 | `recenter_key`, `panel_key`, `fp_key`, `mouse_block_key`, `screenshot_key`, `flat_key` | F7, F4, 0xDC, F1, 0x2C (Print Screen), F10 | keys (`F1`..`F24`, letters, digits, `Num0`..`Num9`, or a hex virtual-key code like `0x24`) |
 | `world_scale` | 1.0 | world scale |
+| `cockpit_forward_m` | 0 | cockpit view: eye further forward (+) or back (-) in the cab, metres |
 | `cab_pos_pct` | 100 | cockpit position lock |
 | `cab_rot_lock` | 1 | cockpit rotation lock (view rotation from the cab) |
 | `couple_head` | 1 | head-coupled camera |

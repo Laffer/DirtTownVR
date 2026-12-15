@@ -71,7 +71,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.19"
+#define VR_VERSION "v1.0.20"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -363,6 +363,7 @@ static bool g_qoffHold = false;    // v0.9.89: the snapped view base is kept (no
 static bool g_perfHud = false;    // performance overlay (fps, cpu / gpu load, frame time graph), ini perf_overlay
 static float g_rollOff = 0.0f;     // horizon roll in degrees (+ = the view turns clockwise), -15..15
 static float g_heightOff = 0.0f;   // extra eye height in metres
+static float g_cabFwd = 0.0f;      // v1.0.20: cockpit view: eye further forward (+) or back (-) in the cab, metres, ini cockpit_forward_m
 static int g_cursorMode = 0;       // 0 = auto-hide, 1 = always, 2 = never
 static float g_cursorHide = 2.5f;  // auto mode: seconds of mouse inactivity before the cursor hides
 static int g_mirror = 1;           // desktop window in headset mode: 0 = nothing, 1 = current eye, 2 = side by side
@@ -942,6 +943,7 @@ static void saveSettings() {
     iniPutI("game_clock_steady", g_gameClock ? 1 : 0);
     iniPutI("recenter_on_vehicle", g_vehRecenter ? 1 : 0);
     iniPutF("height_offset_m", g_heightOff);
+    iniPutF("cockpit_forward_m", g_cabFwd);
     iniPutI("dual_eye", g_dualSetting ? 1 : 0);
     iniPutI("cursor_mode", g_cursorMode);
     iniPutF("cursor_hide_s", g_cursorHide);
@@ -1102,6 +1104,7 @@ static void loadSettings() {
     g_gameClock = iniF("game_clock_steady", 1.0f) != 0.0f;
     g_vehRecenter = iniF("recenter_on_vehicle", 0.0f) != 0.0f;
     g_heightOff = clampf(iniF("height_offset_m", 0.0f), -2.0f, 3.0f);
+    g_cabFwd = clampf(iniF("cockpit_forward_m", 0.0f), -0.5f, 0.5f);
     g_dualSetting = iniF("dual_eye", 1.0f) != 0.0f;
     g_cursorMode = (int)clampf(iniF("cursor_mode", 0.0f), 0.0f, 2.0f);
     g_cursorHide = clampf(iniF("cursor_hide_s", 2.5f), 0.3f, 30.0f);
@@ -2435,6 +2438,7 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
         if (eye == 0) g_rotLockOn = true;
     }
     if (eye == 0) for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) g_viewVg[i * 3 + j] = Vg[i][j];
+    if (g_inVeh && g_cplMode == 2 && !g_fpValid) ev[2] -= g_cabFwd;  // along the cab (with the rotation lock), not along the head; -z is forward
     if (g_posLock > 0 && g_inVeh && g_lockUse) {  // cockpit position lock: hold the eye at the camera's slow-average spot in the cab (removes shake and sway)
         const float lam = (float)g_posLock * 0.01f;
         for (int j = 0; j < 3; j++) dp[j] *= 1.0f - lam;  // the lock's spot already includes the swing-back
@@ -3272,7 +3276,7 @@ static int g_panelVis = 99;        // rows that fit on the current tab (set when
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 101, 2, 4, 156, 13, 9, 26, 157, 40, 62, 106, -1},  // pitch offset, eye height, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
-    {3, 14, 15, 16, 41, 80, 64, 103, -1, -1, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
+    {3, 14, 15, 16, 158, 41, 80, 64, 103, -1, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 72, 73, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, dynamic resolution on / minimum, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, -1, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
@@ -3327,6 +3331,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 12: snprintf(name, ns, "First person key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyFp) ? "press a key..." : vkDisplay(g_keyFp).c_str()); break;
         case 13: snprintf(name, ns, "Both eyes every frame  [5]"); snprintf(val, vs, "%s", g_dualSetting ? "On" : "Off (alternate)"); break;
         case 14: snprintf(name, ns, "First person: eye height"); snprintf(val, vs, "%+.2f m", g_fpUp); break;
+        case 158: snprintf(name, ns, "Cockpit: seat forward / back"); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
         case 15: snprintf(name, ns, "First person: eye forward"); snprintf(val, vs, "%+.2f m", g_fpFwd); break;
         case 19: snprintf(name, ns, "Recalibrate mouse sensitivity  [5]"); snprintf(val, vs, "%s", g_cplCal >= 0 ? "calibrating..." : (g_kY != 0.0f ? "calibrated" : "pending")); break;
         case 20: snprintf(name, ns, "Auto-recenter at start  [5]"); snprintf(val, vs, "%s", g_autoRecenter ? "On" : "Off"); break;
@@ -3537,6 +3542,7 @@ static void panelAdjust(int i, int d) {
         case 8: g_cursorHide = clampf(g_cursorHide + 0.5f * d, 0.3f, 30.0f); break;
         case 9: g_mirror = (g_mirror + 3 + d) % 3; break;
         case 14: g_fpUp = clampf(g_fpUp + 0.05f * d, -2.0f, 3.0f); break;
+        case 158: g_cabFwd = clampf(std::round((g_cabFwd + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f); break;
         case 15: g_fpFwd = clampf(g_fpFwd + 0.05f * d, -2.0f, 2.0f); break;
         case 16: g_fpPitch = clampf(g_fpPitch + 1.0f * d, -45.0f, 45.0f); break;
         case 13: g_dualSetting = !g_dualSetting; break;

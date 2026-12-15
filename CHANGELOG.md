@@ -1383,3 +1383,7 @@ Three changes from Patrick Veilleux's fork:
   (ini `headset_scale_pct`).
 - With Headset, the HUD panel has the headset's shape (same area as before) and the desktop mirror shows the middle of the picture.
 - The mouse position is corrected separately across and down.
+
+## v1.0.20
+- **Cockpit: seat forward / back** (new row in the 1st pers. tab): moves your eye forward or back in the cab, in 1 cm steps up to
+  50 cm each way. It goes along the cab, not where your head points, and only acts in the cockpit view. Ini `cockpit_forward_m`.
