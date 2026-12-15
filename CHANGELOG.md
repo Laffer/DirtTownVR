@@ -1373,3 +1373,13 @@ Three changes from Patrick Veilleux's fork:
   stick's camera recenter, hard bumps): the cab lock let go there. Log: `cockpit mode kept`.
 - **Cockpit mouse lock is on by default**, and is switched on once for existing installs. Turn it off in the 1st pers. tab or the
   launcher. The flat edition no longer clears the saved setting.
+
+## v1.0.19
+- **Renders at the headset's own resolution.** Until now each eye was rendered at the monitor's size and shape, so SteamVR's
+  resolution setting did nothing. On an ultrawide monitor there were far too many pixels sideways and too few up and down (a report:
+  3840x1620 where SteamVR asked for 2092x2328), which also stretched the game's black outlines and its anti-aliasing. New row
+  "Resolution from" in the View tab: Headset (default) or Monitor (as before), ini `headset_resolution`.
+- Render scale is a percentage of that size. Headset and Monitor each keep their own value; Headset starts at 100 %
+  (ini `headset_scale_pct`).
+- With Headset, the HUD panel has the headset's shape (same area as before) and the desktop mirror shows the middle of the picture.
+- The mouse position is corrected separately across and down.

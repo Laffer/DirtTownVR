@@ -20,6 +20,9 @@ bool init(void *d3d12Device, void *d3d12Queue);
 void setBackend(int b);
 int backend();     // the backend actually in use after init()
 
+// The size per eye the runtime asks for (SteamVR: its resolution setting), read at init(). 0 x 0 = unknown.
+void recommendedSize(uint32_t &w, uint32_t &h);
+
 bool running();     // session is running and frames can be submitted
 bool beginFrame();  // poll events, xrWaitFrame (blocks to the headset cadence), xrBeginFrame, xrLocateViews
 const Eye &eye(int i);

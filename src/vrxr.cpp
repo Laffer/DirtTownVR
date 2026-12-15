@@ -26,6 +26,9 @@
 
 namespace vrxr {
 
+static uint32_t g_recW = 0, g_recH = 0;  // v1.0.19: the size per eye the runtime asks for
+void recommendedSize(uint32_t &w, uint32_t &h) { w = g_recW; h = g_recH; }
+
 static bool g_ovr = false;  // OpenVR backend selected (vrprobe.ini backend_openvr=1)
 void setBackend(int b) { g_ovr = (b == 1); }
 int backend() { return g_ovr ? 1 : 0; }
@@ -577,9 +580,12 @@ bool init(void *d3d12Device, void *d3d12Queue) {
     std::vector<XrViewConfigurationView> cv(vn, {XR_TYPE_VIEW_CONFIGURATION_VIEW});
     if (vn && XR_SUCCEEDED(xrEnumerateViewConfigurationViews(g_inst, g_sys, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, vn,
                                                               &vn, cv.data())))
-        for (uint32_t i = 0; i < vn; i++)
+        for (uint32_t i = 0; i < vn; i++) {
             logf("OpenXR view %u: recommended %ux%u, max %ux%u", i, cv[i].recommendedImageRectWidth,
                  cv[i].recommendedImageRectHeight, cv[i].maxImageRectWidth, cv[i].maxImageRectHeight);
+            if (cv[i].recommendedImageRectWidth > g_recW) g_recW = cv[i].recommendedImageRectWidth;
+            if (cv[i].recommendedImageRectHeight > g_recH) g_recH = cv[i].recommendedImageRectHeight;
+        }
 
     if (!initD3dCopy()) return false;
 
@@ -1036,6 +1042,7 @@ static bool ovrInit() {
     uint32_t rw = 0, rh = 0;
     g_vrs->GetRecommendedRenderTargetSize(&rw, &rh);
     logf("OpenVR recommended render target per eye: %ux%u", rw, rh);
+    g_recW = rw; g_recH = rh;
     {
         vr::ETrackedPropertyError pe = vr::TrackedProp_Success;
         const float hz = g_vrs->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd, vr::Prop_DisplayFrequency_Float, &pe);

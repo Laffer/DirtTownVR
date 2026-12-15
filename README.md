@@ -78,7 +78,8 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 - True stereo: both eyes are rendered every game frame, with the headset's own field of view and your head position (leaning and moving your head works).
 - **World scale** and **eye height** adjustments in the panel (default scale 1.0).
 - **Match headset projection** (View tab, off by default): renders each eye with the headset's own asymmetric view frustum and submits exactly that field of view, instead of a symmetric one. Try it if the picture looks doubled (as if the IPD were too large) when the SteamVR dashboard is closed but fine when it is open.
-- **Render scale** (50-150 %, step 5): the game's resolution as seen by the mod. Press 5 on the row to apply.
+- **Resolution from** (View tab, default Headset): each eye is rendered at the size the headset's runtime asks for, so SteamVR's resolution setting works (change it before starting the game). Monitor = the game window's size, as before v1.0.19; on an ultrawide monitor that gives a blurry, jagged picture.
+- **Render scale** (50-150 %, step 5): a percentage of that size; Headset and Monitor each keep their own. Press 5 on the row to apply.
 - **Mirror** on the desktop window: off, current eye, or side by side. Loading screen in the headset while the game loads.
 - Auto-recenter countdown at the start (can be switched off).
 
@@ -199,7 +200,9 @@ Force feedback, SimHub output and controller bindings keep working in flat mode.
 | `couple_head` | 1 | head-coupled camera |
 | `camera_hook` | 1 | 1 = camera hook, replaces the head-coupled camera's mouse movements |
 | `seat_still` | 1 | 1 = driver seats do not bounce the cockpit view (applies at the next game start) |
-| `render_scale_pct` | 100 | render scale |
+| `headset_resolution` | 1 | 1 = render at the headset's own resolution, 0 = at the game window's size |
+| `headset_scale_pct` | 100 | render scale with `headset_resolution=1` |
+| `render_scale_pct` | 100 | render scale with `headset_resolution=0` |
 | `match_headset_fov` | 0 | 1 = render with the headset's own projection |
 | `backend_openvr` | 0 | 1 = use OpenVR instead of OpenXR (experimental; no eye tracking; the comfort vignette is one overlay for both eyes; needs `openvr_api.dll`) |
 | `fov_mode` | 0 | foveation: 0 off, 1 fixed, 2 tracked (eyes) |

@@ -71,7 +71,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.18"
+#define VR_VERSION "v1.0.19"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -413,7 +413,14 @@ static void frustumParams(int eye, float &a, float &c, float &sx, float &sy) {
         sy = -(xe.tU + xe.tD) / (xe.tU - xe.tD);
     }
 }
-static int g_renderScale = 100;                           // saved render scale (percent)
+// v1.0.19: what the render scale is a percentage of. Headset: the size per eye the runtime asks for (SteamVR's resolution setting), so
+// the pixels are about square in the headset. Monitor (the only way before): the game window's size, which on a wide monitor gave far
+// too many pixels sideways and too few up and down, with the game's outlines and FXAA (both counted in pixels) stretched along.
+// Each has its own saved percentage.
+static bool g_hmdRes = true;                              // ini headset_resolution
+static int g_rsPct[2] = {100, 100};                       // saved render scale (percent): [0] of the monitor, [1] of the headset
+#define g_renderScale (g_rsPct[g_hmdRes && !g_flatOnly ? 1 : 0])
+static Uint32 g_fixW = 0, g_fixH = 0;                     // headset resolution in effect: the window size reported to the game (0 = monitor size x g_scaleApplied)
 static int g_scaleApplied = 100;                          // render scale in effect: the size reported to the game
 static Uint32 g_realSwapW = 0, g_realSwapH = 0;           // the real swapchain size
 static int g_scaleMiss = 0;
@@ -427,6 +434,21 @@ static int g_vigKey = -1;
 static int g_vigPct = 50;                                 // vignette strength (percent, 10..300; 100 = the old maximum)
 static int g_vigDeg = 8;                                  // dynamic vignette: camera turning rate (deg/s, 0..360) where it starts; full 52 deg/s above that
 static int effScale() { if (g_flat || g_flatOnly) return 100; return (g_dynOn && g_dynCur > 0) ? (g_dynCur < g_renderScale ? g_dynCur : g_renderScale) : g_renderScale; }
+// The reported size the current settings ask for; false = monitor size x render scale.
+static bool wantFix(Uint32 &w, Uint32 &h) {
+    w = h = 0;
+    uint32_t rw = 0, rh = 0;
+    if (!g_hmdRes || g_flat || g_flatOnly) return false;
+    vrxr::recommendedSize(rw, rh);
+    if (rw < 256 || rh < 256) return false;
+    double k = effScale() / 100.0;
+    const double top = (double)(rw > rh ? rw : rh) * k;
+    if (top > 8192.0) k *= 8192.0 / top;
+    w = (Uint32)(rw * k + 0.5) & ~1u;
+    h = (Uint32)(rh * k + 0.5) & ~1u;
+    return true;
+}
+static bool sizePending() { Uint32 w, h; wantFix(w, h); return effScale() != g_scaleApplied || w != g_fixW || h != g_fixH; }
 // Rig integration (SimHub)
 static int g_simStrength = 100;                           // percent applied to the tilt and accelerations sent to SimHub
 static int g_simTiltMax = 60;                             // degrees: pitch / roll are soft-limited to this
@@ -896,7 +918,9 @@ static void saveSettings() {
         iniPutI("cab_rot_lock", g_rotLock ? 1 : 0);
         iniPutI("settings_rev", 95);
         iniPutF("gesture_hold_s", g_holdS);
-        iniPutI("render_scale_pct", g_renderScale);
+        iniPutI("render_scale_pct", g_rsPct[0]);
+        iniPutI("headset_scale_pct", g_rsPct[1]);
+        iniPutI("headset_resolution", g_hmdRes ? 1 : 0);
         iniPutI("seat_still", g_seatStill ? 1 : 0);
         iniPutI("camera_hook", g_camHook ? 1 : 0);
     }
@@ -1089,9 +1113,10 @@ static void loadSettings() {
     g_musAlpha = (int)clampf(iniF("music_opacity_pct", 100.0f), 10.0f, 100.0f);
     g_xrScale = clampf(iniF("world_scale", 1.0f), 0.1f, 10.0f);
     g_holdS = clampf(iniF("gesture_hold_s", 2.0f), 0.5f, 10.0f);
-    g_renderScale = (int)clampf(iniF("render_scale_pct", 100.0f), 50.0f, 150.0f);
-    g_renderScale = (g_renderScale / 5) * 5;
-    g_scaleApplied = g_renderScale;
+    g_rsPct[0] = (int)clampf(iniF("render_scale_pct", 100.0f), 50.0f, 150.0f) / 5 * 5;
+    g_rsPct[1] = (int)clampf(iniF("headset_scale_pct", 100.0f), 50.0f, 150.0f) / 5 * 5;
+    g_hmdRes = iniF("headset_resolution", 1.0f) > 0.5f;
+    g_scaleApplied = g_hmdRes && !g_flatOnly ? 100 : g_renderScale;  // the headset's size is only known once VR runs (maybeInitXr)
     g_matchFov = iniF("match_headset_fov", 0.0f) > 0.5f;
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
     g_seatStill = iniF("seat_still", 1.0f) > 0.5f;
@@ -1909,6 +1934,11 @@ static void ensureEyeTextures() {
 
 static bool passIsSceneSized(const PassRec &p) {
     if (p.ncolor == 0 || p.w == 0 || p.h == 0 || g_swapW == 0 || g_swapH == 0) return false;
+    if (g_fixW) {  // v1.0.19: a headset image is nearly square, like the shadow maps: the size itself decides (full, 1/2, 1/4 ... for the bloom)
+        for (int k = 0; k < 6; k++)
+            if (std::abs((int)p.w - (int)(g_swapW >> k)) <= 1 && std::abs((int)p.h - (int)(g_swapH >> k)) <= 1) return true;
+        return false;
+    }
     const double a = (double)p.w / (double)p.h, s = (double)g_swapW / (double)g_swapH;
     return std::fabs(a - s) < 0.02 * s;  // main scene, post chain; skips shadow (no colour) and square probes
 }
@@ -3102,6 +3132,20 @@ static Uint32 scaledDim(Uint32 v) {
     return r < 64 ? 64 : r;
 }
 
+// The size the game is told, for a real size of w x h pixels.
+static bool sizeChanged() { return g_fixW || g_scaleApplied != 100; }
+static void reportSize(Uint32 *w, Uint32 *h) {
+    if (w && *w) *w = g_fixW ? g_fixW : scaledDim(*w);
+    if (h && *h) *h = g_fixW ? g_fixH : scaledDim(*h);
+}
+// Desktop mirror: the middle of the eye image in the shape of the place it goes to, so nothing is stretched.
+static void mirrorCrop(SDL_GPUBlitInfo &bi) {
+    if (!g_fixW || !bi.destination.w || !bi.destination.h) return;
+    const double want = (double)bi.destination.w / (double)bi.destination.h, have = (double)g_swapW / (double)g_swapH;
+    if (want > have) { bi.source.h = (std::max)(2u, (Uint32)(g_swapW / want)); bi.source.y = (g_swapH - bi.source.h) / 2; }
+    else { bi.source.w = (std::max)(2u, (Uint32)(g_swapH * want)); bi.source.x = (g_swapW - bi.source.w) / 2; }
+}
+
 static void compositeSBS(SDL_GPUCommandBuffer *cmd) {
     if (!g_stereo || !g_eyeTex[0] || !g_eyeTex[1] || !g_swapTex || g_eyeW != g_swapW || g_eyeH != g_swapH) return;
     const int mode = (g_xrOk && g_xrFrameValid) ? g_mirror : 2;
@@ -3115,6 +3159,7 @@ static void compositeSBS(SDL_GPUCommandBuffer *cmd) {
         bi.destination.texture = (SDL_GPUTexture *)g_swapTex;
         bi.destination.w = g_realSwapW ? g_realSwapW : g_swapW;
         bi.destination.h = g_realSwapH ? g_realSwapH : g_swapH;
+        mirrorCrop(bi);
         bi.load_op = SDL_GPU_LOADOP_DONT_CARE;
         bi.flip_mode = SDL_FLIP_NONE;
         bi.filter = SDL_GPU_FILTER_LINEAR;
@@ -3132,6 +3177,7 @@ static void compositeSBS(SDL_GPUCommandBuffer *cmd) {
         bi.destination.x = e * (dw / 2);
         bi.destination.w = dw / 2;
         bi.destination.h = dh;
+        mirrorCrop(bi);
         bi.load_op = (e == 0) ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_LOAD;
         bi.flip_mode = SDL_FLIP_NONE;
         bi.filter = SDL_GPU_FILTER_LINEAR;
@@ -3225,7 +3271,7 @@ static int g_panelScroll[NTAB] = {};  // first row shown, per tab
 static int g_panelVis = 99;        // rows that fit on the current tab (set when the panel is drawn)
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
-    {1, 101, 2, 4, 156, 13, 9, 26, 40, 62, 106, -1},  // pitch offset, eye height, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
+    {1, 101, 2, 4, 156, 13, 9, 26, 157, 40, 62, 106, -1},  // pitch offset, eye height, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
     {3, 14, 15, 16, 41, 80, 64, 103, -1, -1, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 72, 73, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, dynamic resolution on / minimum, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, -1, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
@@ -3410,7 +3456,15 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             else snprintf(val, vs, "%s", gs == 0 ? "not offered" : "no data");
             break;
         }
-        case 40: snprintf(name, ns, g_dynOn ? "Render scale (maximum)  [5 = apply now]" : "Render scale  [5 = apply now]"); snprintf(val, vs, "%d %%%s", g_renderScale, effScale() != g_scaleApplied ? " *" : ""); break;
+        case 40: snprintf(name, ns, g_dynOn ? "Render scale (maximum)  [5 = apply now]" : "Render scale  [5 = apply now]"); snprintf(val, vs, "%d %%%s", g_renderScale, sizePending() ? " *" : ""); break;
+        case 157: {
+            Uint32 w = 0, h = 0;
+            snprintf(name, ns, "Resolution from  [5]");
+            if (!g_hmdRes) snprintf(val, vs, "Monitor (%u x %u)", (unsigned)g_eyeW, (unsigned)g_eyeH);
+            else if (wantFix(w, h)) snprintf(val, vs, "Headset (%u x %u)", (unsigned)w, (unsigned)h);
+            else snprintf(val, vs, "Headset");
+            break;
+        }
         case 70: {
             static const char *vm[] = {"Off", "Dynamic", "Always"};
             snprintf(name, ns, "Comfort vignette");
@@ -3574,6 +3628,7 @@ static void panelAdjust(int i, int d) {
         case 40: g_renderScale = (int)clampf((float)(g_renderScale + 5 * d), 50.0f, 150.0f); break;
         case 62: g_matchFov = !g_matchFov; break;
         case 156: g_camHook = !g_camHook; break;
+        case 157: g_hmdRes = !g_hmdRes; g_dynCur = 0; applyRenderScale(); break;
         case 70: g_vigMode = (g_vigMode + 3 + d) % 3; break;
         case 79: g_msSmoothMs = (int)clampf((float)(g_msSmoothMs + 5 * d), 0.0f, 100.0f); break;
         case 71: g_vigPct = (int)clampf((float)(g_vigPct + 10 * d), 10.0f, 300.0f); break;
@@ -3651,6 +3706,7 @@ static void panelAction(int i) {
     else if (i == 63) g_fovDebug = 1 - g_fovDebug;
     else if (i == 62) g_matchFov = !g_matchFov;
     else if (i == 156) g_camHook = !g_camHook;
+    else if (i == 157) { g_hmdRes = !g_hmdRes; g_dynCur = 0; applyRenderScale(); }
     else if (i == 26) { g_loadScr = !g_loadScr; vrxr::setLoadingEnabled(g_loadScr || g_flat); }
     g_panelDirty = true;
 }
@@ -4711,8 +4767,9 @@ static ULONGLONG g_navNext = 0;
 static bool g_navPrev[4] = {false, false, false, false};  // A, B, LB, RB
 
 static void applyRenderScale() {
-    if (effScale() == g_scaleApplied) return;
+    if (!sizePending()) return;
     g_scaleApplied = effScale();
+    wantFix(g_fixW, g_fixH);
     g_scaleMiss = 0;
     if (!g_window || !g_realSwapW || !g_realSwapH || !g_real.SDL_PushEvent) {
         logf("render scale: %d %% will apply on the next start", effScale());
@@ -4722,11 +4779,13 @@ static void applyRenderScale() {
     memset(&ev, 0, sizeof ev);
     ev.type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
     ev.window.windowID = g_real.SDL_GetWindowID(g_window);
-    ev.window.data1 = (Sint32)scaledDim(g_realSwapW);
-    ev.window.data2 = (Sint32)scaledDim(g_realSwapH);
+    Uint32 rw = g_realSwapW, rh = g_realSwapH;
+    reportSize(&rw, &rh);
+    ev.window.data1 = (Sint32)rw;
+    ev.window.data2 = (Sint32)rh;
     g_real.SDL_PushEvent(&ev);
-    logf("render scale: %d %% -> %d x %d (resize event sent; if the game does not react the scale returns to 100 %%)", effScale(),
-         ev.window.data1, ev.window.data2);
+    logf("render scale: %d %% of the %s -> %d x %d (window %u x %u; resize event sent; if the game does not react the scale is dropped)", effScale(),
+         g_fixW ? "headset's size" : "monitor's size", ev.window.data1, ev.window.data2, (unsigned)g_realSwapW, (unsigned)g_realSwapH);
 }
 
 static void togglePanelFromPad() {
@@ -5081,7 +5140,7 @@ static void vehDetect() {
     static const int sz[][3] = {{627, 167, 3}, {400, 167, 1}, {385, 133, 2}, {374, 165, 4}, {371, 165, 1}, {277, 141, 2}, {456, 117, 3}, {281, 75, 0},
                                {227, 196, 2}, {273, 196, 1}, {273, 136, 3}, {219, 114, 0}, {277, 196, 4}};  // game build 27366926 (v1.0.17: all five)
     const int nSz = (int)(sizeof sz / sizeof sz[0]);
-    const double sc = (double)g_swapH / 2160.0;
+    const double sc = (double)(g_fixW && g_realSwapH ? g_realSwapH : g_swapH) / 2160.0;  // the HUD keeps the size it got for the window
     const int tol = (int)std::fmax(2.0, 6.0 * sc + 0.5);
     int cand = -1, cw = 0, ch = 0, bestE = 1 << 30;
     for (int i = 0; i < g_hudN; i++) {
@@ -6745,7 +6804,12 @@ static void xrFrameEnd(int renderedEye) {
         ov.eye2TanV = g_xe[1].tanV;
     }
     if (g_xrFrameValid && g_vrGetTexRes && g_eyeW && g_eyeH) {
-        const float W = g_uiWidth, H = W * (float)g_eyeH / (float)g_eyeW;
+        float W = g_uiWidth, H = W * (float)g_eyeH / (float)g_eyeW;
+        if (g_fixW) {  // v1.0.19: the HUD image has the headset's shape: the same area as a 16:9 panel of this width, or it would reach far up and down
+            const float asp = (float)g_eyeW / (float)g_eyeH;
+            H = g_uiWidth * std::sqrt(9.0f / 16.0f / asp);
+            W = H * asp;
+        }
         const bool uiShown = g_uiTex && g_uiPassesThisFrame > 0;
         if (uiShown) {
             ov.uiRes = g_vrGetTexRes(g_uiTex);
@@ -6888,7 +6952,7 @@ static void xrFrameEnd(int renderedEye) {
                 rc.bottom > 0 && cursorWanted(pt) && !g_panelOpen) {
                 const float u = (float)pt.x / (float)rc.right, v = (float)pt.y / (float)rc.bottom;
                 if (u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f) {
-                    const float cw = 0.05f * W;  // cursor panel size; the arrow tip sits at its top-left corner
+                    const float cw = 0.05f * g_uiWidth;  // cursor panel size; the arrow tip sits at its top-left corner
                     for (int k = 0; k < 4; k++) ov.cur.q[k] = g_qref[k];
                     placeInHeadFrame((u - 0.5f) * W + cw * 0.5f, (0.5f - v) * H - cw * 0.5f, -g_uiDist + 0.004f, ov.cur.p);
                     ov.cur.w = ov.cur.h = cw;
@@ -7306,6 +7370,7 @@ static void maybeInitXr() {  // called without the lock, after the eye textures 
     if (!g_xrOk) { logf("xr: init failed; staying in side-by-side preview mode"); return; }
     logf("xr: backend in use: %s", vrxr::backend() ? "OpenVR" : "OpenXR");
     logf("xr: OpenXR bridge initialised. Put on the headset; %s = recenter, %s = VR menu", vkToText(g_keyRecenter).c_str(), vkToText(g_keyPanel).c_str());
+    applyRenderScale();  // v1.0.19: the headset's size is known now
     xrFrameStart();
     tfBegin();
 }
@@ -7660,7 +7725,7 @@ static void scaleSwapReport(SDL_GPUTexture **c, Uint32 *d, Uint32 *e) {  // rend
     if (!(c && *c)) return;
     if (d) g_realSwapW = *d;
     if (e) g_realSwapH = *e;
-    if (g_scaleApplied != 100) { if (d) *d = scaledDim(*d); if (e) *e = scaledDim(*e); }
+    reportSize(d, e);
 }
 
 static bool SDLCALL H_SDL_AcquireGPUSwapchainTexture(SDL_GPUCommandBuffer *a, SDL_Window *b, SDL_GPUTexture **c, Uint32 *d,
@@ -7883,7 +7948,24 @@ static void SDLCALL H_SDL_SetGPUViewport(SDL_GPURenderPass *a, const SDL_GPUView
         if (b && traceOn())
             tracef("  VIEWPORT x=%.1f y=%.1f w=%.1f h=%.1f z=[%.3f,%.3f]", b->x, b->y, b->w, b->h, b->min_depth, b->max_depth);
     }
-    if (g_scaleApplied < 100 && b && g_swapW) {  // safety net: the game ignored the reported (smaller) size -> back to 100 %
+    if (g_fixW && b && g_swapW) {  // the same for the headset's size: the game must draw its HUD at the reported size
+        Lock l;
+        auto it = g_passByPtr.find(a);
+        if (it != g_passByPtr.end() && it->second < (int)g_passes.size() && g_passes[it->second].swapTarget && b->x == 0.0f && b->y == 0.0f) {
+            if (std::fabs(b->w - (float)g_swapW) <= 0.05f * (float)g_swapW && std::fabs(b->h - (float)g_swapH) <= 0.05f * (float)g_swapH) g_scaleMiss = 0;
+            else if (++g_scaleMiss >= 120) {
+                logf("render scale: the game still renders at %.0f x %.0f (reported %u x %u) - back to the monitor's size", b->w, b->h, (unsigned)g_swapW, (unsigned)g_swapH);
+                g_hmdRes = false;
+                g_fixW = g_fixH = 0;
+                g_scaleApplied = 100;
+                g_rsPct[0] = 100;
+                g_dynOn = false;
+                g_dynCur = 0;
+                g_scaleMiss = 0;
+                g_panelDirty = true;
+            }
+        }
+    } else if (g_scaleApplied < 100 && b && g_swapW) {  // safety net: the game ignored the reported (smaller) size -> back to 100 %
         Lock l;
         auto it = g_passByPtr.find(a);
         if (it != g_passByPtr.end() && it->second < (int)g_passes.size() && g_passes[it->second].swapTarget && b->w > (float)g_swapW * 1.05f) {
@@ -8277,9 +8359,11 @@ static bool SDLCALL H_SDL_SetGPUSwapchainParameters(SDL_GPUDevice *a, SDL_Window
 
 static bool SDLCALL H_SDL_GetWindowSizeInPixels(SDL_Window *a, int *w, int *h) {
     const bool r = g_real.SDL_GetWindowSizeInPixels(a, w, h);
-    if (r && g_scaleApplied != 100) {
-        if (w) *w = (int)scaledDim((Uint32)*w);
-        if (h) *h = (int)scaledDim((Uint32)*h);
+    if (r && sizeChanged()) {
+        Uint32 uw = w && *w > 0 ? (Uint32)*w : 0, uh = h && *h > 0 ? (Uint32)*h : 0;
+        reportSize(&uw, &uh);
+        if (w && uw) *w = (int)uw;
+        if (h && uh) *h = (int)uh;
     }
     return r;
 }
@@ -8442,24 +8526,31 @@ static bool mouseBlockNow() { return !g_flat && !g_flatOnly && g_mouseBlock && g
 // the mouse position against that size, while SDL gives the mouse in the real window's units: with 115 % the aim landed short
 // of the cursor, towards the top left. Now the whole window looks scaled to the game: its size in window units, the mouse
 // positions in events and SDL_GetMouseState, and warps back. Mouse movement (xrel / yrel) is not scaled, so turning stays the same.
-static float mouseScaleK() {
-    if (g_realSwapW && g_window) {  // the real pixels per window unit stay as they were; only the scale is applied on top
-        return (float)scaledDim(g_realSwapW) / (float)g_realSwapW;
+static void mouseScaleK(float &kx, float &ky) {  // v1.0.19: the headset's shape is not the window's, so across and down differ
+    kx = ky = g_fixW ? 1.0f : (float)g_scaleApplied / 100.0f;
+    if (g_realSwapW && g_realSwapH && g_window) {  // the real pixels per window unit stay as they were; only the scale is applied on top
+        Uint32 w = g_realSwapW, h = g_realSwapH;
+        reportSize(&w, &h);
+        kx = (float)w / (float)g_realSwapW;
+        ky = (float)h / (float)g_realSwapH;
     }
-    return (float)g_scaleApplied / 100.0f;
 }
 static bool pollEventInner(SDL_Event *a);
 static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
     const bool r = pollEventInner(a);
-    if (r && a && g_scaleApplied != 100) {
-        const float k = mouseScaleK();
+    if (r && a && sizeChanged()) {
+        float kx, ky;
+        mouseScaleK(kx, ky);
         switch (a->type) {
-            case SDL_EVENT_MOUSE_MOTION: a->motion.x *= k; a->motion.y *= k; break;
-            case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: a->button.x *= k; a->button.y *= k; break;
-            case SDL_EVENT_MOUSE_WHEEL: a->wheel.mouse_x *= k; a->wheel.mouse_y *= k; break;
+            case SDL_EVENT_MOUSE_MOTION: a->motion.x *= kx; a->motion.y *= ky; break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: a->button.x *= kx; a->button.y *= ky; break;
+            case SDL_EVENT_MOUSE_WHEEL: a->wheel.mouse_x *= kx; a->wheel.mouse_y *= ky; break;
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:  // a real one (alt-tab, monitor change) carries the window's own size
+                if (g_fixW) { a->window.data1 = (Sint32)g_fixW; a->window.data2 = (Sint32)g_fixH; }
+                break;
             case SDL_EVENT_WINDOW_RESIZED:
-                a->window.data1 = (Sint32)std::lround(a->window.data1 * k);
-                a->window.data2 = (Sint32)std::lround(a->window.data2 * k);
+                a->window.data1 = (Sint32)std::lround(a->window.data1 * kx);
+                a->window.data2 = (Sint32)std::lround(a->window.data2 * ky);
                 break;
             default: break;
         }
@@ -8468,10 +8559,11 @@ static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
 }
 static bool SDLCALL H_SDL_GetWindowSize(SDL_Window *a, int *w, int *h) {
     const bool r = g_real.SDL_GetWindowSize(a, w, h);
-    if (r && g_scaleApplied != 100) {
-        const float k = mouseScaleK();
-        if (w) *w = (int)std::lround(*w * k);
-        if (h) *h = (int)std::lround(*h * k);
+    if (r && sizeChanged()) {
+        float kx, ky;
+        mouseScaleK(kx, ky);
+        if (w) *w = (int)std::lround(*w * kx);
+        if (h) *h = (int)std::lround(*h * ky);
     }
     return r;
 }
@@ -8566,12 +8658,13 @@ static SDL_MouseButtonFlags SDLCALL H_SDL_GetRelativeMouseState(float *a, float 
 static SDL_MouseButtonFlags SDLCALL H_SDL_GetMouseState(float *a, float *b) {
     g_inMouseState++;
     const SDL_MouseButtonFlags r = g_real.SDL_GetMouseState(a, b);
-    if (g_scaleApplied != 100) { const float k = mouseScaleK(); if (a) *a *= k; if (b) *b *= k; }
+    if (sizeChanged()) { float kx, ky; mouseScaleK(kx, ky); if (a) *a *= kx; if (b) *b *= ky; }
     return r;
 }
 static void SDLCALL H_SDL_WarpMouseInWindow(SDL_Window *w, float x, float y) {
-    const float k = g_scaleApplied != 100 ? mouseScaleK() : 1.0f;
-    g_real.SDL_WarpMouseInWindow(w, x / k, y / k);
+    float kx = 1.0f, ky = 1.0f;
+    if (sizeChanged()) mouseScaleK(kx, ky);
+    g_real.SDL_WarpMouseInWindow(w, x / kx, y / ky);
 }
 
 static bool SDLCALL H_SDL_CancelGPUCommandBuffer(SDL_GPUCommandBuffer *a) {
