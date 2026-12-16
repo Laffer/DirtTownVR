@@ -77,11 +77,10 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 
 ### Stereo VR and head tracking
 - True stereo: both eyes are rendered every game frame, with the headset's own field of view and your head position (leaning and moving your head works).
-- **World scale** (View tab, default 1.0) and **eye height offset** (1st pers. tab, 1 cm steps) adjustments in the panel.
+- **World scale** (View tab, default 1.0).
 - **Match headset projection** (View tab, off by default): renders each eye with the headset's own asymmetric view frustum and submits exactly that field of view, instead of a symmetric one. Try it if the picture looks doubled (as if the IPD were too large) when the SteamVR dashboard is closed but fine when it is open.
 - **Resolution from** (View tab, default Headset): each eye is rendered at the size the headset's runtime asks for, so SteamVR's resolution setting works (change it before starting the game). Monitor = the game window's size, as before v1.0.19; on an ultrawide monitor that gives a blurry, jagged picture.
 - **Render scale** (50-150 %, step 5): a percentage of that size; Headset and Monitor each keep their own. Press 5 on the row to apply.
-- **Dynamic resolution** (Comfort tab, default off): lowers the render scale when the game misses the headset's rate and carefully raises it again, between its own minimum and the Render scale setting. Each change is a short hitch.
 - **Cab mirrors follow your head** (1st pers. tab, default on): leaning changes what you see in them. Both eyes share one mirror picture.
 - **Mirror** on the desktop window: off, current eye, or side by side. Loading screen in the headset while the game loads.
 - Auto-recenter countdown at the start (can be switched off).
@@ -94,6 +93,8 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 
 ### Vehicles
 - **Cockpit seat** (1st pers. tab, 1 cm steps, up to 50 cm each way): moves your eye forward or back along the cab, only in the cockpit view. One row for all vehicles, and one for the vehicle you are in (truck, loaders, hauler, dozer, excavator) that is added to it.
+- **Cockpit eye height** (1st pers. tab, 1 cm steps, up to 50 cm each way): the same for up and down, also with one row for all vehicles and one for the vehicle you are in.
+- **Hide your character in vehicles** (1st pers. tab, default off): the driver is not drawn in the cab, from outside, in the mirrors or in shadows.
 - **Cab position lock** (default 100 %): the camera is locked to the cab, so the world does not sway when you move your head or the vehicle bounces.
 - **Seat held still** (on by default, ini `seat_still`): the game's driver seats ride on a spring and the cockpit camera rode with them. The mod sets every vehicle's seat travel to zero as the game loads it, so the seat does not bounce the view. The log says `game data:` when it works. By Patrick Veilleux.
 - **Cab rotation lock** (default on): in the cockpit the view rotation is taken from the cab itself, not from the game camera, so the cab stays fixed around you and head coupling errors cannot turn the world.
@@ -172,8 +173,8 @@ output and the force feedback (wheel and FFB joystick).
 | Tab | Contents |
 |---|---|
 | View | pitch offset, world scale, both eyes every frame, camera hook, desktop mirror, loading screen, resolution from, game HUD shape, render scale, headset projection, play flat on the monitor |
-| 1st person | first person on foot, eye height / forward / pitch, eye height offset, cockpit seat forward / back, mirrors follow your head, cockpit position and rotation lock, cockpit mouse lock, face cab forward on entering |
-| Comfort | head-coupled camera, axes, recalibrate mouse sensitivity, comfort vignette, dynamic resolution, steady game clock, performance overlay |
+| 1st person | first person on foot, eye height / forward / pitch, cockpit seat forward / back and cockpit eye height (all vehicles / this vehicle), hide your character in vehicles, mirrors follow your head, cockpit position and rotation lock, cockpit mouse lock, face cab forward on entering |
+| Comfort | head-coupled camera, axes, recalibrate mouse sensitivity, comfort vignette, steady game clock, performance overlay |
 | UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing |
 | SimHub | motion output on/off, UDP port, motion smoothing, view switch smoothing, vehicle for SimHub profile, live values and status |
 | Bindings | keys: recenter, panel, first person, mouse block, screenshot, VR / flat switch, music play / pause, next, previous, source switch, show player (click or press 5, then the new key) |
@@ -222,7 +223,7 @@ Force feedback, SimHub output and controller bindings keep working in flat mode.
 | `diag_joy` | 1 | 1 = log joystick axes and the game's force feedback calls to vrprobe.log (diagnostics) |
 | `hud_own_shape` | 1 | the game's HUD keeps the monitor's shape and size; 0 = same as the 3D view |
 | `mirrors_follow_head` | 1 | cab mirrors are reflected from your head position |
-| `dyn_res`, `dyn_res_min_pct` | 0, 70 | dynamic resolution on/off and its lowest render scale; the Render scale setting is its maximum |
+| `hide_driver` | 0 | 1 = your character is not drawn in vehicles |
 | `vignette_mode`, `vignette_pct`, `vignette_turn_deg` | 0, 50, 8 | comfort vignette: 0 off, 1 dynamic (follows how fast the game camera turns), 2 always; strength 10..300 (100 = the old maximum); dynamic mode starts at this camera turning rate (deg/s, 0..360) and is full 52 deg/s above it; hidden while the VR menu is open |
 | `game_clock_steady` | 1 | 1 = the game's clock moves in headset frame steps, so turning vehicles rotate evenly |
 | `recenter_on_vehicle` | 0 | 1 = 1.5 s after getting into a vehicle, turn the cockpit view to face the cab's forward from the seat (your head direction at that moment does not matter) |

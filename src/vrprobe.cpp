@@ -29,7 +29,6 @@
 #include <SDL3/SDL_gpu.h>
 // Platform-specific types that SDL_dynapi_procs.h refers to (from the SDL source tree).
 #include <intrin.h>
-#include "dynres.h"
 #include "mirror_math.h"
 #include "core/SDL_core_unsupported.h"
 #include "video/SDL_video_unsupported.h"
@@ -74,7 +73,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.22"
+#define VR_VERSION "v1.0.23"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -365,7 +364,7 @@ static bool g_seatSnapReq = false; // v0.9.89: snap the cockpit view to the cab'
 static bool g_qoffHold = false;    // v0.9.89: the snapped view base is kept (no passive learning) until the real mouse turns the camera
 static bool g_perfHud = false;    // performance overlay (fps, cpu / gpu load, frame time graph), ini perf_overlay
 static float g_rollOff = 0.0f;     // horizon roll in degrees (+ = the view turns clockwise), -15..15
-static float g_heightOff = 0.0f;   // extra eye height in metres
+static float g_heightOff = 0.0f;   // cockpit eye height, all vehicles (metres); until v1.0.22 it applied to every view
 static float g_cabFwd = 0.0f;      // v1.0.20: cockpit view: eye further forward (+) or back (-) in the cab, metres, ini cockpit_forward_m
 static int g_cursorMode = 0;       // 0 = auto-hide, 1 = always, 2 = never
 static float g_cursorHide = 2.5f;  // auto mode: seconds of mouse inactivity before the cursor hides
@@ -435,15 +434,12 @@ static Uint32 g_hudW = 0, g_hudH = 0;
 static SDL_GPURenderPass *g_hudFitPass = nullptr;         // the HUD drawn over the 3D picture (no headset frame): fitted to its size
 static bool g_mirHead = true;                             // v1.0.22: vehicle mirrors are reflected from the head position, ini mirrors_follow_head
 // Comfort: dynamic resolution and vignette
-static bool g_dynOn = false;                              // dynamic resolution: steps the render scale between the minimum and the Render scale setting
-static int g_dynMin = 70;                                 // lowest render scale (percent) dynamic resolution may use
-static int g_dynCur = 0;                                  // scale chosen by dynamic resolution right now (0 = not active)
 static int g_vigMode = 0;                                 // comfort vignette: 0 off, 1 dynamic (follows how fast the game camera turns), 2 always
 static std::vector<uint8_t> g_vigPix;                      // vignette image (RGBA, black with an alpha ramp)
 static int g_vigKey = -1;
 static int g_vigPct = 50;                                 // vignette strength (percent, 10..300; 100 = the old maximum)
 static int g_vigDeg = 8;                                  // dynamic vignette: camera turning rate (deg/s, 0..360) where it starts; full 52 deg/s above that
-static int effScale() { if (g_flat || g_flatOnly) return 100; return (g_dynOn && g_dynCur > 0) ? (g_dynCur < g_renderScale ? g_dynCur : g_renderScale) : g_renderScale; }
+static int effScale() { if (g_flat || g_flatOnly) return 100; return g_renderScale; }
 // The reported size the current settings ask for; false = monitor size x render scale.
 static bool wantFix(Uint32 &w, Uint32 &h) {
     w = h = 0;
@@ -475,6 +471,8 @@ static bool g_fpSeen = false;                          // the character has been
 static Uint64 g_vehLastFrame = ~0ull;
 static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
+static bool g_hideDriver = false;                        // v1.0.23: do not draw your character in vehicles (view, mirrors, shadows), ini hide_driver
+static float g_last240Any[3] = {0, 0, 0};                // translation of the last per-draw block in any pass
 static void *g_lastPipe = nullptr;                       // pipeline bound last (any pass)
 static std::unordered_set<void *> g_skinPipe;            // pipelines first-person hiding skipped a draw with (the character's)
 static float g_fpPiv[3] = {0, 0, 0};  // chase-camera pivot (camera-relative world coordinates)
@@ -657,17 +655,19 @@ static int g_vehDet = -1;                                    // vehicle detected
 static bool g_vehSure = false;                               // v1.0.21: recognised (cab parts or HUD panel), not the fallback "Truck"
 // v1.0.21: seat forward / back per vehicle, added to g_cabFwd (all vehicles). ini cockpit_forward_truck_m ...
 static float g_cabFwdVeh[kVehN] = {0, 0, 0, 0, 0};
+static float g_cabUpVeh[kVehN] = {0, 0, 0, 0, 0};            // v1.0.23: the same for the eye height, added to g_heightOff. ini cockpit_height_truck_m ...
 static int seatVehicle() { return g_vehSel > 0 ? g_vehSel - 1 : (g_inVeh && g_vehSure ? g_vehDet : -1); }
-static float seatForward() {  // eased over a moment: the vehicle is recognised a second or two after the cockpit view starts
-    static float cur = 0.0f;
+static void seatOffset(float &fwd, float &up) {  // eased over a moment: the vehicle is recognised a second or two after the cockpit view starts
+    static float cur[2] = {0.0f, 0.0f};
     static unsigned long long fr = 0;
     if (fr != g_frame) {
         const int v = seatVehicle();
-        const float want = g_cabFwd + (v >= 0 ? g_cabFwdVeh[v] : 0.0f);
-        cur = g_frame > fr + 30 || std::fabs(want - cur) < 0.0005f ? want : cur + 0.12f * (want - cur);
+        const float want[2] = {g_cabFwd + (v >= 0 ? g_cabFwdVeh[v] : 0.0f), g_heightOff + (v >= 0 ? g_cabUpVeh[v] : 0.0f)};
+        for (int i = 0; i < 2; i++) cur[i] = g_frame > fr + 30 || std::fabs(want[i] - cur[i]) < 0.0005f ? want[i] : cur[i] + 0.12f * (want[i] - cur[i]);
         fr = g_frame;
     }
-    return cur;
+    fwd = cur[0];
+    up = cur[1];
 }
 static int g_vehCand = -2;                                   // candidate seen in the recent frames (-1 = no panel)
 static ULONGLONG g_vehCandT = 0, g_vehEnterT = 0;
@@ -832,7 +832,17 @@ static int iniKey(const char *k, int d) {
     GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
     return b[0] ? textToVk(b, d) : d;
 }
-static void iniPut(const char *k, const char *v) { WritePrivateProfileStringA("vr", k, v, iniPath().c_str()); }
+// Every write rewrites the whole file (~0.6 ms), and a save goes through ~190 keys: closing the menu stalled the game for 115 ms.
+// Only values that differ from the last ones written go to the file. v = nullptr removes the key.
+static void iniPut(const char *k, const char *v) {
+    static std::mutex mx;
+    static std::unordered_map<std::string, std::string> last;
+    const std::string now = v ? std::string("=") + v : std::string();
+    std::lock_guard<std::mutex> g(mx);
+    auto it = last.find(k);
+    if (it != last.end() && it->second == now) return;
+    if (WritePrivateProfileStringA("vr", k, v, iniPath().c_str())) last[k] = now;
+}
 static void iniPutF(const char *k, float v) { char b[32]; snprintf(b, sizeof b, "%.3f", v); iniPut(k, b); }
 static void iniPutI(const char *k, int v) { char b[32]; snprintf(b, sizeof b, "%d", v); iniPut(k, b); }
 
@@ -862,12 +872,12 @@ static void saveSettings() {
     iniPutI("music_cab_width_cm", (int)std::lround(g_musCabW * 100.0f));
     iniPutI("music_height_pct", (int)std::lround(g_musAsp * 100.0f));
     iniPutI("music_cab_place_cm", (int)std::lround(g_musPlaceD * 100.0f));
-    for (int v = 0; v <= kVehN; v++) WritePrivateProfileStringA("vr", kMusCabOldIni[v], nullptr, iniPath().c_str());  // v0.10.0 per-vehicle spots
+    for (int v = 0; v <= kVehN; v++) iniPut(kMusCabOldIni[v], nullptr);  // v0.10.0 per-vehicle spots
     {
         char k[32];
         for (int i = 0; i < 32; i++) {
             snprintf(k, sizeof k, "music_cab_%d", i + 1);
-            if (i >= (int)g_musSpots.size()) { WritePrivateProfileStringA("vr", k, nullptr, iniPath().c_str()); continue; }
+            if (i >= (int)g_musSpots.size()) { iniPut(k, nullptr); continue; }
             const MusSpot &sp = g_musSpots[i];
             std::string v;
             char b[96];
@@ -915,9 +925,9 @@ static void saveSettings() {
     iniPutI("simhub_vehicle", g_vehSel);
     iniPutI("simhub_strength_pct", g_simStrength);
     iniPutI("simhub_tilt_max_deg", g_simTiltMax);
-    iniPutI("dyn_res", g_dynOn ? 1 : 0);
+    iniPut("dyn_res", nullptr);  // v1.0.23: dynamic resolution removed (every change stalls the picture)
+    iniPut("dyn_res_min_pct", nullptr);
     iniPutI("diag_joy", g_diagJoy ? 1 : 0);
-    iniPutI("dyn_res_min_pct", g_dynMin);
     iniPutI("vignette_mode", g_vigMode);
     iniPutI("vignette_pct", g_vigPct);
     iniPutI("vignette_turn_deg", g_vigDeg);
@@ -969,6 +979,8 @@ static void saveSettings() {
     iniPutI("game_clock_steady", g_gameClock ? 1 : 0);
     iniPutI("recenter_on_vehicle", g_vehRecenter ? 1 : 0);
     iniPutF("height_offset_m", g_heightOff);
+    for (int i = 0; i < kVehN; i++) iniPutF((std::string("cockpit_height_") + kVehId[i] + "_m").c_str(), g_cabUpVeh[i]);
+    iniPutI("hide_driver", g_hideDriver ? 1 : 0);
     iniPutF("cockpit_forward_m", g_cabFwd);
     for (int i = 0; i < kVehN; i++) iniPutF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), g_cabFwdVeh[i]);
     iniPutI("dual_eye", g_dualSetting ? 1 : 0);
@@ -1111,10 +1123,7 @@ static void loadSettings() {
     g_cockpitMouseLock = iniF("cockpit_mouse_lock", 1.0f) != 0.0f;
     if (iniF("settings_rev", 0.0f) < 95.0f) g_cockpitMouseLock = true;  // v1.0.18: cockpit mouse lock on by default (one-time)
     if (g_cockpitMouseLock) g_mouseBlock = true;
-    g_dynOn = iniF("dyn_res", 0.0f) != 0.0f;
     g_diagJoy = iniF("diag_joy", 1.0f) != 0.0f;
-    g_dynMin = (int)clampf(iniF("dyn_res_min_pct", 70.0f), 50.0f, 95.0f);
-    g_dynMin = (g_dynMin / 5) * 5;
     g_vigMode = (int)clampf(iniF("vignette_mode", 0.0f), 0.0f, 2.0f);
     g_vigPct = (int)clampf(iniF("vignette_pct", 50.0f), 10.0f, 300.0f);
     g_vigDeg = (int)clampf(iniF("vignette_turn_deg", 8.0f), 0.0f, 360.0f);
@@ -1130,7 +1139,9 @@ static void loadSettings() {
     g_perfHud = iniF("perf_overlay", 0.0f) != 0.0f;
     g_gameClock = iniF("game_clock_steady", 1.0f) != 0.0f;
     g_vehRecenter = iniF("recenter_on_vehicle", 0.0f) != 0.0f;
-    g_heightOff = clampf(iniF("height_offset_m", 0.0f), -2.0f, 3.0f);
+    g_heightOff = clampf(iniF("height_offset_m", 0.0f), -0.5f, 0.5f);
+    for (int i = 0; i < kVehN; i++) g_cabUpVeh[i] = clampf(iniF((std::string("cockpit_height_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
+    g_hideDriver = iniF("hide_driver", 0.0f) > 0.5f;
     g_cabFwd = clampf(iniF("cockpit_forward_m", 0.0f), -0.5f, 0.5f);
     for (int i = 0; i < kVehN; i++) g_cabFwdVeh[i] = clampf(iniF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
     g_dualSetting = iniF("dual_eye", 1.0f) != 0.0f;
@@ -2211,7 +2222,7 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
             }
         }
     }
-    float Vg[3][3], Ve[3][3], t[3], ev[3] = {xe.ev[0], xe.ev[1] + g_heightOff, xe.ev[2]};
+    float Vg[3][3], Ve[3][3], t[3], ev[3] = {xe.ev[0], xe.ev[1], xe.ev[2]};
     const float ev0[3] = {ev[0], ev[1], ev[2]};
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 3; j++) Vg[i][j] = f[48 + 4 * j + i];
@@ -2477,7 +2488,12 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
         if (eye == 0) g_rotLockOn = true;
     }
     if (eye == 0) for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) g_viewVg[i * 3 + j] = Vg[i][j];
-    if (g_inVeh && g_cplMode == 2 && !g_fpValid) ev[2] -= seatForward();  // along the cab (with the rotation lock), not along the head; -z is forward
+    if (g_inVeh && g_cplMode == 2 && !g_fpValid) {
+        float fwd, up;
+        seatOffset(fwd, up);
+        ev[2] -= fwd;
+        ev[1] += up;
+    }  // along the cab (with the rotation lock), not along the head; -z is forward
     if (g_posLock > 0 && g_inVeh && g_lockUse) {  // cockpit position lock: hold the eye at the camera's slow-average spot in the cab (removes shake and sway)
         const float lam = (float)g_posLock * 0.01f;
         for (int j = 0; j < 3; j++) dp[j] *= 1.0f - lam;  // the lock's spot already includes the swing-back
@@ -3170,10 +3186,39 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
 // A 5120-byte vertex uniform in slot 1 is a skeleton (bone palette): the draw that follows is a skinned character.
 // Called with the lock held. Finds the player's character (skinned draw nearest to where the chase camera looks, then tracked in
 // world space) and hides it in the colour passes.
+// Is this skinned draw (camera-relative model origin r) the driver? In the cockpit the character sits with the model origin about a
+// metre below the game camera (0.1 to 0.2 m sideways in the log). From outside it is the skinned character nearest to the line the
+// camera looks along (it circles the vehicle), followed from frame to frame; another person further away is left alone.
+static struct { float rel[3], best[3], score; unsigned long long frame, seen; bool have; } g_drv = {{0, 0, 0}, {0, 0, 0}, 1e9f, 0, 0, false};
+static bool driverDraw(const float *r, bool scene) {
+    if (g_cplMode == 2) return r[0] * r[0] + r[2] * r[2] < 1.0f && r[1] > -2.2f && r[1] < 0.5f;
+    if (g_drv.frame != g_frame) {  // adopt last frame's best
+        if (g_drv.score < 1e8f) { memcpy(g_drv.rel, g_drv.best, sizeof g_drv.rel); g_drv.have = true; g_drv.seen = g_frame; }
+        else if (g_frame - g_drv.seen > 30) g_drv.have = false;
+        g_drv.score = 1e9f;
+        g_drv.frame = g_frame;
+    }
+    if (scene) {
+        float along = 0.0f, lat2 = 0.0f;
+        for (int j = 0; j < 3; j++) along += r[j] * g_fpFw[j];
+        for (int j = 0; j < 3; j++) { const float d = r[j] - along * g_fpFw[j]; lat2 += d * d; }
+        if (along > 0.0f && along < 40.0f && lat2 < 36.0f && lat2 < g_drv.score) { g_drv.score = lat2; memcpy(g_drv.best, r, sizeof g_drv.best); }
+    }
+    if (!g_drv.have) return false;
+    float d2 = 0.0f;
+    for (int j = 0; j < 3; j++) { const float d = r[j] - g_drv.rel[j]; d2 += d * d; }
+    return d2 < 2.25f;
+}
 static void fpOnSkinned(SDL_GPUCommandBuffer *cmd) {
     auto it = g_cmd.find(cmd);
     if (it == g_cmd.end() || it->second.curPass < 0 || it->second.curPass >= (int)g_passes.size()) return;
     const PassRec &pass = g_passes[it->second.curPass];
+    if (g_hideDriver && g_inVeh && g_xrOk && driverDraw(g_last240Any, pass.ncolor > 0 && passIsSceneSized(pass))) {
+        g_fpSkip = true;
+        static unsigned long long lg = 0;
+        static int nLog = 0;
+        if (nLog < 12 && g_frame > lg + 600) { nLog++; lg = g_frame; logf("driver: hidden (camera mode %d, model origin %.2f %.2f %.2f m from the game camera, pass %ux%u)", g_cplMode, g_last240Any[0], g_last240Any[1], g_last240Any[2], (unsigned)pass.w, (unsigned)pass.h); }
+    }
     if (pass.ncolor == 0 || !pass.hasDepth || !passIsSceneSized(pass)) return;
     const float *r = g_fpLast240;
     const float c[3] = {r[0], r[1] + 1.0f, r[2]};  // roughly chest height above the model origin: this is where a level camera looks
@@ -3433,8 +3478,8 @@ static int g_panelVis = 99;        // rows that fit on the current tab (set when
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 101, 4, 156, 13, 9, 26, 157, 160, 40, 62, 106, -1},  // pitch offset, horizon roll, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
-    {3, 14, 15, 16, 2, 158, 159, 161, 41, 80, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
-    {17, 27, 19, 70, 71, 105, 72, 73, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, dynamic resolution on / minimum, steady game clock, performance overlay
+    {3, 14, 15, 16, 158, 159, 2, 163, 162, 161, 41, 80, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
+    {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, -1, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
     {81, 83, 82, 84, 89, 68, 87, 67, 88, -1, -1}, // force feedback on, third person, wheel device / strength, joystick device / strength, test pulse, debug overlay, status
@@ -3475,7 +3520,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 103: snprintf(name, ns, "Face cab forward on entering"); snprintf(val, vs, "%s", g_vehRecenter ? "On" : "Off"); break;
         case 104: snprintf(name, ns, "Steady game clock"); snprintf(val, vs, "%s", g_gameClock ? "On" : "Off"); break;
         case 101: snprintf(name, ns, "Horizon roll"); snprintf(val, vs, "%+.1f deg", g_rollOff); break;
-        case 2: snprintf(name, ns, "Eye height offset"); snprintf(val, vs, "%+.0f cm", g_heightOff * 100.0f); break;
+        case 2: snprintf(name, ns, "Cockpit eye height: all vehicles"); snprintf(val, vs, "%+.0f cm", g_heightOff * 100.0f); break;
         case 3: snprintf(name, ns, "First person on foot  [5 = toggle]"); snprintf(val, vs, "%s", g_fpOn ? "On" : "Off"); break;
         case 4: snprintf(name, ns, "World scale"); snprintf(val, vs, "%.2f x", g_xrScale); break;
         case 5: snprintf(name, ns, "UI panel width"); snprintf(val, vs, "%.1f m", g_uiWidth); break;
@@ -3489,6 +3534,14 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 13: snprintf(name, ns, "Both eyes every frame  [5]"); snprintf(val, vs, "%s", g_dualSetting ? "On" : "Off (alternate)"); break;
         case 14: snprintf(name, ns, "First person: eye height"); snprintf(val, vs, "%+.2f m", g_fpUp); break;
         case 158: snprintf(name, ns, "Cockpit seat: all vehicles"); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
+        case 162: snprintf(name, ns, "Hide your character in vehicles  [5]"); snprintf(val, vs, "%s", g_hideDriver ? "On" : "Off"); break;
+        case 163: {
+            const int v = seatVehicle();
+            snprintf(name, ns, "Cockpit eye height: %s", v >= 0 ? kVehName[v] : "this vehicle");
+            if (v >= 0) snprintf(val, vs, "%+.0f cm", g_cabUpVeh[v] * 100.0f);
+            else snprintf(val, vs, "%s", g_inVeh ? "Not recognised" : "Get in first");
+            break;
+        }
         case 159: {
             const int v = seatVehicle();
             snprintf(name, ns, "Cockpit seat: %s", v >= 0 ? kVehName[v] : "this vehicle");
@@ -3625,7 +3678,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             else snprintf(val, vs, "%s", gs == 0 ? "not offered" : "no data");
             break;
         }
-        case 40: snprintf(name, ns, g_dynOn ? "Render scale (maximum)  [5 = apply now]" : "Render scale  [5 = apply now]"); snprintf(val, vs, "%d %%%s", g_renderScale, sizePending() ? " *" : ""); break;
+        case 40: snprintf(name, ns, "Render scale  [5 = apply now]"); snprintf(val, vs, "%d %%%s", g_renderScale, sizePending() ? " *" : ""); break;
         case 157: {
             Uint32 w = 0, h = 0;
             snprintf(name, ns, "Resolution from  [5]");
@@ -3645,11 +3698,6 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 79: snprintf(name, ns, "Mouse smoothing"); if (g_msSmoothMs) snprintf(val, vs, "%d ms", g_msSmoothMs); else snprintf(val, vs, "Off"); break;
         case 71: snprintf(name, ns, "Vignette strength"); snprintf(val, vs, "%d %%", g_vigPct); break;
         case 105: snprintf(name, ns, "Vignette turn threshold (dynamic)"); snprintf(val, vs, "%d deg/s", g_vigDeg); break;
-        case 72: snprintf(name, ns, "Dynamic resolution  [5]"); if (g_dynOn) snprintf(val, vs, "On (now %d %%)", effScale()); else snprintf(val, vs, "Off"); break;
-        case 73:
-            snprintf(name, ns, "Dynamic resolution minimum");
-            snprintf(val, vs, "%d %%", g_dynMin);
-            break;
         case 74: snprintf(name, ns, "Motion strength"); snprintf(val, vs, "%d %%", g_simStrength); break;
         case 76: snprintf(name, ns, "Tilt limit"); snprintf(val, vs, "%d deg", g_simTiltMax); break;
         case 77:
@@ -3698,7 +3746,13 @@ static void panelAdjust(int i, int d) {
     switch (i) {
         case 1: g_pitchOff = clampf(g_pitchOff + 1.0f * d, -60.0f, 60.0f); break;
         case 101: g_rollOff = clampf(std::round((g_rollOff + 0.5f * d) * 2.0f) / 2.0f, -15.0f, 15.0f); break;
-        case 2: g_heightOff = clampf(std::round((g_heightOff + 0.01f * d) * 100.0f) / 100.0f, -2.0f, 3.0f); break;
+        case 2: g_heightOff = clampf(std::round((g_heightOff + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f); break;
+        case 162: g_hideDriver = !g_hideDriver; break;
+        case 163: {
+            const int v = seatVehicle();
+            if (v >= 0) g_cabUpVeh[v] = clampf(std::round((g_cabUpVeh[v] + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f);
+            break;
+        }
         case 3: g_fpOn = !g_fpOn; break;
         case 4: g_xrScale = clampf(std::round((g_xrScale + 0.05f * d) * 20.0f) / 20.0f, 0.1f, 10.0f); break;
         case 5: g_uiWidth = clampf(g_uiWidth + 0.1f * d, 0.5f, 6.0f); break;
@@ -3806,7 +3860,7 @@ static void panelAdjust(int i, int d) {
         case 156: g_camHook = !g_camHook; break;
         case 160: g_hudOwn = !g_hudOwn; break;
         case 161: g_mirHead = !g_mirHead; break;
-        case 157: g_hmdRes = !g_hmdRes; g_dynCur = 0; applyRenderScale(); break;
+        case 157: g_hmdRes = !g_hmdRes; applyRenderScale(); break;
         case 70: g_vigMode = (g_vigMode + 3 + d) % 3; break;
         case 79: g_msSmoothMs = (int)clampf((float)(g_msSmoothMs + 5 * d), 0.0f, 100.0f); break;
         case 71: g_vigPct = (int)clampf((float)(g_vigPct + 10 * d), 10.0f, 300.0f); break;
@@ -3815,8 +3869,6 @@ static void panelAdjust(int i, int d) {
             g_vigDeg = (int)clampf((float)(g_vigDeg + st * d), 0.0f, 360.0f);
             break;
         }
-        case 72: g_dynOn = !g_dynOn; if (!g_dynOn) { g_dynCur = 0; applyRenderScale(); } break;
-        case 73: g_dynMin = (int)clampf((float)(g_dynMin + 5 * d), 50.0f, 95.0f); break;
         case 74: g_simStrength = (int)clampf((float)(g_simStrength + 10 * d), 0.0f, 200.0f); break;
         case 76: g_simTiltMax = (int)clampf((float)(g_simTiltMax + 5 * d), 10.0f, 90.0f); break;
         case 54: g_fovMode = (g_fovMode + 3 + d) % 3; break;
@@ -3877,7 +3929,6 @@ static void panelAction(int i) {
     else if (i == 53) g_tpTrack = !g_tpTrack;
     else if (i == 27) g_cplAxes = 1 - g_cplAxes;
     else if (i == 40) applyRenderScale();
-    else if (i == 72) { g_dynOn = !g_dynOn; if (!g_dynOn) { g_dynCur = 0; applyRenderScale(); } }
     else if (i == 70) g_vigMode = (g_vigMode + 1) % 3;
     else if (i == 77) g_simTestMs = g_simTestMs ? 0 : (g_simOn ? GetTickCount64() : 0);
     else if (i == 54) g_fovMode = (g_fovMode + 1) % 3;
@@ -3886,7 +3937,8 @@ static void panelAction(int i) {
     else if (i == 156) g_camHook = !g_camHook;
     else if (i == 160) g_hudOwn = !g_hudOwn;
     else if (i == 161) g_mirHead = !g_mirHead;
-    else if (i == 157) { g_hmdRes = !g_hmdRes; g_dynCur = 0; applyRenderScale(); }
+    else if (i == 162) g_hideDriver = !g_hideDriver;
+    else if (i == 157) { g_hmdRes = !g_hmdRes; applyRenderScale(); }
     else if (i == 26) { g_loadScr = !g_loadScr; vrxr::setLoadingEnabled(g_loadScr || g_flat); }
     g_panelDirty = true;
 }
@@ -7594,23 +7646,6 @@ static void forceImmediatePresent() {  // the headset paces the game; a vsynced 
     logf("present mode: IMMEDIATE (so the desktop window does not add a second vsync wait): %s", ok ? "ok" : "failed");
 }
 
-// Dynamic resolution: once a second, compare the game's frame rate with the headset's refresh rate. Missed frames lower the render scale
-// (5 %, or 10 % when far behind); a long stretch with the headset waiting on the game raises it again, never above the Render scale setting.
-// Every change resizes the game's render targets, so steps are slow (cooldown) and an up-step that backfires locks further up-steps for a while.
-static void dynResTick() {  // once a second
-    static dynres::Refresh refresh;
-    static dynres::Scaler scaler;
-    const double P = refresh.update(vrxr::displayPeriodMs());  // always, so the full rate is known before the first slow second
-    if (!g_dynOn || !g_xrOk || g_flat || sizePending()) { scaler.pause(); return; }
-    const int cur = effScale(), next = scaler.step(g_fps, P, g_waitAvg, cur, g_dynMin, g_renderScale);
-    if (next == cur) return;
-    static int nLog = 0;
-    if (nLog++ < 300) logf("dynres: %.0f fps of %.0f Hz (runtime says %.1f ms): %d %% -> %d %%", g_fps, 1000.0 / P, vrxr::displayPeriodMs(), cur, next);
-    g_dynCur = next;
-    applyRenderScale();
-    g_panelDirty = true;
-}
-
 // ---- frame timing: where the time of a frame goes (game CPU, the mod, GPU) ----
 static double qpcNow() { LARGE_INTEGER q; QueryPerformanceCounter(&q); return (double)q.QuadPart; }
 static double qpcToMs(double d) { static double f = 0; if (f == 0) { LARGE_INTEGER q; QueryPerformanceFrequency(&q); f = (double)q.QuadPart; } return d * 1000.0 / f; }
@@ -7714,7 +7749,6 @@ static void perfTick() {    LARGE_INTEGER now, fq;
     if (dt >= 1.0) {
         g_fps = (float)(g_perfFrames / dt);
         g_waitAvg = (float)(g_perfWait / g_perfFrames);
-        dynResTick();
         if (g_frame % 5 < 2 || g_frame < 600)
             logf("input: PollEvent=%u mouse_motion_events=%u GetRelativeMouseState=%u (nonzero %u) GetMouseState=%u", g_inPoll,
                  g_inMotion, g_inRelCalls, g_inRelNonzero, g_inMouseState);
@@ -7964,8 +7998,6 @@ static SDL_GPURenderPass *SDLCALL H_SDL_BeginGPURenderPass(SDL_GPUCommandBuffer 
             g_fixW = g_fixH = 0;
             g_scaleApplied = 100;
             g_rsPct[0] = 100;
-            g_dynOn = false;
-            g_dynCur = 0;
             g_scaleMiss = 0;
             g_panelDirty = true;
         }
@@ -8133,8 +8165,6 @@ static void SDLCALL H_SDL_SetGPUViewport(SDL_GPURenderPass *a, const SDL_GPUView
                 logf("render scale: the game still renders at %.0f px wide (reported %u) - ignoring the scale, back to 100 %%", b->w, (unsigned)g_swapW);
                 g_scaleApplied = 100;
                 g_renderScale = 100;
-                g_dynOn = false;
-                g_dynCur = 0;
                 g_scaleMiss = 0;
                 g_panelDirty = true;
             }
@@ -8481,7 +8511,13 @@ static void SDLCALL H_SDL_BlitGPUTexture(SDL_GPUCommandBuffer *a, const SDL_GPUB
 static void SDLCALL H_SDL_PushGPUVertexUniformData(SDL_GPUCommandBuffer *a, Uint32 b, const void *c, Uint32 d) {
     float buf[kCamMax / 4];
     const void *use = c;
-    { Lock l; if (c) { if (g_collect) scanUniform("VERT", a, b, c, d); if (g_dual) recPush(a, 0, b, c, d); if (b == 1 && d == 5120 && !g_flat) fpOnSkinned(a); use = maybePatch(a, c, d, buf, 0, b); } }
+    { Lock l; if (c) { if (g_collect) scanUniform("VERT", a, b, c, d); if (g_dual) recPush(a, 0, b, c, d); 
+        if (b == 0) {  // the next object: the hiding ends
+            g_fpSkip = false;
+            if (d == 240) memcpy(g_last240Any, (const float *)c + 28, sizeof g_last240Any);
+        }
+        if (b == 1 && d == 5120 && !g_flat) fpOnSkinned(a);
+        use = maybePatch(a, c, d, buf, 0, b); } }
     g_real.SDL_PushGPUVertexUniformData(a, b, use, d);
 }
 static void SDLCALL H_SDL_PushGPUFragmentUniformData(SDL_GPUCommandBuffer *a, Uint32 b, const void *c, Uint32 d) {

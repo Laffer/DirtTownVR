@@ -1405,3 +1405,14 @@ Three changes from Patrick Veilleux's fork:
 - **The game's HUD has its own shape and size.** It is laid out for the monitor, whatever resolution, render scale or dynamic
   resolution the 3D view uses. New row "Game HUD shape" in the View tab: Monitor (default) or Same as the 3D view, ini `hud_own_shape`.
 - **Eye height offset** moved to the 1st pers. tab, next to the cockpit seat, and steps 1 cm instead of 5 cm.
+
+## v1.0.23
+- **Cockpit eye height per vehicle.** "Eye height offset" is now "Cockpit eye height: all vehicles", with a second row for the vehicle you
+  are in (for example "Cockpit eye height: Hauler") that is added to it, like the cockpit seat rows. 1 cm steps, up to 50 cm each way.
+  It now only acts in the cockpit view; before, it also raised the chase camera. Ini `height_offset_m`, `cockpit_height_truck_m` and so on.
+- New: **Hide your character in vehicles** (1st pers. tab, default off): your character is not drawn in the cab or from outside, nor
+  in the mirrors and shadows. Ini `hide_driver`. Log: `driver: hidden`.
+- **Dynamic resolution is removed.** Every change of the render scale stalls the picture for a moment, which was worse than what it fixed.
+  Set Render scale by hand.
+- Fix: closing the VR menu stalled the game for about 0.1 s, because all settings were written to the file one by one. Only changed ones
+  are written now.

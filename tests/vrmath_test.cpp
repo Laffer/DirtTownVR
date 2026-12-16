@@ -1,7 +1,6 @@
-// Mirror shear and dynamic render scale.
+// Mirror shear.
 #include <algorithm>
 #include <cmath>
-#include "dynres.h"
 #include "mirror_math.h"
 #include "test.h"
 
@@ -98,32 +97,4 @@ TEST(mirror_no_head_offset_changes_nothing_and_bad_ones_are_refused) {
     for (int i = 0; i < 16; i++) CHECK(std::fabs(m[i] - kVp[i]) < 1e-6f);
     CHECK(!mirrors::shearFor(n, -1.1, behind).valid);
     CHECK(!mirrors::shearFor(n, -1.1, farOff).valid);
-}
-
-TEST(dynres_half_rate_is_not_the_headset_rate) {
-    dynres::Refresh a;
-    CHECK(std::fabs(a.update(11.1) - 11.1) < 1e-9);
-    CHECK(std::fabs(a.update(22.2) - 11.1) < 1e-9);
-    CHECK(std::fabs(a.update(33.3) - 11.1) < 1e-9);
-    CHECK(std::fabs(a.update(13.9) - 13.9) < 1e-9);  // the user chose 72 Hz
-    dynres::Refresh b;
-    CHECK(std::fabs(b.update(22.2) - 11.1) < 1e-9);  // started slow
-}
-
-TEST(dynres_goes_down_at_half_rate_and_back_up) {
-    dynres::Scaler s;
-    int scale = 150;
-    // a machine that holds 90 fps up to 110 %, else the runtime halves the rate; no spare time is ever reported
-    for (int t = 0; t < 60; t++) scale = s.step(scale <= 110 ? 90 : 45, 11.1, 0.0, scale, 50, 150);
-    CHECK(scale <= 110 && scale >= 100);
-    int changes = 0, last = scale;
-    for (int t = 0; t < 1800; t++) {
-        scale = s.step(scale <= 110 ? 90 : 45, 11.1, 0.0, scale, 50, 150);
-        if (scale != last) { changes++; last = scale; }
-    }
-    CHECK(scale >= 95 && scale <= 115);
-    CHECK(changes < 40);  // half an hour: failed tries get rarer
-    for (int t = 0; t < 1800; t++) scale = s.step(90, 11.1, 0.0, scale, 50, 150);
-    CHECK(scale == 150);  // an easy scene: back to the full setting
-    CHECK(s.step(90, 11.1, 0.0, 150, 50, 120) == 120);  // the setting was lowered
 }
