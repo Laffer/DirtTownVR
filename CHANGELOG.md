@@ -1392,3 +1392,16 @@ Three changes from Patrick Veilleux's fork:
 - **Cockpit seat per vehicle** (1st pers. tab): the seat row is now "Cockpit seat: all vehicles", with a second row for the vehicle
   you are in (for example "Cockpit seat: Dozer"). Its value is added to the first one and kept per vehicle. A vehicle the mod does
   not recognise only uses the row for all vehicles. Ini `cockpit_forward_truck_m` and so on.
+
+## v1.0.22
+- **Mirrors shift with your head again.** The game draws the cab mirrors from its own camera's position. Head coupling used to move
+  that camera a little when you looked around; with the camera hook it stays put, so the mirror picture froze. The mirrors are now
+  reflected from where your head really is, so leaning also changes what you see. New row "Mirrors follow your head" in the
+  1st pers. tab (default on), ini `mirrors_follow_head`. Log: `mirror:`.
+- **Dynamic resolution works.** When the game missed the headset's rate, the runtime reported half of it (45 instead of 90 Hz) as the
+  target, so the mod saw no problem and never lowered the scale. It also never saw spare time, so it could not have gone back up. It
+  now remembers the headset's real rate, steps down when frames are late, and tries a step up after 20 s at full rate; a step that
+  does not hold is tried again later and later. The Comfort tab shows the scale in use. Log: `dynres:`.
+- **The game's HUD has its own shape and size.** It is laid out for the monitor, whatever resolution, render scale or dynamic
+  resolution the 3D view uses. New row "Game HUD shape" in the View tab: Monitor (default) or Same as the 3D view, ini `hud_own_shape`.
+- **Eye height offset** moved to the 1st pers. tab, next to the cockpit seat, and steps 1 cm instead of 5 cm.

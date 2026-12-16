@@ -71,15 +71,18 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 - **Print Screen** saves a screenshot of both eyes (left | right) to the `screenshots` folder next to the mod; with the VR menu open the menu is saved too.
 - The backslash-area key (`0xDC` on many layouts) toggles first person on foot. Rebind it in the panel.
 - The menus and HUD float in front of you as a panel. Move the real mouse as usual, the cursor is drawn on the panel.
+- **Game HUD shape** (View tab, default Monitor): the HUD keeps the monitor's shape and size whatever the 3D view is rendered at.
 
 ## 6. Features
 
 ### Stereo VR and head tracking
 - True stereo: both eyes are rendered every game frame, with the headset's own field of view and your head position (leaning and moving your head works).
-- **World scale** and **eye height** adjustments in the panel (default scale 1.0).
+- **World scale** (View tab, default 1.0) and **eye height offset** (1st pers. tab, 1 cm steps) adjustments in the panel.
 - **Match headset projection** (View tab, off by default): renders each eye with the headset's own asymmetric view frustum and submits exactly that field of view, instead of a symmetric one. Try it if the picture looks doubled (as if the IPD were too large) when the SteamVR dashboard is closed but fine when it is open.
 - **Resolution from** (View tab, default Headset): each eye is rendered at the size the headset's runtime asks for, so SteamVR's resolution setting works (change it before starting the game). Monitor = the game window's size, as before v1.0.19; on an ultrawide monitor that gives a blurry, jagged picture.
 - **Render scale** (50-150 %, step 5): a percentage of that size; Headset and Monitor each keep their own. Press 5 on the row to apply.
+- **Dynamic resolution** (Comfort tab, default off): lowers the render scale when the game misses the headset's rate and carefully raises it again, between its own minimum and the Render scale setting. Each change is a short hitch.
+- **Cab mirrors follow your head** (1st pers. tab, default on): leaning changes what you see in them. Both eyes share one mirror picture.
 - **Mirror** on the desktop window: off, current eye, or side by side. Loading screen in the headset while the game loads.
 - Auto-recenter countdown at the start (can be switched off).
 
@@ -168,8 +171,8 @@ output and the force feedback (wheel and FFB joystick).
 
 | Tab | Contents |
 |---|---|
-| View | pitch offset, eye height offset, world scale, both eyes every frame, camera hook, desktop mirror, loading screen, render scale, headset projection, play flat on the monitor |
-| 1st person | first person on foot, eye height / forward / pitch, cockpit seat forward / back, cockpit position and rotation lock, cockpit mouse lock, face cab forward on entering |
+| View | pitch offset, world scale, both eyes every frame, camera hook, desktop mirror, loading screen, resolution from, game HUD shape, render scale, headset projection, play flat on the monitor |
+| 1st person | first person on foot, eye height / forward / pitch, eye height offset, cockpit seat forward / back, mirrors follow your head, cockpit position and rotation lock, cockpit mouse lock, face cab forward on entering |
 | Comfort | head-coupled camera, axes, recalibrate mouse sensitivity, comfort vignette, dynamic resolution, steady game clock, performance overlay |
 | UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing |
 | SimHub | motion output on/off, UDP port, motion smoothing, view switch smoothing, vehicle for SimHub profile, live values and status |
@@ -217,6 +220,8 @@ Force feedback, SimHub output and controller bindings keep working in flat mode.
 | `simhub_strength_pct` | 100 | scales the tilt and accelerations sent to SimHub (0..200) |
 | `simhub_tilt_max_deg` | 60 | pitch / roll are soft-limited to this many degrees |
 | `diag_joy` | 1 | 1 = log joystick axes and the game's force feedback calls to vrprobe.log (diagnostics) |
+| `hud_own_shape` | 1 | the game's HUD keeps the monitor's shape and size; 0 = same as the 3D view |
+| `mirrors_follow_head` | 1 | cab mirrors are reflected from your head position |
 | `dyn_res`, `dyn_res_min_pct` | 0, 70 | dynamic resolution on/off and its lowest render scale; the Render scale setting is its maximum |
 | `vignette_mode`, `vignette_pct`, `vignette_turn_deg` | 0, 50, 8 | comfort vignette: 0 off, 1 dynamic (follows how fast the game camera turns), 2 always; strength 10..300 (100 = the old maximum); dynamic mode starts at this camera turning rate (deg/s, 0..360) and is full 52 deg/s above it; hidden while the VR menu is open |
 | `game_clock_steady` | 1 | 1 = the game's clock moves in headset frame steps, so turning vehicles rotate evenly |

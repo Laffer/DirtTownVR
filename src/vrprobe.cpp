@@ -28,6 +28,9 @@
 #include <SDL3/SDL_vulkan.h>
 #include <SDL3/SDL_gpu.h>
 // Platform-specific types that SDL_dynapi_procs.h refers to (from the SDL source tree).
+#include <intrin.h>
+#include "dynres.h"
+#include "mirror_math.h"
 #include "core/SDL_core_unsupported.h"
 #include "video/SDL_video_unsupported.h"
 #include "dynapi/SDL_dynapi_unsupported.h"
@@ -71,7 +74,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.21"
+#define VR_VERSION "v1.0.22"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -425,6 +428,12 @@ static Uint32 g_fixW = 0, g_fixH = 0;                     // headset resolution 
 static int g_scaleApplied = 100;                          // render scale in effect: the size reported to the game
 static Uint32 g_realSwapW = 0, g_realSwapH = 0;           // the real swapchain size
 static int g_scaleMiss = 0;
+// v1.0.22: the game's HUD (ImGui) asks for the window size itself, apart from the 3D renderer. It gets the real window's size, so
+// the HUD keeps the monitor's shape and size whatever the 3D view is rendered at. g_hudW/H: what it was told last.
+static bool g_hudOwn = true;                              // ini hud_own_shape
+static Uint32 g_hudW = 0, g_hudH = 0;
+static SDL_GPURenderPass *g_hudFitPass = nullptr;         // the HUD drawn over the 3D picture (no headset frame): fitted to its size
+static bool g_mirHead = true;                             // v1.0.22: vehicle mirrors are reflected from the head position, ini mirrors_follow_head
 // Comfort: dynamic resolution and vignette
 static bool g_dynOn = false;                              // dynamic resolution: steps the render scale between the minimum and the Render scale setting
 static int g_dynMin = 70;                                 // lowest render scale (percent) dynamic resolution may use
@@ -938,6 +947,8 @@ static void saveSettings() {
         iniPutI("headset_scale_pct", g_rsPct[1]);
         iniPutI("headset_resolution", g_hmdRes ? 1 : 0);
         iniPutI("seat_still", g_seatStill ? 1 : 0);
+        iniPutI("hud_own_shape", g_hudOwn ? 1 : 0);
+        iniPutI("mirrors_follow_head", g_mirHead ? 1 : 0);
         iniPutI("camera_hook", g_camHook ? 1 : 0);
     }
     iniPutI("match_headset_fov", g_matchFov ? 1 : 0);
@@ -1140,6 +1151,8 @@ static void loadSettings() {
     g_matchFov = iniF("match_headset_fov", 0.0f) > 0.5f;
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
     g_seatStill = iniF("seat_still", 1.0f) > 0.5f;
+    g_hudOwn = iniF("hud_own_shape", 1.0f) > 0.5f;
+    g_mirHead = iniF("mirrors_follow_head", 1.0f) > 0.5f;
     g_fovMode = (int)clampf(iniF("fov_mode", 0.0f), 0.0f, 2.0f);
     g_fovInner = (int)clampf(iniF("fov_inner_pct", 40.0f), 10.0f, 95.0f);
     g_fovOuter = (int)clampf(iniF("fov_outer_pct", 75.0f), (float)g_fovInner + 5.0f, 150.0f);
@@ -1916,9 +1929,32 @@ static void labFrame() {
 }
 static void xrLogSink(const char *msg) { logf("%s", msg); }
 
+static Uint32 hudW() { return g_hudW ? g_hudW : g_swapW; }
+static Uint32 hudH() { return g_hudH ? g_hudH : g_swapH; }
+static Uint32 g_uiTexW = 0, g_uiTexH = 0;
+static SDL_GPUTextureFormat g_uiTexFmt = SDL_GPU_TEXTUREFORMAT_INVALID;
+static void ensureUiTexture(SDL_GPUTextureFormat fmt) {  // the HUD's picture, at the size the HUD is laid out for
+    const Uint32 w = hudW(), h = hudH();
+    if (!w || !h || (g_uiTex && g_uiTexW == w && g_uiTexH == h && g_uiTexFmt == fmt)) return;
+    if (g_uiTex) g_real.SDL_ReleaseGPUTexture(g_device, g_uiTex);
+    SDL_GPUTextureCreateInfo ci;
+    memset(&ci, 0, sizeof ci);
+    ci.type = SDL_GPU_TEXTURETYPE_2D;
+    ci.format = fmt;
+    ci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ci.width = w;
+    ci.height = h;
+    ci.layer_count_or_depth = 1;
+    ci.num_levels = 1;
+    ci.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    g_uiTex = g_real.SDL_CreateGPUTexture(g_device, &ci);
+    g_uiTexW = w; g_uiTexH = h; g_uiTexFmt = fmt;
+    logf("hud: picture %ux%u (3D view %ux%u)", w, h, g_swapW, g_swapH);
+}
 static void ensureEyeTextures() {
     if (!g_device || !g_window || g_swapW == 0 || g_swapH == 0) return;
     const SDL_GPUTextureFormat fmt = g_real.SDL_GetGPUSwapchainTextureFormat(g_device, g_window);
+    ensureUiTexture(fmt);
     if (g_eyeTex[0] && g_eyeW == g_swapW && g_eyeH == g_swapH && g_eyeFmt == fmt) return;
     for (int i = 0; i < 2; i++) {
         if (g_eyeTex[i]) g_real.SDL_ReleaseGPUTexture(g_device, g_eyeTex[i]);
@@ -1933,20 +1969,6 @@ static void ensureEyeTextures() {
         ci.num_levels = 1;
         ci.sample_count = SDL_GPU_SAMPLECOUNT_1;
         g_eyeTex[i] = g_real.SDL_CreateGPUTexture(g_device, &ci);
-    }
-    {
-        if (g_uiTex) g_real.SDL_ReleaseGPUTexture(g_device, g_uiTex);
-        SDL_GPUTextureCreateInfo ci;
-        memset(&ci, 0, sizeof ci);
-        ci.type = SDL_GPU_TEXTURETYPE_2D;
-        ci.format = fmt;
-        ci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        ci.width = g_swapW;
-        ci.height = g_swapH;
-        ci.layer_count_or_depth = 1;
-        ci.num_levels = 1;
-        ci.sample_count = SDL_GPU_SAMPLECOUNT_1;
-        g_uiTex = g_real.SDL_CreateGPUTexture(g_device, &ci);
     }
     g_eyeW = g_swapW; g_eyeH = g_swapH; g_eyeFmt = fmt;
     logf("stereo: eye textures %ux%u fmt=%d -> %p %p", g_eyeW, g_eyeH, (int)fmt, (void *)g_eyeTex[0], (void *)g_eyeTex[1]);
@@ -2904,6 +2926,114 @@ static void recPush(void *cmd, int stage, Uint32 slot, const void *data, Uint32 
     }
 }
 
+// v1.0.22: the vehicle mirrors (see mirror_math.h). The game reflects its own camera's position, which knows nothing of the head,
+// so the picture in a mirror stood still when you moved. A mirror pass (square colour target with depth, before the scene) is
+// recognised by looking along the normal of a mirror the game drew in the last frame; its matrices are changed, and the same
+// change goes into the block the mirror glass is drawn with (384 bytes: 3 view-projections, centres, normals, two axes).
+struct MirrorSeen { float n[3]; double k; };
+static MirrorSeen g_mirSeen[3];                            // the mirrors drawn last, from the glass block
+static int g_mirSeenN = 0;
+static unsigned long long g_mirSeenF = 0;
+struct MirrorPass { float m[16], mNew[16]; mirrors::Shear s; };
+static MirrorPass g_mirPass[3];                            // this frame's changed passes
+static int g_mirPassN = 0, g_mirCur = -1;                  // g_mirCur: the one being rendered
+static unsigned long long g_mirPassF = 0;
+static bool sameMatrix(const float *a, const float *b) {
+    float err = 0.0f, mag = 0.0f;
+    for (int i = 0; i < 16; i++) { err = std::fmax(err, std::fabs(a[i] - b[i])); mag = std::fmax(mag, std::fabs(b[i])); }
+    return err <= 1e-4f + 1e-5f * mag;
+}
+static bool mirrorOffset(double (&o)[3]) {  // the middle of the two eyes from the game camera, as rendered in the last frame
+    for (int e = 0; e < 2; e++)
+        if (g_vwFrame[e] == ~0ull || g_frame - g_vwFrame[e] > 2) return false;
+    for (int i = 0; i < 3; i++) o[i] = 0.5 * ((double)g_vwOff[0][i] + g_vwOff[1][i]);
+    return true;
+}
+static bool mirrorBlock(float *f, Uint32 len) {  // a uniform block pushed in a pass that is not the scene; true = changed
+    if (g_mirPassF != g_frame) { g_mirPassF = g_frame; g_mirPassN = 0; g_mirCur = -1; }
+    if (isCamLen(len)) {
+        g_mirCur = -1;
+        for (int i = 0; i < g_mirPassN && g_mirCur < 0; i++) if (sameMatrix(f, g_mirPass[i].m)) g_mirCur = i;
+        if (g_mirCur < 0) {
+            if (!isCameraBlock(f) || g_mirPassN >= 3 || g_mirSeenN == 0 || g_frame - g_mirSeenF > 2) return false;
+            const double n[3] = {f[3], f[7], f[11]};
+            int best = -1;
+            double dot = 0.97;
+            for (int i = 0; i < g_mirSeenN; i++) {
+                const double v = n[0] * g_mirSeen[i].n[0] + n[1] * g_mirSeen[i].n[1] + n[2] * g_mirSeen[i].n[2];
+                if (v > dot) { dot = v; best = i; }
+            }
+            double o[3];
+            if (best < 0 || !mirrorOffset(o)) return false;
+            const mirrors::Shear s = mirrors::shearFor(n, -f[15] / (1.0 + g_mirSeen[best].k), o);
+            if (!s.valid) return false;
+            g_mirCur = g_mirPassN++;
+            MirrorPass &p = g_mirPass[g_mirCur];
+            memcpy(p.m, f, sizeof p.m);
+            mirrors::viewProj(f, s, p.mNew);
+            p.s = s;
+            static int nLog = 0;
+            if (nLog < 10 && (nLog < 2 || (g_frame % 900) == 0)) {
+                nLog++;
+                logf("mirror: %d of %d, eye %.2f m from the glass, head %.2f %.2f %.2f m from the game camera, width factor %.2f", best + 1, g_mirSeenN,
+                     f[15] / (1.0 + g_mirSeen[best].k) + o[0] * n[0] + o[1] * n[1] + o[2] * n[2], o[0], o[1], o[2], 1.0 / g_mirSeen[best].k);
+            }
+        }
+        const MirrorPass &p = g_mirPass[g_mirCur];
+        float inv[16];
+        mirrors::invViewProj(f + 16, p.s, inv);
+        memcpy(f, p.mNew, sizeof p.mNew);
+        memcpy(f + 16, inv, sizeof inv);
+        return true;
+    }
+    if (g_mirCur < 0) return false;
+    const MirrorPass &p = g_mirPass[g_mirCur];
+    if (len == 80) {
+        if (!sameMatrix(f, p.m)) return false;
+        memcpy(f, p.mNew, sizeof p.mNew);
+        return true;
+    }
+    if (len != 240) return false;
+    float out[16], err = 0.0f, mag = 0.0f;
+    for (int c = 0; c < 4; c++)
+        for (int r = 0; r < 4; r++) {
+            float was = 0.0f, now = 0.0f;
+            for (int j = 0; j < 4; j++) { was += p.m[4 * j + r] * f[16 + 4 * c + j]; now += p.mNew[4 * j + r] * f[16 + 4 * c + j]; }
+            err = std::fmax(err, std::fabs(was - f[4 * c + r]));
+            mag = std::fmax(mag, std::fabs(f[4 * c + r]));
+            out[4 * c + r] = now;
+        }
+    if (err > 1e-3f + 1e-4f * mag) return false;
+    memcpy(f, out, sizeof out);
+    return true;
+}
+// The block the mirror glass is drawn with, in the scene pass (both eyes): remembers the mirrors, and puts in the matrices the
+// mirror passes were really rendered with.
+static bool mirrorGlass(float *f, bool learn) {
+    const float *c = f + 48, *n = f + 60;
+    if (learn) {
+        MirrorSeen seen[3];
+        int k = 0;
+        for (int i = 0; i < 3; i++) {
+            const float *ni = n + 4 * i;
+            if (c[4 * i + 3] < 0.5f || std::fabs(ni[0] * ni[0] + ni[1] * ni[1] + ni[2] * ni[2] - 1.0f) > 0.02f) continue;
+            const double w = mirrors::widthFactor(f + 16 * i, c + 4 * i, ni);
+            if (!(w > 0.02 && w < 1.5)) continue;
+            memcpy(seen[k].n, ni, sizeof seen[k].n);
+            seen[k++].k = w;
+        }
+        memcpy(g_mirSeen, seen, sizeof seen);
+        g_mirSeenN = k;
+        g_mirSeenF = g_frame;
+    }
+    if (g_mirPassF != g_frame) return false;
+    bool any = false;
+    for (int i = 0; i < 3; i++)
+        for (int p = 0; p < g_mirPassN; p++)
+            if (c[4 * i + 3] > 0.5f && sameMatrix(f + 16 * i, g_mirPass[p].m)) { memcpy(f + 16 * i, g_mirPass[p].mNew, 16 * sizeof(float)); any = true; break; }
+    return any;
+}
+
 static bool g_replayWater = false;  // the right-eye replay has a water pipeline bound
 static void replayPush(SDL_GPUCommandBuffer *cmd, const RecPass &rp, const RecOp &o) {
     float buf[kCamMax / 4];
@@ -2917,6 +3047,10 @@ static void replayPush(SDL_GPUCommandBuffer *cmd, const RecPass &rp, const RecOp
             fragCamStore(1, buf, o.n);
             if (g_replayWater) waterBlock(g_fragCam[1].data(), o.n / 4, 1, buf);
         }
+    }
+    if (o.n == 384 && o.op == OP_PUSH_V && o.a == 1 && g_mirHead) {  // the mirror glass
+        memcpy(buf, src, o.n);
+        if (mirrorGlass(buf, false)) use = buf;
     }
     if (o.op == OP_PUSH_V) g_real.SDL_PushGPUVertexUniformData(cmd, o.a, use, o.n);
     else g_real.SDL_PushGPUFragmentUniformData(cmd, o.a, use, o.n);
@@ -3104,12 +3238,18 @@ static const void *maybePatch(SDL_GPUCommandBuffer *cmd, const void *data, Uint3
         }
         return data;
     }
-    if (!g_stereo || !data || !g_eyeTex[0] || (!isCamLen(len) && len != 240 && !(len == 80 && stage == 0))) return data;
+    const bool glass = len == 384 && stage == 0 && slot == 1;
+    if (!g_stereo || !data || !g_eyeTex[0] || (!isCamLen(len) && len != 240 && !(len == 80 && stage == 0) && !glass)) return data;
     auto it = g_cmd.find(cmd);
     if (it == g_cmd.end() || it->second.curPass < 0 || it->second.curPass >= (int)g_passes.size()) return data;
     const PassRec &pass = g_passes[it->second.curPass];
-    if (!passIsSceneSized(pass)) return data;
+    if (!passIsSceneSized(pass)) {
+        if (!g_mirHead || glass || !g_xrOk || !g_xrFrameValid || pass.ncolor == 0 || pass.w != pass.h || pass.w > 1024) return data;
+        memcpy(buf, data, len);
+        return mirrorBlock(buf, len) ? buf : data;
+    }
     memcpy(buf, data, len);
+    if (glass) return g_mirHead && g_xrOk && g_xrFrameValid && mirrorGlass(buf, true) ? buf : data;
     if (len == 240 && stage == 0 && g_xrOk && g_xrFrameValid && g_eye == 0 && pass.hasDepth) labSample(buf);
     if (len == 240 && stage == 0 && slot == 0) {  // remember the model origin; a skinned draw announces itself with a bone palette push next
         g_fpSkip = false;
@@ -3292,8 +3432,8 @@ static int g_panelScroll[NTAB] = {};  // first row shown, per tab
 static int g_panelVis = 99;        // rows that fit on the current tab (set when the panel is drawn)
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
-    {1, 101, 2, 4, 156, 13, 9, 26, 157, 40, 62, 106, -1},  // pitch offset, eye height, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
-    {3, 14, 15, 16, 158, 159, 41, 80, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
+    {1, 101, 4, 156, 13, 9, 26, 157, 160, 40, 62, 106, -1},  // pitch offset, horizon roll, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
+    {3, 14, 15, 16, 2, 158, 159, 161, 41, 80, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 72, 73, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, dynamic resolution on / minimum, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, -1, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
@@ -3335,7 +3475,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 103: snprintf(name, ns, "Face cab forward on entering"); snprintf(val, vs, "%s", g_vehRecenter ? "On" : "Off"); break;
         case 104: snprintf(name, ns, "Steady game clock"); snprintf(val, vs, "%s", g_gameClock ? "On" : "Off"); break;
         case 101: snprintf(name, ns, "Horizon roll"); snprintf(val, vs, "%+.1f deg", g_rollOff); break;
-        case 2: snprintf(name, ns, "Eye height offset"); snprintf(val, vs, "%+.2f m", g_heightOff); break;
+        case 2: snprintf(name, ns, "Eye height offset"); snprintf(val, vs, "%+.0f cm", g_heightOff * 100.0f); break;
         case 3: snprintf(name, ns, "First person on foot  [5 = toggle]"); snprintf(val, vs, "%s", g_fpOn ? "On" : "Off"); break;
         case 4: snprintf(name, ns, "World scale"); snprintf(val, vs, "%.2f x", g_xrScale); break;
         case 5: snprintf(name, ns, "UI panel width"); snprintf(val, vs, "%.1f m", g_uiWidth); break;
@@ -3494,6 +3634,8 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             else snprintf(val, vs, "Headset");
             break;
         }
+        case 160: snprintf(name, ns, "Game HUD shape  [5]"); snprintf(val, vs, "%s", !g_hudW ? "Same as the 3D view (fixed)" : g_hudOwn ? "Monitor" : "Same as the 3D view"); break;
+        case 161: snprintf(name, ns, "Mirrors follow your head  [5]"); snprintf(val, vs, "%s", g_mirHead ? "On" : "Off"); break;
         case 70: {
             static const char *vm[] = {"Off", "Dynamic", "Always"};
             snprintf(name, ns, "Comfort vignette");
@@ -3503,11 +3645,10 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 79: snprintf(name, ns, "Mouse smoothing"); if (g_msSmoothMs) snprintf(val, vs, "%d ms", g_msSmoothMs); else snprintf(val, vs, "Off"); break;
         case 71: snprintf(name, ns, "Vignette strength"); snprintf(val, vs, "%d %%", g_vigPct); break;
         case 105: snprintf(name, ns, "Vignette turn threshold (dynamic)"); snprintf(val, vs, "%d deg/s", g_vigDeg); break;
-        case 72: snprintf(name, ns, "Dynamic resolution  [5]"); snprintf(val, vs, "%s", g_dynOn ? "On" : "Off"); break;
+        case 72: snprintf(name, ns, "Dynamic resolution  [5]"); if (g_dynOn) snprintf(val, vs, "On (now %d %%)", effScale()); else snprintf(val, vs, "Off"); break;
         case 73:
             snprintf(name, ns, "Dynamic resolution minimum");
-            if (g_dynOn && g_dynCur > 0) snprintf(val, vs, "%d %%  (now %d %%)", g_dynMin, effScale());
-            else snprintf(val, vs, "%d %%", g_dynMin);
+            snprintf(val, vs, "%d %%", g_dynMin);
             break;
         case 74: snprintf(name, ns, "Motion strength"); snprintf(val, vs, "%d %%", g_simStrength); break;
         case 76: snprintf(name, ns, "Tilt limit"); snprintf(val, vs, "%d deg", g_simTiltMax); break;
@@ -3557,7 +3698,7 @@ static void panelAdjust(int i, int d) {
     switch (i) {
         case 1: g_pitchOff = clampf(g_pitchOff + 1.0f * d, -60.0f, 60.0f); break;
         case 101: g_rollOff = clampf(std::round((g_rollOff + 0.5f * d) * 2.0f) / 2.0f, -15.0f, 15.0f); break;
-        case 2: g_heightOff = clampf(g_heightOff + 0.05f * d, -2.0f, 3.0f); break;
+        case 2: g_heightOff = clampf(std::round((g_heightOff + 0.01f * d) * 100.0f) / 100.0f, -2.0f, 3.0f); break;
         case 3: g_fpOn = !g_fpOn; break;
         case 4: g_xrScale = clampf(std::round((g_xrScale + 0.05f * d) * 20.0f) / 20.0f, 0.1f, 10.0f); break;
         case 5: g_uiWidth = clampf(g_uiWidth + 0.1f * d, 0.5f, 6.0f); break;
@@ -3663,6 +3804,8 @@ static void panelAdjust(int i, int d) {
         case 40: g_renderScale = (int)clampf((float)(g_renderScale + 5 * d), 50.0f, 150.0f); break;
         case 62: g_matchFov = !g_matchFov; break;
         case 156: g_camHook = !g_camHook; break;
+        case 160: g_hudOwn = !g_hudOwn; break;
+        case 161: g_mirHead = !g_mirHead; break;
         case 157: g_hmdRes = !g_hmdRes; g_dynCur = 0; applyRenderScale(); break;
         case 70: g_vigMode = (g_vigMode + 3 + d) % 3; break;
         case 79: g_msSmoothMs = (int)clampf((float)(g_msSmoothMs + 5 * d), 0.0f, 100.0f); break;
@@ -3741,6 +3884,8 @@ static void panelAction(int i) {
     else if (i == 63) g_fovDebug = 1 - g_fovDebug;
     else if (i == 62) g_matchFov = !g_matchFov;
     else if (i == 156) g_camHook = !g_camHook;
+    else if (i == 160) g_hudOwn = !g_hudOwn;
+    else if (i == 161) g_mirHead = !g_mirHead;
     else if (i == 157) { g_hmdRes = !g_hmdRes; g_dynCur = 0; applyRenderScale(); }
     else if (i == 26) { g_loadScr = !g_loadScr; vrxr::setLoadingEnabled(g_loadScr || g_flat); }
     g_panelDirty = true;
@@ -5161,7 +5306,7 @@ static void vehDetect() {
             o += snprintf(b + o, sizeof b - o, " %dx%d@%d,%d", r.w, r.h, r.x, r.y); k++;
         }
         b[o] = 0;
-        logf("vehicle: HUD rects this frame (%d draws, render %dx%d):%s", g_hudN, (int)g_swapW, (int)g_swapH, o ? b : " none");
+        logf("vehicle: HUD rects this frame (%d draws, HUD %dx%d):%s", g_hudN, (int)hudW(), (int)hudH(), o ? b : " none");
     }
     const int cabV = cabVehicle();
     if (cabV >= 0) {
@@ -5170,19 +5315,20 @@ static void vehDetect() {
         if (g_vehDet != cabV) { g_vehDet = cabV; logf("vehicle detected: %s (cab parts)", kVehName[cabV]); g_panelDirty = true; }
         return;
     }
-    if (g_hudN <= 0 || g_swapH == 0) return;
+    const int hudHgt = (int)hudH();
+    if (g_hudN <= 0 || hudHgt == 0) return;
     // Bottom-left HUD panel size at 3840 x 2160 -> vehicle. Demo: dozer 627x167, loaders 400x167, hauler 385x133. Full game
     // (v0.9.61 drive-through): excavator 374x165, large loader 371x165, hauler 277x141, dozer 456x117, truck 281x75. The loader
     // and excavator differ by 3 px, so the closest size wins, not the first within the tolerance.
     static const int sz[][3] = {{627, 167, 3}, {400, 167, 1}, {385, 133, 2}, {374, 165, 4}, {371, 165, 1}, {277, 141, 2}, {456, 117, 3}, {281, 75, 0},
                                {227, 196, 2}, {273, 196, 1}, {273, 136, 3}, {219, 114, 0}, {277, 196, 4}};  // game build 27366926 (v1.0.17: all five)
     const int nSz = (int)(sizeof sz / sizeof sz[0]);
-    const double sc = (double)(g_fixW && g_realSwapH ? g_realSwapH : g_swapH) / 2160.0;  // the HUD keeps the size it got for the window
+    const double sc = (double)(g_hudOwn && g_hudH ? g_hudH : g_fixW && g_realSwapH ? g_realSwapH : g_swapH) / 2160.0;  // the HUD keeps the size it got for the window
     const int tol = (int)std::fmax(2.0, 6.0 * sc + 0.5);
     int cand = -1, cw = 0, ch = 0, bestE = 1 << 30;
     for (int i = 0; i < g_hudN; i++) {
         const SDL_Rect &r = g_hud[i].r;
-        if (r.x > (int)(60.0 * sc) || r.y < (int)(g_swapH / 2)) continue;  // bottom-left corner only
+        if (r.x > (int)(60.0 * sc) || r.y < hudHgt / 2) continue;  // bottom-left corner only
         for (int k = 0; k < nSz; k++) {
             const int ew = std::abs(r.w - (int)std::lround(sz[k][0] * sc)), eh = std::abs(r.h - (int)std::lround(sz[k][1] * sc));
             if (ew <= tol && eh <= tol && ew + eh < bestE) { bestE = ew + eh; cand = sz[k][2]; cw = r.w; ch = r.h; }
@@ -5193,9 +5339,9 @@ static void vehDetect() {
         if (cand < 0 && loggedEnter != g_vehEnterT && now - g_vehEnterT > 2500)
             for (int i = 0; i < g_hudN; i++) {
                 const SDL_Rect &r = g_hud[i].r;
-                if (r.x > (int)(60.0 * sc) || r.y < (int)(g_swapH / 2)) continue;
+                if (r.x > (int)(60.0 * sc) || r.y < hudHgt / 2) continue;
                 loggedEnter = g_vehEnterT;
-                logf("vehicle: unknown HUD panel %dx%d at %d,%d (render %dx%d): reported as %s", r.w, r.h, r.x, r.y, (int)g_swapW, (int)g_swapH, kVehName[0]);
+                logf("vehicle: unknown HUD panel %dx%d at %d,%d (HUD %dx%d): reported as %s", r.w, r.h, r.x, r.y, (int)hudW(), (int)hudH(), kVehName[0]);
                 break;
             }
     }
@@ -6842,8 +6988,8 @@ static void xrFrameEnd(int renderedEye) {
         ov.eye2TanV = g_xe[1].tanV;
     }
     if (g_xrFrameValid && g_vrGetTexRes && g_eyeW && g_eyeH) {
-        float W = g_uiWidth, H = W * (float)g_eyeH / (float)g_eyeW;
-        if (g_fixW) {  // v1.0.19: the HUD image has the headset's shape: the same area as a 16:9 panel of this width, or it would reach far up and down
+        float W = g_uiWidth, H = W * (float)hudH() / (float)hudW();
+        if (g_fixW && hudW() == g_eyeW && hudH() == g_eyeH) {  // v1.0.19: the HUD image has the headset's shape: the same area as a 16:9 panel of this width, or it would reach far up and down
             const float asp = (float)g_eyeW / (float)g_eyeH;
             H = g_uiWidth * std::sqrt(9.0f / 16.0f / asp);
             W = H * asp;
@@ -6851,8 +6997,8 @@ static void xrFrameEnd(int renderedEye) {
         const bool uiShown = g_uiTex && g_uiPassesThisFrame > 0;
         if (uiShown) {
             ov.uiRes = g_vrGetTexRes(g_uiTex);
-            ov.uiW = g_eyeW;
-            ov.uiH = g_eyeH;
+            ov.uiW = g_uiTexW;
+            ov.uiH = g_uiTexH;
             ov.uiFmt = dxgiFromSdl(g_eyeFmt);
             for (int k = 0; k < 4; k++) ov.ui.q[k] = g_qref[k];
             placeInHeadFrame(0.0f, 0.0f, -g_uiDist, ov.ui.p);
@@ -7451,41 +7597,18 @@ static void forceImmediatePresent() {  // the headset paces the game; a vsynced 
 // Dynamic resolution: once a second, compare the game's frame rate with the headset's refresh rate. Missed frames lower the render scale
 // (5 %, or 10 % when far behind); a long stretch with the headset waiting on the game raises it again, never above the Render scale setting.
 // Every change resizes the game's render targets, so steps are slow (cooldown) and an up-step that backfires locks further up-steps for a while.
-static void dynResTick() {
-    static int late = 0, slack = 0, cool = 0, upLock = 0, sinceUp = 999, warm = 0;
-    if (!g_dynOn || !g_xrOk || g_panelOpen || g_flat) { late = slack = 0; warm = 0; return; }
-    const double P = vrxr::displayPeriodMs();
-    if (P <= 1.0 || g_fps <= 1.0f) return;
-    if (++warm < 8) return;  // settle after start / the menu closing
-    if (upLock > 0) upLock--;
-    if (sinceUp < 999) sinceUp++;
-    if (cool > 0) { cool--; late = slack = 0; return; }
-    const double target = 1000.0 / P;
-    const bool isLate = (double)g_fps < 0.92 * target;
-    const bool hasSlack = !isLate && g_waitAvg >= 0.22 * (float)P;
-    late = isLate ? late + 1 : 0;
-    slack = hasSlack ? slack + 1 : 0;
-    const int maxS = g_renderScale, minS = g_dynMin < maxS ? g_dynMin : maxS;
-    const int cur = effScale();
-    int next = cur;
-    if (late >= 2 && cur > minS) {
-        next = cur - ((double)g_fps < 0.7 * target ? 10 : 5);
-        if (next < minS) next = minS;
-        upLock = (sinceUp < 12) ? 90 : 25;  // went down right after going up: stay down longer
-        logf("dynres: %.0f fps vs %.0f Hz, waiting %.1f ms: %d %% -> %d %%", g_fps, target, g_waitAvg, cur, next);
-    } else if (slack >= 8 && cur < maxS && upLock <= 0) {
-        next = cur + 5;
-        if (next > maxS) next = maxS;
-        sinceUp = 0;
-        logf("dynres: %.0f fps vs %.0f Hz, waiting %.1f ms: %d %% -> %d %%", g_fps, target, g_waitAvg, cur, next);
-    }
-    if (next != cur) {
-        g_dynCur = next;
-        cool = 4;
-        late = slack = 0;
-        applyRenderScale();
-        g_panelDirty = true;
-    }
+static void dynResTick() {  // once a second
+    static dynres::Refresh refresh;
+    static dynres::Scaler scaler;
+    const double P = refresh.update(vrxr::displayPeriodMs());  // always, so the full rate is known before the first slow second
+    if (!g_dynOn || !g_xrOk || g_flat || sizePending()) { scaler.pause(); return; }
+    const int cur = effScale(), next = scaler.step(g_fps, P, g_waitAvg, cur, g_dynMin, g_renderScale);
+    if (next == cur) return;
+    static int nLog = 0;
+    if (nLog++ < 300) logf("dynres: %.0f fps of %.0f Hz (runtime says %.1f ms): %d %% -> %d %%", g_fps, 1000.0 / P, vrxr::displayPeriodMs(), cur, next);
+    g_dynCur = next;
+    applyRenderScale();
+    g_panelDirty = true;
 }
 
 // ---- frame timing: where the time of a frame goes (game CPU, the mod, GPU) ----
@@ -7811,9 +7934,11 @@ static SDL_GPURenderPass *SDLCALL H_SDL_BeginGPURenderPass(SDL_GPUCommandBuffer 
     }
     SDL_GPURenderPass *p = g_real.SDL_BeginGPURenderPass(a, use, c, d);
     Lock l;
-    if (uiRedirect) { g_uiPassesThisFrame++; g_uiPassPtr = p; g_hudN = 0; g_uiScis = SDL_Rect{0, 0, (int)g_swapW, (int)g_swapH}; }
+    g_hudFitPass = !uiRedirect && sizeChanged() && g_hudW && (g_hudW != g_swapW || g_hudH != g_swapH) && b && c == 1 && !d &&
+                   b[0].texture == g_swapTex && b[0].load_op == SDL_GPU_LOADOP_LOAD ? p : nullptr;
+    if (uiRedirect) { g_uiPassesThisFrame++; g_uiPassPtr = p; g_hudN = 0; g_uiScis = SDL_Rect{0, 0, (int)hudW(), (int)hudH()}; }
     else if (observeOnly() && b && c == 1 && !d && b[0].texture == g_swapTex && b[0].load_op == SDL_GPU_LOADOP_LOAD) {  // flat edition: watch the HUD (vehicle panel), leave it on screen
-        g_uiPassPtr = p; g_hudN = 0; g_uiScis = SDL_Rect{0, 0, (int)g_swapW, (int)g_swapH};
+        g_uiPassPtr = p; g_hudN = 0; g_uiScis = SDL_Rect{0, 0, (int)hudW(), (int)hudH()};
     }
     PassRec rec;
     rec.cmd = a;
@@ -7830,6 +7955,20 @@ static SDL_GPURenderPass *SDLCALL H_SDL_BeginGPURenderPass(SDL_GPUCommandBuffer 
         rec.hasDepth = true;
         auto it = g_tex.find(d->texture);
         if (it != g_tex.end()) rec.depthFmt = it->second.fmt;
+    }
+    if (sizeChanged() && d && c > 0 && rec.w >= 1100 && g_swapW && !g_flat) {  // safety net: the 3D view must come at the reported size (mirrors and shadow maps are smaller or have no colour)
+        if (rec.w == g_swapW && rec.h == g_swapH) g_scaleMiss = 0;
+        else if (++g_scaleMiss >= 400) {
+            logf("render scale: the game still renders at %u x %u (reported %u x %u) - back to the monitor's size", (unsigned)rec.w, (unsigned)rec.h, (unsigned)g_swapW, (unsigned)g_swapH);
+            g_hmdRes = false;
+            g_fixW = g_fixH = 0;
+            g_scaleApplied = 100;
+            g_rsPct[0] = 100;
+            g_dynOn = false;
+            g_dynCur = 0;
+            g_scaleMiss = 0;
+            g_panelDirty = true;
+        }
     }
     g_passes.push_back(rec);
     g_passByPtr[p] = rec.index;
@@ -7986,24 +8125,7 @@ static void SDLCALL H_SDL_SetGPUViewport(SDL_GPURenderPass *a, const SDL_GPUView
         if (b && traceOn())
             tracef("  VIEWPORT x=%.1f y=%.1f w=%.1f h=%.1f z=[%.3f,%.3f]", b->x, b->y, b->w, b->h, b->min_depth, b->max_depth);
     }
-    if (g_fixW && b && g_swapW) {  // the same for the headset's size: the game must draw its HUD at the reported size
-        Lock l;
-        auto it = g_passByPtr.find(a);
-        if (it != g_passByPtr.end() && it->second < (int)g_passes.size() && g_passes[it->second].swapTarget && b->x == 0.0f && b->y == 0.0f) {
-            if (std::fabs(b->w - (float)g_swapW) <= 0.05f * (float)g_swapW && std::fabs(b->h - (float)g_swapH) <= 0.05f * (float)g_swapH) g_scaleMiss = 0;
-            else if (++g_scaleMiss >= 120) {
-                logf("render scale: the game still renders at %.0f x %.0f (reported %u x %u) - back to the monitor's size", b->w, b->h, (unsigned)g_swapW, (unsigned)g_swapH);
-                g_hmdRes = false;
-                g_fixW = g_fixH = 0;
-                g_scaleApplied = 100;
-                g_rsPct[0] = 100;
-                g_dynOn = false;
-                g_dynCur = 0;
-                g_scaleMiss = 0;
-                g_panelDirty = true;
-            }
-        }
-    } else if (g_scaleApplied < 100 && b && g_swapW) {  // safety net: the game ignored the reported (smaller) size -> back to 100 %
+    if (!g_fixW && g_scaleApplied < 100 && b && g_swapW && !g_hudW) {  // safety net: the game ignored the reported (smaller) size -> back to 100 %
         Lock l;
         auto it = g_passByPtr.find(a);
         if (it != g_passByPtr.end() && it->second < (int)g_passes.size() && g_passes[it->second].swapTarget && b->w > (float)g_swapW * 1.05f) {
@@ -8018,12 +8140,26 @@ static void SDLCALL H_SDL_SetGPUViewport(SDL_GPURenderPass *a, const SDL_GPUView
             }
         }
     }
+    SDL_GPUViewport fit;
+    if (b && a == g_hudFitPass && g_hudW && g_hudH) {
+        const float kx = (float)g_swapW / (float)g_hudW, ky = (float)g_swapH / (float)g_hudH;
+        fit = *b;
+        fit.x *= kx; fit.w *= kx; fit.y *= ky; fit.h *= ky;
+        b = &fit;
+    }
     if (g_dual && b) { Lock l; if (RecPass *rp = recFor(a)) { RecOp &o = recOp(*rp, OP_VP); o.off = arenaPut(*rp, b, sizeof *b); } }
     g_real.SDL_SetGPUViewport(a, b);
 }
 
 static void SDLCALL H_SDL_SetGPUScissor(SDL_GPURenderPass *a, const SDL_Rect *b) {
     if (a == g_uiPassPtr && b) g_uiScis = *b;
+    SDL_Rect fit;
+    if (b && a == g_hudFitPass && g_hudW && g_hudH) {
+        const int x1 = (int)((long long)(b->x + b->w) * g_swapW / g_hudW), y1 = (int)((long long)(b->y + b->h) * g_swapH / g_hudH);
+        fit.x = (int)((long long)b->x * g_swapW / g_hudW); fit.y = (int)((long long)b->y * g_swapH / g_hudH);
+        fit.w = x1 - fit.x; fit.h = y1 - fit.y;
+        b = &fit;
+    }
     if (g_dual && b) { Lock l; if (RecPass *rp = recFor(a)) { RecOp &o = recOp(*rp, OP_SCISSOR); o.off = arenaPut(*rp, b, sizeof *b); } }
     g_real.SDL_SetGPUScissor(a, b);
 }
@@ -8395,8 +8531,55 @@ static bool SDLCALL H_SDL_SetGPUSwapchainParameters(SDL_GPUDevice *a, SDL_Window
     return g_real.SDL_SetGPUSwapchainParameters(a, b, c, d);
 }
 
+// Is the caller the HUD's frame start (ImGui_ImplSDL3_NewFrame)? It is the one function of the game that calls SDL_GetWindowSize,
+// SDL_GetWindowSizeInPixels and SDL_WarpMouseInWindow. Its calls go through small jump stubs to the SDL function table, so the
+// function's code says which SDL functions it calls; no address is built in and a game update does not matter.
+static JumpTable *g_gameTable = nullptr;
+static bool hudFunction(const unsigned char *ret) {
+    DWORD64 base = 0;
+    const RUNTIME_FUNCTION *rf = RtlLookupFunctionEntry((DWORD64)ret, &base, nullptr);
+    if (!rf || !g_gameTable || base != (DWORD64)GetModuleHandleA(nullptr)) return false;
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+    const unsigned char *lo = (const unsigned char *)base, *hi = lo + nt->OptionalHeader.SizeOfImage;
+    const unsigned char *p = lo + rf->BeginAddress, *end = lo + rf->EndAddress;
+    if (end - p > 0x4000) return false;
+    const void *want[3] = {&g_gameTable->SDL_GetWindowSize, &g_gameTable->SDL_GetWindowSizeInPixels, &g_gameTable->SDL_WarpMouseInWindow};
+    unsigned got = 0;
+    for (; p + 5 <= end; p++) {
+        if (*p != 0xE8) continue;
+        int32_t rel;
+        memcpy(&rel, p + 1, 4);
+        const unsigned char *t = p + 5 + rel;
+        if (t < lo + 0x1000 || t + 16 > lo + nt->OptionalHeader.BaseOfCode + nt->OptionalHeader.SizeOfCode) continue;
+        if (*t == 0x48) t++;  // jmp qword ptr [rip + x], with or without the prefix
+        if (t[0] != 0xFF || t[1] != 0x25) continue;
+        memcpy(&rel, t + 2, 4);
+        const unsigned char *slot = t + 6 + rel;
+        if (slot < lo || slot >= hi) continue;
+        for (int i = 0; i < 3; i++) if (slot == want[i]) got |= 1u << i;
+    }
+    return got == 7;
+}
+static bool hudCaller(const void *ret) {
+    static std::mutex mx;
+    static std::unordered_map<const void *, bool> known;
+    std::lock_guard<std::mutex> g(mx);
+    auto it = known.find(ret);
+    if (it != known.end()) return it->second;
+    const bool hud = hudFunction((const unsigned char *)ret);
+    if (hud) logf("hud: the game's HUD asks for the window size at %p; it gets its own", ret);
+    return known[ret] = hud;
+}
+
 static bool SDLCALL H_SDL_GetWindowSizeInPixels(SDL_Window *a, int *w, int *h) {
     const bool r = g_real.SDL_GetWindowSizeInPixels(a, w, h);
+    if (r && w && h && *w > 0 && *h > 0 && hudCaller(_ReturnAddress())) {
+        Uint32 uw = (Uint32)*w, uh = (Uint32)*h;
+        if (!g_hudOwn && sizeChanged()) reportSize(&uw, &uh);
+        g_hudW = uw; g_hudH = uh;
+        *w = (int)uw; *h = (int)uh;
+        return r;
+    }
     if (r && sizeChanged()) {
         Uint32 uw = w && *w > 0 ? (Uint32)*w : 0, uh = h && *h > 0 ? (Uint32)*h : 0;
         reportSize(&uw, &uh);
@@ -8573,12 +8756,16 @@ static void mouseScaleK(float &kx, float &ky) {  // v1.0.19: the headset's shape
         ky = (float)h / (float)g_realSwapH;
     }
 }
+static void mouseK(float &kx, float &ky) {  // the mouse position belongs to the HUD: menus and tools use it against the HUD's size
+    if (g_hudW && g_hudH && g_realSwapW && g_realSwapH) { kx = (float)g_hudW / (float)g_realSwapW; ky = (float)g_hudH / (float)g_realSwapH; }
+    else mouseScaleK(kx, ky);
+}
 static bool pollEventInner(SDL_Event *a);
 static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
     const bool r = pollEventInner(a);
     if (r && a && sizeChanged()) {
         float kx, ky;
-        mouseScaleK(kx, ky);
+        if (a->type == SDL_EVENT_WINDOW_RESIZED) mouseScaleK(kx, ky); else mouseK(kx, ky);
         switch (a->type) {
             case SDL_EVENT_MOUSE_MOTION: a->motion.x *= kx; a->motion.y *= ky; break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: a->button.x *= kx; a->button.y *= ky; break;
@@ -8597,7 +8784,7 @@ static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
 }
 static bool SDLCALL H_SDL_GetWindowSize(SDL_Window *a, int *w, int *h) {
     const bool r = g_real.SDL_GetWindowSize(a, w, h);
-    if (r && sizeChanged()) {
+    if (r && sizeChanged() && !(g_hudOwn && hudCaller(_ReturnAddress()))) {
         float kx, ky;
         mouseScaleK(kx, ky);
         if (w) *w = (int)std::lround(*w * kx);
@@ -8696,12 +8883,12 @@ static SDL_MouseButtonFlags SDLCALL H_SDL_GetRelativeMouseState(float *a, float 
 static SDL_MouseButtonFlags SDLCALL H_SDL_GetMouseState(float *a, float *b) {
     g_inMouseState++;
     const SDL_MouseButtonFlags r = g_real.SDL_GetMouseState(a, b);
-    if (sizeChanged()) { float kx, ky; mouseScaleK(kx, ky); if (a) *a *= kx; if (b) *b *= ky; }
+    if (sizeChanged()) { float kx, ky; mouseK(kx, ky); if (a) *a *= kx; if (b) *b *= ky; }
     return r;
 }
 static void SDLCALL H_SDL_WarpMouseInWindow(SDL_Window *w, float x, float y) {
     float kx = 1.0f, ky = 1.0f;
-    if (sizeChanged()) mouseScaleK(kx, ky);
+    if (sizeChanged()) mouseK(kx, ky);
     g_real.SDL_WarpMouseInWindow(w, x / kx, y / ky);
 }
 
@@ -8915,6 +9102,7 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     }
 
     JumpTable *t = (JumpTable *)table;
+    g_gameTable = t;
     memcpy(&g_real, table, tablesize < sizeof(JumpTable) ? tablesize : sizeof(JumpTable));
     int hooked = 0;
     HOOK(SDL_CreateWindow);
