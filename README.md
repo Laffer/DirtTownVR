@@ -202,6 +202,8 @@ Force feedback, SimHub output and controller bindings keep working in flat mode.
 | `world_scale` | 1.0 | world scale |
 | `cockpit_forward_m` | 0 | cockpit view: eye further forward (+) or back (-) in the cab, metres |
 | `cockpit_forward_truck_m`, `_loaders_m`, `_hauler_m`, `_dozer_m`, `_excavator_m` | 0 | the same per vehicle, added to `cockpit_forward_m` |
+| `height_offset_m` | 0 | cockpit view: eye higher (+) or lower (-), metres |
+| `cockpit_height_truck_m`, `_loaders_m`, `_hauler_m`, `_dozer_m`, `_excavator_m` | 0 | the same per vehicle, added to `height_offset_m` |
 | `cab_pos_pct` | 100 | cockpit position lock |
 | `cab_rot_lock` | 1 | cockpit rotation lock (view rotation from the cab) |
 | `couple_head` | 1 | head-coupled camera |
