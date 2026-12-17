@@ -179,7 +179,7 @@ output and the force feedback (wheel and FFB joystick).
 | View | pitch offset, world scale, both eyes every frame, camera hook, desktop mirror, loading screen, resolution from, game HUD shape, render scale, headset projection, play flat on the monitor |
 | 1st person | first person on foot, eye height / forward / pitch, cockpit seat forward / back and cockpit eye height (all vehicles / this vehicle), hide your character in vehicles, mirrors follow your head, cockpit position and rotation lock, cockpit mouse lock, face cab forward on entering |
 | Comfort | head-coupled camera, axes, recalibrate mouse sensitivity, comfort vignette, steady game clock, performance overlay |
-| UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing, spray can crosshair left / right and up / down |
+| UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing, game HUD / crosshair left / right and up / down |
 | SimHub | motion output on/off, UDP port, motion smoothing, view switch smoothing, vehicle for SimHub profile, live values and status |
 | Bindings | keys: recenter, panel, first person, mouse block, screenshot, VR / flat switch, music play / pause, next, previous, source switch, show player (click or press 5, then the new key) |
 | Buttons | controller / joystick button bindings and their hold times (scrolls) |
@@ -205,7 +205,7 @@ starts in flat mode (the headset stays connected, so the VR / flat key switches 
 | Key | Default | Meaning |
 |---|---|---|
 | `recenter_key`, `panel_key`, `fp_key`, `mouse_block_key`, `screenshot_key`, `flat_key` | F7, F4, 0xDC, F1, 0x2C (Print Screen), F10 | keys (`F1`..`F24`, letters, digits, `Num0`..`Num9`, or a hex virtual-key code like `0x24`) |
-| `spray_offset_x_pct`, `spray_offset_y_pct` | 0, 0 | spray can crosshair offset in % of the window, right and down (UI & input tab; VR edition, in play with mouse look: it moves the game's mouse point, which the spray can and drill aim at) |
+| `spray_offset_x_pct`, `spray_offset_y_pct` | 0, 0 | moves the game HUD picture (with its crosshair) in the headset, in % of its width and height, right and down (UI & input tab): line the crosshair up with where the spray can paints |
 | `world_scale` | 1.0 | world scale |
 | `cockpit_forward_m` | 0 | cockpit view: eye further forward (+) or back (-) in the cab, metres |
 | `cockpit_forward_truck_m`, `_loaders_m`, `_hauler_m`, `_dozer_m`, `_excavator_m` | 0 | the same per vehicle, added to `cockpit_forward_m` |

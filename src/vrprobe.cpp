@@ -73,7 +73,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.26"
+#define VR_VERSION "v1.0.27"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -472,7 +472,7 @@ static bool g_fpSeen = false;                          // the character has been
 static Uint64 g_vehLastFrame = ~0ull;
 static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
-static float g_sprayX = 0.0f, g_sprayY = 0.0f;  // v1.0.25: spray can crosshair offset, % of the window (right, down), ini spray_offset_x_pct / _y_pct
+static float g_sprayX = 0.0f, g_sprayY = 0.0f;  // v1.0.27: the game HUD picture (with its crosshair) moved in the headset, % of its width / height (right, down), ini spray_offset_x_pct / _y_pct
 static bool g_hideDriver = false;                        // v1.0.23: do not draw your character in vehicles (view, mirrors, shadows), ini hide_driver
 static float g_last240Any[3] = {0, 0, 0};                // translation of the last per-draw block in any pass
 static void *g_lastPipe = nullptr;                       // pipeline bound last (any pass)
@@ -3565,10 +3565,10 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 13: snprintf(name, ns, "Both eyes every frame  [5]"); snprintf(val, vs, "%s", g_dualSetting ? "On" : "Off (alternate)"); break;
         case 14: snprintf(name, ns, "First person: eye height"); snprintf(val, vs, "%+.2f m", g_fpUp); break;
         case 158: snprintf(name, ns, "Cockpit seat: all vehicles"); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
-        case 164: snprintf(name, ns, "Spray can crosshair: left / right");
+        case 164: snprintf(name, ns, "Game HUD / crosshair: left / right");
             if (std::fabs(g_sprayX) < 0.01f) snprintf(val, vs, "Centre"); else snprintf(val, vs, "%.1f %% %s", std::fabs(g_sprayX), g_sprayX > 0 ? "right" : "left");
             break;
-        case 165: snprintf(name, ns, "Spray can crosshair: up / down");
+        case 165: snprintf(name, ns, "Game HUD / crosshair: up / down");
             if (std::fabs(g_sprayY) < 0.01f) snprintf(val, vs, "Centre"); else snprintf(val, vs, "%.1f %% %s", std::fabs(g_sprayY), g_sprayY > 0 ? "down" : "up");
             break;
         case 162: snprintf(name, ns, "Hide your character in vehicles  [5]"); snprintf(val, vs, "%s", g_hideDriver ? "On" : "Off"); break;
@@ -7083,7 +7083,7 @@ static void xrFrameEnd(int renderedEye) {
             ov.uiH = g_uiTexH;
             ov.uiFmt = dxgiFromSdl(g_eyeFmt);
             for (int k = 0; k < 4; k++) ov.ui.q[k] = g_qref[k];
-            placeInHeadFrame(0.0f, 0.0f, -g_uiDist, ov.ui.p);
+            placeInHeadFrame(g_sprayX / 100.0f * W, -g_sprayY / 100.0f * H, -g_uiDist, ov.ui.p);  // v1.0.27: HUD / crosshair offset
             ov.ui.w = W;
             ov.ui.h = H;
         }
@@ -7220,7 +7220,7 @@ static void xrFrameEnd(int renderedEye) {
                 if (u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f) {
                     const float cw = 0.05f * g_uiWidth;  // cursor panel size; the arrow tip sits at its top-left corner
                     for (int k = 0; k < 4; k++) ov.cur.q[k] = g_qref[k];
-                    placeInHeadFrame((u - 0.5f) * W + cw * 0.5f, (0.5f - v) * H - cw * 0.5f, -g_uiDist + 0.004f, ov.cur.p);
+                    placeInHeadFrame((u - 0.5f + g_sprayX / 100.0f) * W + cw * 0.5f, (0.5f - v - g_sprayY / 100.0f) * H - cw * 0.5f, -g_uiDist + 0.004f, ov.cur.p);
                     ov.cur.w = ov.cur.h = cw;
                     ov.cursor = true;
                 }
@@ -7846,9 +7846,7 @@ static void flatOnlyFrame() {
     }
 }
 
-static void sprayLog();
 static void onFrameSubmitted() {
-    if (g_xrOk) sprayLog();
     const double tEntry = qpcNow();
     const int rendered = g_eye;
     const bool xr = g_xrOk && !g_flat;  // flat mode: the game does not talk to the headset at all (the loading-screen thread does)
@@ -8909,34 +8907,6 @@ static void mouseK(float &kx, float &ky) {  // the mouse position belongs to the
     if (g_hudW && g_hudH && g_realSwapW && g_realSwapH) { kx = (float)g_hudW / (float)g_realSwapW; ky = (float)g_hudH / (float)g_realSwapH; }
     else mouseScaleK(kx, ky);
 }
-// v1.0.25: spray can crosshair offset. The game aims the spray can at its mouse point and draws its crosshair there; with the
-// spray can out (in play, VR) the mod moves the mouse point the game sees by the offset, so crosshair and paint move together.
-// v1.0.26: no longer waits for key 6 (the spray can is also taken out with the wheel, a controller or another binding): the
-// offset applies whenever the game is in play with mouse look (relative mode), which is when its tools aim at the mouse point.
-static bool sprayOffOn() {
-    return g_xrOk && !g_panelOpen && (g_sprayX != 0.0f || g_sprayY != 0.0f) && g_window && g_real.SDL_GetWindowRelativeMouseMode(g_window);
-}
-static void sprayLog() {
-    static int last = -1;
-    const int on = sprayOffOn() ? 1 : 0;
-    if (on == last) return;
-    last = on;
-    if (on) {
-        float x = 0, y = 0;
-        g_real.SDL_GetMouseState(&x, &y);
-        int w = 0, h = 0;
-        g_real.SDL_GetWindowSize(g_window, &w, &h);
-        logf("crosshair offset: on, %.1f %% right %.1f %% down, the real mouse at %.0f %.0f of %dx%d", g_sprayX, g_sprayY, x, y, w, h);
-    } else logf("crosshair offset: off (%s)", g_panelOpen ? "VR menu open" : (g_sprayX == 0.0f && g_sprayY == 0.0f ? "no offset set" : "not in mouse-look play"));
-}
-static void sprayOffset(float &x, float &y, float kx, float ky, float sign) {  // x, y in the game's units (window units times k)
-    int w = 0, h = 0;
-    g_real.SDL_GetWindowSize(g_window, &w, &h);
-    if (w <= 0 || h <= 0) return;
-    const float W = w * kx, H = h * ky;
-    x = clampf(x + sign * g_sprayX / 100.0f * W, 0.0f, W - 1.0f);
-    y = clampf(y + sign * g_sprayY / 100.0f * H, 0.0f, H - 1.0f);
-}
 static bool pollEventInner(SDL_Event *a);
 static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
     const bool r = pollEventInner(a);
@@ -8956,13 +8926,6 @@ static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
                 break;
             default: break;
         }
-    }
-    if (r && a && sprayOffOn()) {
-        float kx = 1.0f, ky = 1.0f;
-        if (sizeChanged()) mouseK(kx, ky);
-        if (a->type == SDL_EVENT_MOUSE_MOTION) sprayOffset(a->motion.x, a->motion.y, kx, ky, 1.0f);
-        else if (a->type == SDL_EVENT_MOUSE_BUTTON_DOWN || a->type == SDL_EVENT_MOUSE_BUTTON_UP) sprayOffset(a->button.x, a->button.y, kx, ky, 1.0f);
-        else if (a->type == SDL_EVENT_MOUSE_WHEEL) sprayOffset(a->wheel.mouse_x, a->wheel.mouse_y, kx, ky, 1.0f);
     }
     return r;
 }
@@ -9067,15 +9030,12 @@ static SDL_MouseButtonFlags SDLCALL H_SDL_GetRelativeMouseState(float *a, float 
 static SDL_MouseButtonFlags SDLCALL H_SDL_GetMouseState(float *a, float *b) {
     g_inMouseState++;
     const SDL_MouseButtonFlags r = g_real.SDL_GetMouseState(a, b);
-    float kx = 1.0f, ky = 1.0f;
-    if (sizeChanged()) { mouseK(kx, ky); if (a) *a *= kx; if (b) *b *= ky; }
-    if (a && b && sprayOffOn()) sprayOffset(*a, *b, kx, ky, 1.0f);
+    if (sizeChanged()) { float kx, ky; mouseK(kx, ky); if (a) *a *= kx; if (b) *b *= ky; }
     return r;
 }
 static void SDLCALL H_SDL_WarpMouseInWindow(SDL_Window *w, float x, float y) {
     float kx = 1.0f, ky = 1.0f;
     if (sizeChanged()) mouseK(kx, ky);
-    if (sprayOffOn()) sprayOffset(x, y, kx, ky, -1.0f);  // the game warps to where it saw the mouse: take the offset back off
     g_real.SDL_WarpMouseInWindow(w, x / kx, y / ky);
 }
 

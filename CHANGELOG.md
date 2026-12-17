@@ -1440,3 +1440,10 @@ Three changes from Patrick Veilleux's fork:
   play with mouse look (VR menu closed), in VR and in flat mode of the VR edition. It moves the game's mouse point, so it also moves
   where the drill aims. Log: `crosshair offset: on ...` / `off (...)`.
 - The previous run's log is kept as `vrprobe.prev.log`, so a quick restart no longer wipes the run you want to report.
+
+## v1.0.27
+- **Crosshair offset reworked.** v1.0.25 and v1.0.26 moved the game's mouse point, but the game does not aim the spray can at the
+  mouse in play: it sprays along its own direction. So nothing moved. The two rows (UI & input tab, now "Game HUD / crosshair:
+  left / right" and "up / down", same ini keys `spray_offset_x_pct`, `spray_offset_y_pct`) now move the game HUD picture in the
+  headset, crosshair included, in % of its size. Spray at a spot and move the crosshair onto where the paint lands. The mouse arrow
+  moves with the HUD. The game's mouse is left as it is again.
