@@ -1433,3 +1433,10 @@ Three changes from Patrick Veilleux's fork:
   the window, up to 40 %; ini `spray_offset_x_pct`, `spray_offset_y_pct`). The game aims the spray can at its mouse point and draws
   its crosshair there, so the mod moves that point: crosshair and paint move together. It applies in VR while the spray can is out
   (key 6 takes it out, 1-5 and 7-0 put it away; log `spray can: out` / `put away`) and the game is in play (mouse look), not in menus.
+
+## v1.0.26
+- Fix: the **spray can crosshair offset** did nothing unless the spray can was taken out with key 6, which the mod watched for. Taken
+  out any other way (mouse wheel, controller, another binding), the mod never knew. The offset now applies whenever the game is in
+  play with mouse look (VR menu closed), in VR and in flat mode of the VR edition. It moves the game's mouse point, so it also moves
+  where the drill aims. Log: `crosshair offset: on ...` / `off (...)`.
+- The previous run's log is kept as `vrprobe.prev.log`, so a quick restart no longer wipes the run you want to report.

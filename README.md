@@ -205,7 +205,7 @@ starts in flat mode (the headset stays connected, so the VR / flat key switches 
 | Key | Default | Meaning |
 |---|---|---|
 | `recenter_key`, `panel_key`, `fp_key`, `mouse_block_key`, `screenshot_key`, `flat_key` | F7, F4, 0xDC, F1, 0x2C (Print Screen), F10 | keys (`F1`..`F24`, letters, digits, `Num0`..`Num9`, or a hex virtual-key code like `0x24`) |
-| `spray_offset_x_pct`, `spray_offset_y_pct` | 0, 0 | spray can crosshair offset in % of the window, right and down (UI & input tab; VR only, with the spray can out) |
+| `spray_offset_x_pct`, `spray_offset_y_pct` | 0, 0 | spray can crosshair offset in % of the window, right and down (UI & input tab; VR edition, in play with mouse look: it moves the game's mouse point, which the spray can and drill aim at) |
 | `world_scale` | 1.0 | world scale |
 | `cockpit_forward_m` | 0 | cockpit view: eye further forward (+) or back (-) in the cab, metres |
 | `cockpit_forward_truck_m`, `_loaders_m`, `_hauler_m`, `_dozer_m`, `_excavator_m` | 0 | the same per vehicle, added to `cockpit_forward_m` |

@@ -73,7 +73,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.25"
+#define VR_VERSION "v1.0.26"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -473,7 +473,6 @@ static Uint64 g_vehLastFrame = ~0ull;
 static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
 static float g_sprayX = 0.0f, g_sprayY = 0.0f;  // v1.0.25: spray can crosshair offset, % of the window (right, down), ini spray_offset_x_pct / _y_pct
-static bool g_sprayOut = false;                  // the spray can is in hand (key 6 takes it out, the other tool keys put it away)
 static bool g_hideDriver = false;                        // v1.0.23: do not draw your character in vehicles (view, mirrors, shadows), ini hide_driver
 static float g_last240Any[3] = {0, 0, 0};                // translation of the last per-draw block in any pass
 static void *g_lastPipe = nullptr;                       // pipeline bound last (any pass)
@@ -7847,9 +7846,9 @@ static void flatOnlyFrame() {
     }
 }
 
-static void sprayKeys();
+static void sprayLog();
 static void onFrameSubmitted() {
-    if (g_xrOk) sprayKeys();
+    if (g_xrOk) sprayLog();
     const double tEntry = qpcNow();
     const int rendered = g_eye;
     const bool xr = g_xrOk && !g_flat;  // flat mode: the game does not talk to the headset at all (the loading-screen thread does)
@@ -8912,20 +8911,23 @@ static void mouseK(float &kx, float &ky) {  // the mouse position belongs to the
 }
 // v1.0.25: spray can crosshair offset. The game aims the spray can at its mouse point and draws its crosshair there; with the
 // spray can out (in play, VR) the mod moves the mouse point the game sees by the offset, so crosshair and paint move together.
-static void sprayKeys() {
-    DWORD pid = 0;
-    HWND fg = GetForegroundWindow();
-    if (!fg || (GetWindowThreadProcessId(fg, &pid), pid != GetCurrentProcessId())) return;
-    static bool st[10] = {};
-    for (int k = 0; k < 10; k++) {
-        if (!keyEdge('0' + k, st[k]) || g_panelOpen) continue;
-        const bool out = k == 6;
-        if (out != g_sprayOut) { g_sprayOut = out; logf("spray can: %s (key %d)", out ? "out" : "put away", k); }
-    }
-}
+// v1.0.26: no longer waits for key 6 (the spray can is also taken out with the wheel, a controller or another binding): the
+// offset applies whenever the game is in play with mouse look (relative mode), which is when its tools aim at the mouse point.
 static bool sprayOffOn() {
-    return g_sprayOut && g_xrOk && !g_flat && !g_panelOpen && (g_sprayX != 0.0f || g_sprayY != 0.0f) && g_window &&
-           g_real.SDL_GetWindowRelativeMouseMode(g_window);
+    return g_xrOk && !g_panelOpen && (g_sprayX != 0.0f || g_sprayY != 0.0f) && g_window && g_real.SDL_GetWindowRelativeMouseMode(g_window);
+}
+static void sprayLog() {
+    static int last = -1;
+    const int on = sprayOffOn() ? 1 : 0;
+    if (on == last) return;
+    last = on;
+    if (on) {
+        float x = 0, y = 0;
+        g_real.SDL_GetMouseState(&x, &y);
+        int w = 0, h = 0;
+        g_real.SDL_GetWindowSize(g_window, &w, &h);
+        logf("crosshair offset: on, %.1f %% right %.1f %% down, the real mouse at %.0f %.0f of %dx%d", g_sprayX, g_sprayY, x, y, w, h);
+    } else logf("crosshair offset: off (%s)", g_panelOpen ? "VR menu open" : (g_sprayX == 0.0f && g_sprayY == 0.0f ? "no offset set" : "not in mouse-look play"));
 }
 static void sprayOffset(float &x, float &y, float kx, float ky, float sign) {  // x, y in the game's units (window units times k)
     int w = 0, h = 0;
@@ -9202,6 +9204,11 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
 
     char logPath[MAX_PATH + 32];
     snprintf(logPath, sizeof logPath, "%svrprobe.log", g_dir);
+    {   // v1.0.26: keep the previous run's log (a quick restart no longer wipes the run being reported)
+        char prevPath[MAX_PATH + 32];
+        snprintf(prevPath, sizeof prevPath, "%svrprobe.prev.log", g_dir);
+        MoveFileExA(logPath, prevPath, MOVEFILE_REPLACE_EXISTING);
+    }
     g_log = fopen(logPath, "w");
     logf("vrprobe " VR_VERSION " (built %s %s)", __DATE__, __TIME__);
     logf("vrprobe starting. apiver=%u tablesize=%u (our table=%zu)", apiver, tablesize, sizeof(JumpTable));
