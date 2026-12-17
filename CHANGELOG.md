@@ -1416,3 +1416,11 @@ Three changes from Patrick Veilleux's fork:
   Set Render scale by hand.
 - Fix: closing the VR menu stalled the game for about 0.1 s, because all settings were written to the file one by one. Only changed ones
   are written now.
+
+## v1.0.24
+- New: **SimHub / FFB menu on the monitor.** In the Flat Earth Edition, and in flat mode of the VR edition, the VR menu key (F4) or the
+  gamepad menu gesture (LB + RB) shows the SimHub, FFB and FFB fx tabs of the VR menu over the game. Mouse, numpad and gamepad work as in
+  the headset; the mouse stays in the menu while it is open. Log: `flat menu:`.
+- Flat mode: the VR menu key and the gamepad menu gesture no longer switch back to VR; they open this menu. The VR / flat key (F10) or
+  button returns to VR.
+- Flat Earth Edition: closing the menu saves only the SimHub and force feedback settings, so the VR settings stay as they are.

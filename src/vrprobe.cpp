@@ -73,7 +73,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.23"
+#define VR_VERSION "v1.0.24"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -142,6 +142,7 @@ struct CmdState {
     int curPass = -1;  // index into g_passes
     void *pipeline = nullptr;
     bool acquiredSwap = false;
+    SDL_GPUTexture *swapTex = nullptr;    // the swapchain texture this command buffer acquired
     int recIdx = -1;                      // index into g_replay while a recorded pass is open on this command buffer
     std::vector<unsigned char> last[2][4];  // last pushed uniform data per stage (0 vertex, 1 fragment) and slot
     bool waterOn = false;                   // a water pipeline is bound and its fragment camera block starts at the eye
@@ -846,7 +847,34 @@ static void iniPut(const char *k, const char *v) {
 static void iniPutF(const char *k, float v) { char b[32]; snprintf(b, sizeof b, "%.3f", v); iniPut(k, b); }
 static void iniPutI(const char *k, int v) { char b[32]; snprintf(b, sizeof b, "%d", v); iniPut(k, b); }
 
+static void saveSimFfb() {  // the SimHub and force feedback settings (the flat edition writes only these)
+    iniPutI("simhub_on", g_simOn ? 1 : 0);
+    iniPutI("ffb_on", g_ffbOn ? 1 : 0);
+    iniPutI("ffb_strength_pct", g_ffbGain);
+    iniPutI("ffb_spring_pct", g_ffbSpring);
+    iniPutI("ffb_effects_pct", g_ffbFx);
+    iniPutI("ffb_invert", g_ffbInvert ? 1 : 0);
+    iniPutI("ffb_stick_strength_pct", g_ffbStickPct);
+    iniPutI("ffb_tool_pct", g_ffbToolPct);
+    for (int i = 0; i < FX_N; i++) {
+        iniPutI(kFxKey[i], g_fx[0][i]);
+        std::string k = std::string("ffb_stick_") + (kFxKey[i] + 4);
+        iniPutI(k.c_str(), g_fx[1][i]);
+    }
+    iniPutI("ffb_debug_overlay", g_ffbDbgMode);
+    iniPutI("ffb_third_person", g_ffbTp ? 1 : 0);
+    iniPut("ffb_wheel", g_ffbWheel);
+    iniPut("ffb_stick", g_ffbStick);
+    iniPutI("simhub_port", g_simPort);
+    iniPutF("simhub_smooth_ms", g_simSmoothMs);
+    iniPutF("simhub_ramp_s", g_simRampS);
+    iniPutI("simhub_vehicle", g_vehSel);
+    iniPutI("simhub_strength_pct", g_simStrength);
+    iniPutI("simhub_tilt_max_deg", g_simTiltMax);
+}
+static void saveRest();
 static void saveSettings() {
+    if (g_flatOnly) { saveSimFfb(); return; }  // v1.0.24: its menu must not write the VR settings it changed for itself
     iniPut("recenter_key", vkToText(g_keyRecenter).c_str());
     iniPut("panel_key", vkToText(g_keyPanel).c_str());
     iniPut("fp_key", vkToText(g_keyFp).c_str());
@@ -901,30 +929,11 @@ static void saveSettings() {
         iniPut(k, v);
     }
     iniPutF("fp_head_m", g_fpUp);
-    iniPutI("simhub_on", g_simOn ? 1 : 0);
-    iniPutI("ffb_on", g_ffbOn ? 1 : 0);
-    iniPutI("ffb_strength_pct", g_ffbGain);
-    iniPutI("ffb_spring_pct", g_ffbSpring);
-    iniPutI("ffb_effects_pct", g_ffbFx);
-    iniPutI("ffb_invert", g_ffbInvert ? 1 : 0);
-    iniPutI("ffb_stick_strength_pct", g_ffbStickPct);
-    iniPutI("ffb_tool_pct", g_ffbToolPct);
-    for (int i = 0; i < FX_N; i++) {
-        iniPutI(kFxKey[i], g_fx[0][i]);
-        std::string k = std::string("ffb_stick_") + (kFxKey[i] + 4);
-        iniPutI(k.c_str(), g_fx[1][i]);
-    }
-    iniPutI("ffb_debug_overlay", g_ffbDbgMode);
-    iniPutI("ffb_third_person", g_ffbTp ? 1 : 0);
+    saveSimFfb();
+    saveRest();
+}
+static void saveRest() {
     iniPutI("cockpit_mouse_lock", g_cockpitMouseLock ? 1 : 0);
-    iniPut("ffb_wheel", g_ffbWheel);
-    iniPut("ffb_stick", g_ffbStick);
-    iniPutI("simhub_port", g_simPort);
-    iniPutF("simhub_smooth_ms", g_simSmoothMs);
-    iniPutF("simhub_ramp_s", g_simRampS);
-    iniPutI("simhub_vehicle", g_vehSel);
-    iniPutI("simhub_strength_pct", g_simStrength);
-    iniPutI("simhub_tilt_max_deg", g_simTiltMax);
     iniPut("dyn_res", nullptr);  // v1.0.23: dynamic resolution removed (every change stalls the picture)
     iniPut("dyn_res_min_pct", nullptr);
     iniPutI("diag_joy", g_diagJoy ? 1 : 0);
@@ -3460,6 +3469,7 @@ static bool rowAdjustable(int id) {
     switch (id) { case 11: case 19: case 60: case 61: case 77: case 121: case 122: case 123: case 127: case 128: case 132: return false; default: return true; }
 }
 static std::vector<unsigned char> g_panelPix;
+static unsigned g_panelVer = 0;  // counts redraws of g_panelPix
 static HDC g_pdc = nullptr;
 static HBITMAP g_pbmp = nullptr;
 static void *g_pbits = nullptr;
@@ -3491,6 +3501,22 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
 };
 static int tabCount(int t) { int n = 0; while (n < TAB_MAX && TAB_ITEMS[t][n] > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
 static int panelCurItem() { return TAB_ITEMS[g_panelTab][g_panelSel]; }
+// v1.0.24: on the monitor (flat edition, or flat mode of the VR edition) the menu is drawn over the game, with only the SimHub, FFB and
+// FFB fx tabs.
+static bool flatMenu() { return g_flatOnly || g_flat; }
+static bool tabShown(int t) { return !flatMenu() || (t >= 4 && t <= 6); }
+static void selectTab(int t) {
+    g_panelSelTab[g_panelTab] = g_panelSel;
+    g_panelTab = t;
+    const int cap = tabCount(g_panelTab) - 1;
+    g_panelSel = g_panelSelTab[g_panelTab] < cap ? g_panelSelTab[g_panelTab] : cap;
+    g_panelDirty = true;
+}
+static void stepTab(int dir) {
+    int t = g_panelTab;
+    for (int i = 0; i < NTAB; i++) { t = (t + NTAB + dir) % NTAB; if (tabShown(t)) break; }
+    selectTab(t);
+}
 static bool arActive() { return g_autoRecenter && !g_arDone && g_arStartMs != 0; }
 static bool g_rbHeld[256];
 static float g_fps = 0.0f, g_waitAvg = 0.0f;
@@ -4036,7 +4062,7 @@ static void loadingRender(double t, uint8_t *rgba, uint32_t W, uint32_t H) {
             Font fTip(&fam, 19.0f, FontStyleBold, UnitPixel);
             StringFormat wf;
             const std::string k8 = vkDisplay(g_keyFlat);
-            const std::wstring msg = L"Playing on the monitor. Press " + std::wstring(k8.begin(), k8.end()) + L" or the VR menu key to return to VR.";
+            const std::wstring msg = L"Playing on the monitor. Press " + std::wstring(k8.begin(), k8.end()) + L" to return to VR. The VR menu key shows the SimHub / FFB menu on the monitor.";
             g.DrawString(msg.c_str(), -1, &fTip,
                          RectF(206.0f, 208.0f, 372.0f, 64.0f), &wf, &bGrey);
             goto done;
@@ -4090,6 +4116,7 @@ static void drawPanel() {
         g_panelPix.assign((size_t)PANEL_W * PANEL_H * 4, 255);
     }
     if (!g_pbits) return;
+    if (!tabShown(g_panelTab)) selectTab(4);
     {
         Graphics g(g_pdc);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -4253,16 +4280,19 @@ static void drawPanel() {
                 g.FillRectangle(&slot, 340.0f, 24.0f, 88.0f, 9.0f);
             }
             Font &fTitle = F(false, 40, true), &fSmall = F(false, 16, true), &fTab = F(false, NTAB > 10 ? 11 : 12, true);
-            text(L"VR OPTIONS", fTitle, cInk, 48, 58, 420, StringAlignmentNear);
+            text(flatMenu() ? L"SIMHUB / FFB" : L"VR OPTIONS", fTitle, cInk, 48, 58, 420, StringAlignmentNear);
             text(L"DIRT TOWN", fSmall, cGrey, 500, 84, 232, StringAlignmentFar);
-            text(g_menuDrag ? L"MOVING..." : L"DRAG TITLE: MOVE   RIGHT CLICK: CENTRE", F(false, 11, true), g_menuDrag ? cRed : cGrey, 300, 62, 432, StringAlignmentFar);
+            if (!flatMenu()) text(g_menuDrag ? L"MOVING..." : L"DRAG TITLE: MOVE   RIGHT CLICK: CENTRE", F(false, 11, true), g_menuDrag ? cRed : cGrey, 300, 62, 432, StringAlignmentFar);
             g.FillRectangle(&ink, 48.0f, 116.0f, 684.0f, 4.0f);
             g_panelHits.clear();
             auto mcIn = [&](float x0, float y0, float x1, float y1) { return g_mcx >= x0 && g_mcx <= x1 && g_mcy >= y0 && g_mcy <= y1; };
-            for (int t = 0; t < NTAB; t++) {
+            int nShown = 0;
+            for (int t = 0; t < NTAB; t++) nShown += tabShown(t) ? 1 : 0;
+            for (int t = 0, k = 0; t < NTAB; t++) {
+                if (!tabShown(t)) continue;
                 std::string up = TAB_NAMES[t];
                 for (char &ch : up) ch = (char)toupper((unsigned char)ch);
-                const float w = 684.0f / (float)NTAB, x0 = 48.0f + t * w;
+                const float w = 684.0f / (float)nShown, x0 = 48.0f + (k++) * w;
                 g_panelHits.push_back({x0, 134.0f, x0 + w, 182.0f, 0, t});
                 if (t == g_panelTab) stamp(x0 + w / 2, 156, w - 4, 40, -2.0f, wide(up.c_str()), NTAB > 10 ? 12 : 13);
                 else text(wide(up.c_str()), fTab, cGrey, x0, 144, w, StringAlignmentCenter);
@@ -4419,7 +4449,8 @@ static void drawPanel() {
                 }
             }
             char st[200];
-            snprintf(st, sizeof st, "%.0f GAME FPS  |  HEADSET WAIT %.1f MS", g_fps, g_waitAvg);
+            if (flatMenu()) snprintf(st, sizeof st, "%.0f GAME FPS", g_fps);
+            else snprintf(st, sizeof st, "%.0f GAME FPS  |  HEADSET WAIT %.1f MS", g_fps, g_waitAvg);
             for (char *q = st; *q; ++q) *q = (char)toupper((unsigned char)*q);
             text(wide(st), fHint, Color(255, 70, 110, 70), 48, 598, 690, StringAlignmentNear);
             text(L"NUMPAD  7 / 9  TAB   \x00B7   8 / 2  SELECT   \x00B7   4 / 6  CHANGE   \x00B7   5  ACTION", fHint, cGrey, 48, 626, 690, StringAlignmentNear);
@@ -4445,6 +4476,7 @@ static void drawPanel() {
         g_panelPix[4 * i + 3] = 255;
     }
     g_panelDirty = false;
+    g_panelVer++;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -4867,6 +4899,7 @@ static bool musicPopupWanted() {
 }
 
 static void panelKeys() {
+    if (!g_flatOnly) {  // not in the flat edition: these keys belong to VR (and the music player)
     {   // Shift + the physical key left of "1" (tilde on US layouts, section sign on Finnish): dump the eye images for the log
         const int vk = (int)MapVirtualKeyW(0x29, MAPVK_VSC_TO_VK_EX);
         const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
@@ -4888,11 +4921,9 @@ static void panelKeys() {
         for (int m = 0; m < 5; m++)
             if (g_keyMus[m] && !g_rebind && keyEdge(g_keyMus[m], g_keyMusState[m])) { logf("music: key %s", kMusKeyName[m]); musicCmd(m); g_panelDirty = true; }
     }
+    }
     const bool panelEdge = g_keyPanel && keyEdge(g_keyPanel, g_keyPanelState) && !g_rebind;
-    if (panelEdge && g_flat) {
-        g_flatReq = false;  // flat mode: the VR menu key returns to VR (the menu is only shown in the headset)
-        logf("flat mode: off requested (VR menu key)");
-    } else if (panelEdge) {
+    if (panelEdge) {  // v1.0.24: in flat mode too (the menu is drawn on the monitor); the VR / flat key returns to VR
         g_panelOpen = !g_panelOpen;
         g_panelDirty = true;
         if (!g_panelOpen) { saveSettings(); logf("settings saved"); }
@@ -4927,12 +4958,8 @@ static void panelKeys() {
         if (h) {
             const int hk = h->kind, ha = h->a;
             if (click) {
-                if (hk == 0) {
-                    g_panelSelTab[g_panelTab] = g_panelSel;
-                    g_panelTab = ha;
-                    const int cap = tabCount(g_panelTab) - 1;
-                    g_panelSel = g_panelSelTab[g_panelTab] < cap ? g_panelSelTab[g_panelTab] : cap;
-                } else if (ha >= 0 && ha < tabCount(g_panelTab)) {
+                if (hk == 0) selectTab(ha);
+                else if (ha >= 0 && ha < tabCount(g_panelTab)) {
                     g_panelSel = ha;
                     const int id = TAB_ITEMS[g_panelTab][ha];
                     if (hk == 2) panelAdjust(id, -1);
@@ -4966,13 +4993,7 @@ static void panelKeys() {
     }
     if (!g_panelOpen) return;
     const bool k1 = keyRep(VK_NUMPAD7), k3 = keyRep(VK_NUMPAD9);
-    if (k1 || k3) {
-        const int dir = k3 ? 1 : -1;
-        g_panelSelTab[g_panelTab] = g_panelSel;
-        g_panelTab = (g_panelTab + NTAB + dir) % NTAB;
-        { const int cap = tabCount(g_panelTab) - 1; g_panelSel = g_panelSelTab[g_panelTab] < cap ? g_panelSelTab[g_panelTab] : cap; }
-        g_panelDirty = true;
-    }
+    if (k1 || k3) stepTab(k3 ? 1 : -1);
     { const int n = tabCount(g_panelTab);
       if (keyRep(VK_NUMPAD8)) { g_panelSel = (g_panelSel + n - 1) % n; g_panelDirty = true; }
       if (keyRep(VK_NUMPAD2)) { g_panelSel = (g_panelSel + 1) % n; g_panelDirty = true; } }
@@ -5021,7 +5042,6 @@ static void applyRenderScale() {
 }
 
 static void togglePanelFromPad() {
-    if (g_flat) { g_flatReq = false; logf("flat mode: off requested (gamepad)"); return; }  // flat mode: back to VR
     g_panelOpen = !g_panelOpen;
     g_panelDirty = true;
     if (!g_panelOpen) { saveSettings(); logf("settings saved"); }
@@ -5304,12 +5324,7 @@ static void controllersStep() {
     if (bB && !g_navPrev[1]) togglePanelFromPad();
     for (int k = 0; k < 2; k++) {
         const bool d = k ? bR : bL;
-        if (d && !g_navPrev[2 + k] && g_panelOpen) {
-            g_panelSelTab[g_panelTab] = g_panelSel;
-            g_panelTab = (g_panelTab + NTAB + (k ? 1 : -1)) % NTAB;
-            { const int cap = tabCount(g_panelTab) - 1; g_panelSel = g_panelSelTab[g_panelTab] < cap ? g_panelSelTab[g_panelTab] : cap; }
-            g_panelDirty = true;
-        }
+        if (d && !g_navPrev[2 + k] && g_panelOpen) stepTab(k ? 1 : -1);
     }
     g_navPrev[0] = bA; g_navPrev[1] = bB; g_navPrev[2] = bL; g_navPrev[3] = bR;
 }
@@ -5501,6 +5516,8 @@ static void endFrame() {
             if (g_keyShot && !g_rebind && keyEdge(g_keyShot, g_keyShotState)) g_shotReq = true;
             if (keyEdge(VK_F5, g_keyF5)) { g_uiWidth /= 1.15f; logf("xr ui width=%.2fm", g_uiWidth); }
             if (keyEdge(VK_F6, g_keyF6)) { g_uiWidth *= 1.15f; logf("xr ui width=%.2fm", g_uiWidth); }
+            panelKeys();
+        } else if (g_flatOnly) {
             panelKeys();
         } else {
         if (up) g_ipd = (g_ipd < 0.001f ? 0.001f : g_ipd) * 1.03f;
@@ -7776,7 +7793,7 @@ static void flatApply(bool on) {
     applyRenderScale();  // flat: 100 %; back in VR: the render scale setting
     if (on) setPresentMode((SDL_GPUPresentMode)g_gamePresent, "flat mode, as the game asked");
     else if (g_forceImmediate) setPresentMode(SDL_GPU_PRESENTMODE_IMMEDIATE, "VR mode");
-    logf("flat mode: %s", on ? "ON (playing on the monitor; the VR / flat key or button, the VR menu key or the gamepad menu gesture returns to VR)" : "OFF (back in VR)");
+    logf("flat mode: %s", on ? "ON (playing on the monitor; the VR / flat key or button returns to VR, the VR menu key shows the SimHub / FFB menu on the monitor)" : "OFF (back in VR)");
 }
 
 // v0.10.3 flat edition, once per frame: the parts of the VR frame step that read the game (cab tracking, SimHub, controllers and
@@ -7908,6 +7925,7 @@ static void noteSwap(SDL_GPUCommandBuffer *a, SDL_Window *w, SDL_GPUTexture **c,
     Lock l;
     g_window = w;
     g_cmd[a].acquiredSwap = true;
+    g_cmd[a].swapTex = c ? *c : nullptr;
     if (c && *c) {
         g_swapTex = *c;
         if (d) g_swapW = *d;
@@ -8527,17 +8545,96 @@ static void SDLCALL H_SDL_PushGPUFragmentUniformData(SDL_GPUCommandBuffer *a, Ui
     g_real.SDL_PushGPUFragmentUniformData(a, b, use, d);
 }
 
-static bool finishSubmit(SDL_GPUCommandBuffer *a) {
+static bool finishSubmit(SDL_GPUCommandBuffer *a, SDL_GPUTexture **swapTex = nullptr) {
     Lock l;
     auto it = g_cmd.find(a);
     const bool swap = (it != g_cmd.end()) && it->second.acquiredSwap;
+    if (swapTex) *swapTex = swap ? it->second.swapTex : nullptr;
     if (it != g_cmd.end()) g_cmd.erase(it);
     return swap;
 }
 
+// Flat menu: the panel image goes into a texture of its own and is blitted over the game's picture, in the middle of the window.
+static void flatMenuDraw(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *swap) {
+    if (!flatMenu() || !g_panelOpen || !swap || !g_device || !g_window) return;
+    if (g_panelDirty || g_panelPix.empty()) drawPanel();
+    if (g_panelPix.size() != (size_t)PANEL_W * PANEL_H * 4) return;
+    static SDL_GPUTexture *tex = nullptr;
+    static SDL_GPUTransferBuffer *tb = nullptr;
+    static SDL_GPUTextureFormat texFmt = SDL_GPU_TEXTUREFORMAT_INVALID;
+    static unsigned ver = ~0u;
+    const SDL_GPUTextureFormat sf = g_real.SDL_GetGPUSwapchainTextureFormat(g_device, g_window);
+    const bool srgb = sf == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB || sf == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+    const SDL_GPUTextureFormat want = srgb ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    if (!tex || texFmt != want) {
+        if (tex) g_real.SDL_ReleaseGPUTexture(g_device, tex);
+        SDL_GPUTextureCreateInfo ci;
+        memset(&ci, 0, sizeof ci);
+        ci.type = SDL_GPU_TEXTURETYPE_2D;
+        ci.format = want;
+        ci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        ci.width = PANEL_W;
+        ci.height = PANEL_H;
+        ci.layer_count_or_depth = 1;
+        ci.num_levels = 1;
+        tex = g_real.SDL_CreateGPUTexture(g_device, &ci);
+        texFmt = want;
+        ver = ~0u;
+        logf("flat menu: panel texture %dx%d %s (swapchain format %d)", PANEL_W, PANEL_H, tex ? "ok" : "FAILED", (int)sf);
+        if (!tex) return;
+    }
+    if (!tb) {
+        SDL_GPUTransferBufferCreateInfo tci;
+        memset(&tci, 0, sizeof tci);
+        tci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        tci.size = (Uint32)g_panelPix.size();
+        tb = g_real.SDL_CreateGPUTransferBuffer(g_device, &tci);
+        if (!tb) return;
+    }
+    if (ver != g_panelVer) {
+        void *m = g_real.SDL_MapGPUTransferBuffer(g_device, tb, true);
+        if (!m) return;
+        memcpy(m, g_panelPix.data(), g_panelPix.size());
+        g_real.SDL_UnmapGPUTransferBuffer(g_device, tb);
+        SDL_GPUCopyPass *cp = g_real.SDL_BeginGPUCopyPass(cmd);
+        if (!cp) return;
+        SDL_GPUTextureTransferInfo src;
+        memset(&src, 0, sizeof src);
+        src.transfer_buffer = tb;
+        src.pixels_per_row = PANEL_W;
+        src.rows_per_layer = PANEL_H;
+        SDL_GPUTextureRegion dst;
+        memset(&dst, 0, sizeof dst);
+        dst.texture = tex;
+        dst.w = PANEL_W;
+        dst.h = PANEL_H;
+        dst.d = 1;
+        g_real.SDL_UploadToGPUTexture(cp, &src, &dst, false);
+        g_real.SDL_EndGPUCopyPass(cp);
+        ver = g_panelVer;
+    }
+    const Uint32 W = g_realSwapW ? g_realSwapW : g_swapW, H = g_realSwapH ? g_realSwapH : g_swapH;
+    if (W < 64 || H < 64) return;
+    const float k = std::fmin(std::fmin(0.85f * (float)H / (float)PANEL_H, 0.7f * (float)W / (float)PANEL_W), 2.5f);
+    SDL_GPUBlitInfo bi;
+    memset(&bi, 0, sizeof bi);
+    bi.source.texture = tex;
+    bi.source.w = PANEL_W;
+    bi.source.h = PANEL_H;
+    bi.destination.texture = swap;
+    bi.destination.w = (Uint32)(PANEL_W * k);
+    bi.destination.h = (Uint32)(PANEL_H * k);
+    bi.destination.x = (W - bi.destination.w) / 2;
+    bi.destination.y = (H - bi.destination.h) / 2;
+    bi.load_op = SDL_GPU_LOADOP_LOAD;
+    bi.filter = SDL_GPU_FILTER_LINEAR;
+    g_real.SDL_BlitGPUTexture(cmd, &bi);
+}
+
 static bool SDLCALL H_SDL_SubmitGPUCommandBuffer(SDL_GPUCommandBuffer *a) {
-    const bool swap = finishSubmit(a);
-    if (swap) compositeSBS(a);
+    SDL_GPUTexture *st = nullptr;
+    const bool swap = finishSubmit(a, &st);
+    if (swap) { compositeSBS(a); flatMenuDraw(a, st); }
     const double t0 = qpcNow();
     bool r = g_real.SDL_SubmitGPUCommandBuffer(a);
     g_tfSub += qpcToMs(qpcNow() - t0);
@@ -8546,8 +8643,9 @@ static bool SDLCALL H_SDL_SubmitGPUCommandBuffer(SDL_GPUCommandBuffer *a) {
 }
 
 static SDL_GPUFence *SDLCALL H_SDL_SubmitGPUCommandBufferAndAcquireFence(SDL_GPUCommandBuffer *a) {
-    const bool swap = finishSubmit(a);
-    if (swap) compositeSBS(a);
+    SDL_GPUTexture *st = nullptr;
+    const bool swap = finishSubmit(a, &st);
+    if (swap) { compositeSBS(a); flatMenuDraw(a, st); }
     const double t0 = qpcNow();
     SDL_GPUFence *r = g_real.SDL_SubmitGPUCommandBufferAndAcquireFence(a);
     g_tfSub += qpcToMs(qpcNow() - t0);
@@ -8864,7 +8962,7 @@ static bool pollEventInner(SDL_Event *a) {
             }
             drop = true;
         } else if (g_panelOpen && a->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-            const bool title = g_mcy < 124.0f;  // the "VR OPTIONS" title bar (the tabs start below it)
+            const bool title = g_mcy < 124.0f && !flatMenu();  // the "VR OPTIONS" title bar (the tabs start below it)
             if (a->button.button == SDL_BUTTON_LEFT) { if (title) { g_menuDrag = true; g_panelDirty = true; } else g_mcClick = 1; }
             else if (a->button.button == SDL_BUTTON_RIGHT && title) g_menuReset = 1;
             drop = true;

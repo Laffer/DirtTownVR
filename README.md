@@ -164,6 +164,10 @@ output and the force feedback (wheel and FFB joystick).
 - Click **-** / **+**, or turn the mouse wheel over a value (right click also steps down). Changes are saved to `vrprobe.ini` at once,
   and a game started from this launcher picks them up within a second, so you can tune the forces while driving.
   The line under the tabs shows what the game is doing (sending motion, which vehicle, the force feedback devices).
+- **In-game menu:** press the VR menu key (**F4** by default) or hold LB + RB on a gamepad while playing. The SimHub, FFB and FFB fx tabs of the
+  VR menu appear over the game. Control it with the mouse (click, wheel), the numpad (7 / 9 tab, 8 / 2 select, 4 / 6 change, 5 action) or the
+  gamepad (D-pad, A, LB / RB, B closes). The mouse stays in the menu while it is open. Closing it saves only the SimHub and force feedback
+  settings.
 - The settings are the same `vrprobe.ini` as the VR edition, so both launchers share them.
 - Wheel and joystick device lists come from the last game start (start once with force feedback ON).
 - Button bindings (motion output toggle, bucket dump) are set in the VR menu's Buttons tab; without a headset add them to `vrprobe.ini` by hand (`bind4_*`, `bind5_*`).
@@ -187,7 +191,8 @@ output and the force feedback (wheel and FFB joystick).
 Press the VR / flat switch key, **F10** by default, in game (or a controller button bound to it, or choose "Play flat on the monitor" in the View tab of the VR menu) to play on the monitor without
 restarting. The game then uses its own camera and field of view, renders at 100 % (the render scale applies again in VR)
 with the present mode the game chose (normally vsync), and the mod does not hide your character or block the mouse.
-The headset shows a "FLAT MODE" panel. The same key or button, the VR menu key or the gamepad VR menu gesture switches back to VR.
+The headset shows a "FLAT MODE" panel. The same key or button switches back to VR. The VR menu key (or the gamepad VR menu gesture) shows
+the SimHub, FFB and FFB fx tabs of the VR menu over the game on the monitor.
 Rebind the key in the launcher (KEYBINDS, VR / FLAT SWITCH) or in the VR menu Bindings tab. A controller, joystick or
 wheel button and its hold time go in the Buttons tab (`flat_key`, `bind6_*` in vrprobe.ini).
 Force feedback, SimHub output and controller bindings keep working in flat mode. Every start begins in VR.
