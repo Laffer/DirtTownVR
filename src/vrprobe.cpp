@@ -75,7 +75,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.28"
+#define VR_VERSION "v1.0.29"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -475,6 +475,7 @@ static bool g_fpSeen = false;                          // the character has been
 static Uint64 g_vehLastFrame = ~0ull;
 static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
+static bool g_aimHideCross = true;  // v1.0.29: erase the game's own crosshair (HUD centre) while the aim marker is up; ini aim_hide_crosshair
 static int g_aimMode = 1;  // v1.0.28: aim marker: 0 off, 1 while the spray can is in hand, 2 always in play; ini aim_marker_mode
 struct AimSlot {
     SDL_GPUTransferBuffer *tb = nullptr;
@@ -1018,6 +1019,7 @@ static void saveRest() {
     iniPut("spray_offset_x_pct", nullptr);  // v1.0.28: the HUD offset is gone (the aim marker replaces it)
     iniPut("spray_offset_y_pct", nullptr);
     iniPutI("aim_marker_mode", g_aimMode);
+    iniPutI("aim_hide_crosshair", g_aimHideCross ? 1 : 0);
     iniPutF("cockpit_forward_m", g_cabFwd);
     for (int i = 0; i < kVehN; i++) iniPutF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), g_cabFwdVeh[i]);
     iniPutI("dual_eye", g_dualSetting ? 1 : 0);
@@ -1180,6 +1182,7 @@ static void loadSettings() {
     for (int i = 0; i < kVehN; i++) g_cabUpVeh[i] = clampf(iniF((std::string("cockpit_height_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
     g_hideDriver = iniF("hide_driver", 0.0f) > 0.5f;
     g_aimMode = (int)clampf(iniF("aim_marker_mode", 1.0f), 0.0f, 2.0f);
+    g_aimHideCross = iniF("aim_hide_crosshair", 1.0f) > 0.5f;
     g_cabFwd = clampf(iniF("cockpit_forward_m", 0.0f), -0.5f, 0.5f);
     for (int i = 0; i < kVehN; i++) g_cabFwdVeh[i] = clampf(iniF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
     g_dualSetting = iniF("dual_eye", 1.0f) != 0.0f;
@@ -3520,7 +3523,7 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 101, 4, 156, 13, 9, 26, 157, 160, 40, 62, 106, -1},  // pitch offset, horizon roll, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
     {3, 14, 15, 16, 158, 159, 2, 163, 162, 161, 41, 80, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
-    {5, 6, 7, 8, 11, 20, 21, 79, 164, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
+    {5, 6, 7, 8, 11, 20, 21, 79, 164, 165, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
     {81, 83, 82, 84, 89, 68, 87, 67, 88, -1, -1}, // force feedback on, third person, wheel device / strength, joystick device / strength, test pulse, debug overlay, status
     {100, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99}, // which device, then its per-effect strengths (wheel: the first 6)
@@ -3590,6 +3593,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 13: snprintf(name, ns, "Both eyes every frame  [5]"); snprintf(val, vs, "%s", g_dualSetting ? "On" : "Off (alternate)"); break;
         case 14: snprintf(name, ns, "First person: eye height"); snprintf(val, vs, "%+.2f m", g_fpUp); break;
         case 158: snprintf(name, ns, "Cockpit seat: all vehicles"); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
+        case 165: snprintf(name, ns, "Hide the game's crosshair with the marker  [5]"); snprintf(val, vs, "%s", g_aimHideCross ? "On" : "Off"); break;
         case 164: snprintf(name, ns, "Spray can aim marker  [5]"); snprintf(val, vs, "%s", g_aimMode == 0 ? "Off" : (g_aimMode == 1 ? "Spray can" : "Always")); break;
         case 162: snprintf(name, ns, "Hide your character in vehicles  [5]"); snprintf(val, vs, "%s", g_hideDriver ? "On" : "Off"); break;
         case 163: {
@@ -3806,6 +3810,7 @@ static void panelAdjust(int i, int d) {
         case 2: g_heightOff = clampf(std::round((g_heightOff + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f); break;
         case 162: g_hideDriver = !g_hideDriver; break;
         case 164: g_aimMode = (g_aimMode + 3 + (d > 0 ? 1 : -1)) % 3; break;
+        case 165: g_aimHideCross = !g_aimHideCross; break;
         case 163: {
             const int v = seatVehicle();
             if (v >= 0) g_cabUpVeh[v] = clampf(std::round((g_cabUpVeh[v] + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f);
@@ -3989,6 +3994,7 @@ static void panelAction(int i) {
     else if (i == 40) applyRenderScale();
     else if (i == 70) g_vigMode = (g_vigMode + 1) % 3;
     else if (i == 164) g_aimMode = (g_aimMode + 1) % 3;
+    else if (i == 165) g_aimHideCross = !g_aimHideCross;
     else if (i == 77) g_simTestMs = g_simTestMs ? 0 : (g_simOn ? GetTickCount64() : 0);
     else if (i == 54) g_fovMode = (g_fovMode + 1) % 3;
     else if (i == 63) g_fovDebug = 1 - g_fovDebug;
@@ -8821,6 +8827,51 @@ static bool finishSubmit(SDL_GPUCommandBuffer *a, SDL_GPUTexture **swapTex = nul
     return swap;
 }
 
+// v1.0.29: the game's crosshair sits in the middle of its HUD. While the aim marker is up, a small transparent square is copied
+// over the middle of the HUD picture (after the game drew it, before it goes to the headset), so only the marker shows.
+static void hideCrosshair(SDL_GPUCommandBuffer *cmd) {
+    if (!g_aimHideCross || g_aimInit <= 0 || !g_uiTex || g_uiPassesThisFrame == 0 || !aimWanted()) return;
+    static SDL_GPUTexture *clear = nullptr;
+    static SDL_GPUTextureFormat fmt = SDL_GPU_TEXTUREFORMAT_INVALID;
+    static Uint32 side = 0;
+    const Uint32 want = (std::max)(16u, (Uint32)std::lround(0.045f * (float)g_uiTexH));
+    if (!clear || fmt != g_uiTexFmt || side != want) {
+        if (clear) g_real.SDL_ReleaseGPUTexture(g_device, clear);
+        SDL_GPUTextureCreateInfo ci;
+        memset(&ci, 0, sizeof ci);
+        ci.type = SDL_GPU_TEXTURETYPE_2D;
+        ci.format = g_uiTexFmt;
+        ci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        ci.width = ci.height = want;
+        ci.layer_count_or_depth = 1;
+        ci.num_levels = 1;
+        clear = g_real.SDL_CreateGPUTexture(g_device, &ci);
+        fmt = g_uiTexFmt;
+        side = want;
+        if (!clear) return;
+        SDL_GPUColorTargetInfo ct;
+        memset(&ct, 0, sizeof ct);
+        ct.texture = clear;
+        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *rp = g_real.SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);  // transparent black
+        if (rp) g_real.SDL_EndGPURenderPass(rp);
+        logf("aim marker: the game's crosshair is hidden under a %ux%u clear square in the middle of the HUD (%ux%u)", want, want, g_uiTexW, g_uiTexH);
+    }
+    if (side > g_uiTexW || side > g_uiTexH) return;
+    SDL_GPUCopyPass *cp = g_real.SDL_BeginGPUCopyPass(cmd);
+    if (!cp) return;
+    SDL_GPUTextureLocation src, dst;
+    memset(&src, 0, sizeof src);
+    memset(&dst, 0, sizeof dst);
+    src.texture = clear;
+    dst.texture = g_uiTex;
+    dst.x = (g_uiTexW - side) / 2;
+    dst.y = (g_uiTexH - side) / 2;
+    g_real.SDL_CopyGPUTextureToTexture(cp, &src, &dst, side, side, 1, false);
+    g_real.SDL_EndGPUCopyPass(cp);
+}
+
 // Flat menu: the panel image goes into a texture of its own and is blitted over the game's picture, in the middle of the window.
 static void flatMenuDraw(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *swap) {
     if (!flatMenu() || !g_panelOpen || !swap || !g_device || !g_window) return;
@@ -8901,7 +8952,7 @@ static void flatMenuDraw(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *swap) {
 static bool SDLCALL H_SDL_SubmitGPUCommandBuffer(SDL_GPUCommandBuffer *a) {
     SDL_GPUTexture *st = nullptr;
     const bool swap = finishSubmit(a, &st);
-    if (swap) { compositeSBS(a); flatMenuDraw(a, st); }
+    if (swap) { hideCrosshair(a); compositeSBS(a); flatMenuDraw(a, st); }
     const double t0 = qpcNow();
     bool r = g_real.SDL_SubmitGPUCommandBuffer(a);
     g_tfSub += qpcToMs(qpcNow() - t0);
@@ -8912,7 +8963,7 @@ static bool SDLCALL H_SDL_SubmitGPUCommandBuffer(SDL_GPUCommandBuffer *a) {
 static SDL_GPUFence *SDLCALL H_SDL_SubmitGPUCommandBufferAndAcquireFence(SDL_GPUCommandBuffer *a) {
     SDL_GPUTexture *st = nullptr;
     const bool swap = finishSubmit(a, &st);
-    if (swap) { compositeSBS(a); flatMenuDraw(a, st); }
+    if (swap) { hideCrosshair(a); compositeSBS(a); flatMenuDraw(a, st); }
     const double t0 = qpcNow();
     SDL_GPUFence *r = g_real.SDL_SubmitGPUCommandBufferAndAcquireFence(a);
     g_tfSub += qpcToMs(qpcNow() - t0);

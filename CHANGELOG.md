@@ -1459,3 +1459,9 @@ Three changes from Patrick Veilleux's fork:
   - To read the depth, the scene's depth buffer is made readable when the game creates it.
   - Log: `aim marker: depth reader ready`, `aim marker: spray can in hand / put away`, and a line every 1800 reads with the hits.
 - Removed the v1.0.27 HUD offset: the game HUD is back in place (ini `spray_offset_x_pct` / `_y_pct` are deleted).
+
+## v1.0.29
+- The game's own crosshair is now hidden while the spray can aim marker is up. The mod copies a small clear square (4.5 % of the
+  HUD's height) over the middle of the HUD picture after the game draws it, so the rest of the HUD stays as it is. VR menu, UI &
+  input tab: "Hide the game's crosshair with the marker" (on by default, ini `aim_hide_crosshair`). Log: `aim marker: the game's
+  crosshair is hidden under ...`.
