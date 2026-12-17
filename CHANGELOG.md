@@ -1465,3 +1465,8 @@ Three changes from Patrick Veilleux's fork:
   HUD's height) over the middle of the HUD picture after the game draws it, so the rest of the HUD stays as it is. VR menu, UI &
   input tab: "Hide the game's crosshair with the marker" (on by default, ini `aim_hide_crosshair`). Log: `aim marker: the game's
   crosshair is hidden under ...`.
+
+## v1.0.30
+- VR menu, Comfort tab: "Head-coupled camera", "Head coupling axes" and "Recalibrate mouse sensitivity" are hidden while the camera
+  hook drives the view, where they do nothing. They show again when the camera hook is turned off (View tab) or the game's renderer
+  is not found. Their settings are kept.

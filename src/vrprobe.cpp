@@ -75,7 +75,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.29"
+#define VR_VERSION "v1.0.30"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -3532,8 +3532,18 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
 };
-static int tabCount(int t) { int n = 0; while (n < TAB_MAX && TAB_ITEMS[t][n] > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
-static int panelCurItem() { return TAB_ITEMS[g_panelTab][g_panelSel]; }
+// v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
+static bool itemShown(int id) {
+    if (id == 17 || id == 27 || id == 19) return !(g_camHook && gamecam::status() == 2);
+    return true;
+}
+static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the end)
+    for (int n = 0; n < TAB_MAX && TAB_ITEMS[t][n] > 0; n++)
+        if (itemShown(TAB_ITEMS[t][n]) && k-- == 0) return TAB_ITEMS[t][n];
+    return -1;
+}
+static int tabCount(int t) { int n = 0; while (tabItem(t, n) > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
+static int panelCurItem() { return tabItem(g_panelTab, g_panelSel); }
 // v1.0.24: on the monitor (flat edition, or flat mode of the VR edition) the menu is drawn over the game, with only the SimHub, FFB and
 // FFB fx tabs.
 static bool flatMenu() { return g_flatOnly || g_flat; }
@@ -4338,6 +4348,7 @@ static void drawPanel() {
             }
             Font &fLab = F(false, 24, false), &fLabSel = F(false, 24, true), &fVal = F(true, 22, true), &fHint = F(true, 14, true);
             const int n = tabCount(g_panelTab);
+            if (g_panelSel >= n) g_panelSel = n > 0 ? n - 1 : 0;  // v1.0.30: rows can hide while the panel is open
             // SimHub tab: tighter rows, the info lines below need the room. Other tabs: 46 px, tighter when more than 8 rows (v0.9.89:
             // rows past 8 ran into the footer at y 598). v0.9.98: never below 34 px; a tab with more rows than fit scrolls.
             const float rowH = g_panelTab == 6 ? 34.0f : (g_panelTab == 8 ? 37.0f : ((g_panelTab == 4 || g_panelTab == 5) ? 40.0f : (n > 8 ? std::fmax(386.0f / (float)n, 34.0f) : 46.0f)));
@@ -4358,7 +4369,7 @@ static void drawPanel() {
                 text(sr, fHint, cRed, 48, 184, 684, StringAlignmentFar);
             }
             for (int row = scr; row < n && row < scr + vis; row++) {
-                const int id = TAB_ITEMS[g_panelTab][row];
+                const int id = tabItem(g_panelTab, row);
                 char name[96], val[96];
                 panelItem(id, name, sizeof name, val, sizeof val);
                 char *br = strchr(name, '[');
@@ -5000,7 +5011,7 @@ static void panelKeys() {
                 if (hk == 0) selectTab(ha);
                 else if (ha >= 0 && ha < tabCount(g_panelTab)) {
                     g_panelSel = ha;
-                    const int id = TAB_ITEMS[g_panelTab][ha];
+                    const int id = tabItem(g_panelTab, ha);
                     if (hk == 2) panelAdjust(id, -1);
                     else if (hk == 3) panelAdjust(id, +1);
                     else if (hk == 4) panelAction(id);
@@ -5016,7 +5027,7 @@ static void panelKeys() {
             } else if (wheel && (h->kind == 2 || h->kind == 3 || h->kind == 5 || h->kind == 6)) {  // wheel over a value control: change it
                 const int row = h->a;
                 if (row >= 0 && row < tabCount(g_panelTab)) {
-                    const int id = TAB_ITEMS[g_panelTab][row];
+                    const int id = tabItem(g_panelTab, row);
                     if (rowAdjustable(id)) { g_panelSel = row; panelAdjust(id, wheel > 0 ? 1 : -1); g_panelDirty = true; wheelUsed = true; }
                 }
             }
