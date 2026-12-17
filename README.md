@@ -198,6 +198,9 @@ wheel button and its hold time go in the Buttons tab (`flat_key`, `bind6_*` in v
 Force feedback, SimHub output and controller bindings keep working in flat mode. LAUNCH starts in VR; **LAUNCH FLAT** in the launcher
 starts in flat mode (the headset stays connected, so the VR / flat key switches to VR at any time).
 
+If you do not use SimHub or force feedback, the launcher options **HIDE SIMHUB TAB** and **HIDE FFB AND FFB FX TABS** leave those
+tabs out of the VR menu from the next game start (the monitor menu in flat mode keeps them).
+
 ## 8. Settings file
 
 `vrprobe.ini` (next to `vrprobe.dll`) is written when you close the panel. Everything in it can be changed in the panel. Some useful keys:
@@ -207,6 +210,8 @@ starts in flat mode (the headset stays connected, so the VR / flat key switches 
 | `recenter_key`, `panel_key`, `fp_key`, `mouse_block_key`, `screenshot_key`, `flat_key` | F7, F4, 0xDC, F1, 0x2C (Print Screen), F10 | keys (`F1`..`F24`, letters, digits, `Num0`..`Num9`, or a hex virtual-key code like `0x24`) |
 | `aim_marker_mode` | 1 | spray can aim marker: 0 off, 1 while the spray can is in hand, 2 always in play on foot (UI & input tab) |
 | `aim_hide_crosshair` | 1 | hide the game's own crosshair (middle of the HUD) while the aim marker is up |
+| `menu_hide_simhub` | 0 | leave the SimHub tab out of the VR menu (launcher option; the flat monitor menu keeps it) |
+| `menu_hide_ffb` | 0 | leave the FFB and FFB fx tabs out of the VR menu (launcher option; the flat monitor menu keeps them) |
 | `world_scale` | 1.0 | world scale |
 | `cockpit_forward_m` | 0 | cockpit view: eye further forward (+) or back (-) in the cab, metres |
 | `cockpit_forward_truck_m`, `_loaders_m`, `_hauler_m`, `_dozer_m`, `_excavator_m` | 0 | the same per vehicle, added to `cockpit_forward_m` |

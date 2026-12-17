@@ -1470,3 +1470,8 @@ Three changes from Patrick Veilleux's fork:
 - VR menu, Comfort tab: "Head-coupled camera", "Head coupling axes" and "Recalibrate mouse sensitivity" are hidden while the camera
   hook drives the view, where they do nothing. They show again when the camera hook is turned off (View tab) or the game's renderer
   is not found. Their settings are kept.
+
+## v1.0.31
+- Launcher: two new options, **HIDE SIMHUB TAB** and **HIDE FFB AND FFB FX TABS** (one option for both force feedback tabs). They
+  leave those tabs out of the VR menu from the next game start; their settings keep working. The monitor menu in flat mode still
+  shows them (it has nothing else). ini `menu_hide_simhub`, `menu_hide_ffb`.

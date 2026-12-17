@@ -17,7 +17,7 @@
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v1.0.30"
+#define LAUNCHER_VERSION L"v1.0.31"
 // v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same mod files,
 // started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback and the effects
 // (the game reloads vrprobe.ini while it runs).
@@ -26,7 +26,7 @@ using namespace Gdiplus;
 static const float W = 760.0f, H = 1000.0f;  // logical window size (scaled by the system DPI)
 #else
 #define APP_TITLE L"Dirt Town VR"
-static const float W = 760.0f, H = 1214.0f;  // logical window size (scaled by the system DPI)
+static const float W = 760.0f, H = 1314.0f;  // logical window size (scaled by the system DPI)
 #endif
 
 // ---------------------------------------------------------------- state
@@ -54,6 +54,7 @@ static bool g_ffbOn = false;        // vrprobe.ini ffb_on: force feedback straig
 static int g_ffbStr = 70;           // vrprobe.ini ffb_strength_pct (wheel)
 static int g_ffbStr2 = 70;          // vrprobe.ini ffb_stick_strength_pct (joystick)
 static std::wstring g_ffbWheel, g_ffbStick;  // vrprobe.ini ffb_wheel / ffb_stick: "" auto, "none", or a device name
+static bool g_hideSim = false, g_hideFfb = false;  // v1.0.31: vrprobe.ini menu_hide_simhub / menu_hide_ffb: tabs left out of the VR menu
 static bool g_mouseLock = true;     // vrprobe.ini cockpit_mouse_lock: mouse look blocked in the cockpit from the start
 static std::wstring g_musFolder;    // vrprobe.ini music_folder (v0.9.99 music player); empty = the Windows Music folder
 static bool g_diagOff = false;    // vrprobe.ini diagnostics=0: no CSV traces or periodic frame reports (the log stays)
@@ -68,7 +69,7 @@ static std::vector<std::pair<std::string, std::string>> g_live;  // vrprobe_stat
 static int g_tab = 0;                                              // 0 SimHub, 1 force feedback, 2 effects
 static std::string liveVal(const char *k) { for (auto &p : g_live) if (p.first == k) return p.second; return std::string(); }
 #endif
-enum { B_BROWSE = 1, B_INSTALL, B_LOG, B_LAUNCH, B_RESET, B_UNINSTALL, B_XRFORCE, B_COLLECT, B_MATCH, B_OVR, B_NEWS, B_SIMDEF, B_DIAG, B_FFB, B_FFBSTR, B_FFBWHEEL, B_FFBSTICK, B_FFBSTR2, B_MLOCK, B_KEY0 = 22, B_MUSDIR = 40, B_RADIO, B_LAUNCHFLAT };
+enum { B_BROWSE = 1, B_INSTALL, B_LOG, B_LAUNCH, B_RESET, B_UNINSTALL, B_XRFORCE, B_COLLECT, B_MATCH, B_OVR, B_NEWS, B_SIMDEF, B_DIAG, B_FFB, B_FFBSTR, B_FFBWHEEL, B_FFBSTICK, B_FFBSTR2, B_MLOCK, B_KEY0 = 22, B_MUSDIR = 40, B_RADIO, B_LAUNCHFLAT, B_HIDESIM, B_HIDEFFB };
 struct Btn { int id; RectF r; };
 static std::vector<Btn> g_btns;
 
@@ -343,6 +344,8 @@ static void refresh() {
         g_ffbOn = GetPrivateProfileIntW(L"vr", L"ffb_on", 0, ini.c_str()) != 0;
         g_mouseLock = GetPrivateProfileIntW(L"vr", L"cockpit_mouse_lock", 1, ini.c_str()) != 0 ||
                       GetPrivateProfileIntW(L"vr", L"settings_rev", 0, ini.c_str()) < 95;  // v1.0.18 turns it on once at the next start
+        g_hideSim = GetPrivateProfileIntW(L"vr", L"menu_hide_simhub", 0, ini.c_str()) != 0;
+        g_hideFfb = GetPrivateProfileIntW(L"vr", L"menu_hide_ffb", 0, ini.c_str()) != 0;
         { wchar_t mf[1024] = L""; GetPrivateProfileStringW(L"vr", L"music_folder", L"", mf, 1024, ini.c_str()); g_musFolder = mf; }
         g_ffbStr = GetPrivateProfileIntW(L"vr", L"ffb_strength_pct", 70, ini.c_str());
         g_ffbStr2 = GetPrivateProfileIntW(L"vr", L"ffb_stick_strength_pct", g_ffbStr * GetPrivateProfileIntW(L"vr", L"ffb_stick_pct", 100, ini.c_str()) / 100, ini.c_str());
@@ -1322,6 +1325,14 @@ static void paint(HDC hdc) {
         text(g, L"MUSIC PLAYER", g_fam, 15.0f, FontStyleBold, cInk, 136, oy7 + 1, 300);
         stampButton(g, B_RADIO, L"RADIO STATIONS", W - 52 - 150, oy7, 150, 28, false);
         hint(g, (g_musFolder.empty() ? std::wstring(L"Music: your Windows Music folder") : L"Music: " + g_musFolder) + L". Media keys play / skip; more in the VR menu, Music tab.", cGrey, 136, oy7 + 20, W - 136 - 52);
+        const float oy8 = oy7 + 50.0f;  // v1.0.31: VR menu tabs you do not use
+        stampButton(g, B_HIDESIM, g_hideSim ? L"ON" : L"OFF", 52, oy8, 70, 28, g_hideSim);
+        text(g, L"HIDE SIMHUB TAB", g_fam, 15.0f, FontStyleBold, cInk, 136, oy8 + 1, 400);
+        hint(g, L"Leaves the SimHub tab out of the VR menu (applies next time the game starts; the monitor menu in flat play keeps it).", cGrey, 136, oy8 + 20, W - 136 - 52);
+        const float oy9 = oy8 + 50.0f;
+        stampButton(g, B_HIDEFFB, g_hideFfb ? L"ON" : L"OFF", 52, oy9, 70, 28, g_hideFfb);
+        text(g, L"HIDE FFB AND FFB FX TABS", g_fam, 15.0f, FontStyleBold, cInk, 136, oy9 + 1, 400);
+        hint(g, L"Leaves both force feedback tabs out of the VR menu (applies next time the game starts; the monitor menu in flat play keeps them).", cGrey, 136, oy9 + 20, W - 136 - 52);
     }
 #endif
 
@@ -1638,6 +1649,12 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 g_matchFov = !g_matchFov;
                 WritePrivateProfileStringW(L"vr", L"match_headset_fov", g_matchFov ? L"1" : L"0", modIni().c_str());
                 setStatus(g_matchFov ? L"Match headset projection ON (applies next time the game starts)." : L"Match headset projection OFF (applies next time the game starts).");
+            }
+            else if (id == B_HIDESIM || id == B_HIDEFFB) {
+                bool &v = id == B_HIDESIM ? g_hideSim : g_hideFfb;
+                v = !v;
+                WritePrivateProfileStringW(L"vr", id == B_HIDESIM ? L"menu_hide_simhub" : L"menu_hide_ffb", v ? L"1" : L"0", modIni().c_str());
+                setStatus(std::wstring(id == B_HIDESIM ? L"SimHub tab" : L"FFB and FFB fx tabs") + (v ? L" hidden in the VR menu" : L" shown in the VR menu") + L" (applies next time the game starts).");
             }
             else if (id == B_MLOCK) {
                 g_mouseLock = !g_mouseLock;

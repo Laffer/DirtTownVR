@@ -75,7 +75,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.30"
+#define VR_VERSION "v1.0.31"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -476,6 +476,7 @@ static Uint64 g_vehLastFrame = ~0ull;
 static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
 static bool g_aimHideCross = true;  // v1.0.29: erase the game's own crosshair (HUD centre) while the aim marker is up; ini aim_hide_crosshair
+static bool g_hideTabSim = false, g_hideTabFfb = false;  // v1.0.31: set in the launcher: SimHub / FFB + FFB fx tabs left out of the VR menu; ini menu_hide_simhub / menu_hide_ffb
 static int g_aimMode = 1;  // v1.0.28: aim marker: 0 off, 1 while the spray can is in hand, 2 always in play; ini aim_marker_mode
 struct AimSlot {
     SDL_GPUTransferBuffer *tb = nullptr;
@@ -1182,6 +1183,8 @@ static void loadSettings() {
     for (int i = 0; i < kVehN; i++) g_cabUpVeh[i] = clampf(iniF((std::string("cockpit_height_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
     g_hideDriver = iniF("hide_driver", 0.0f) > 0.5f;
     g_aimMode = (int)clampf(iniF("aim_marker_mode", 1.0f), 0.0f, 2.0f);
+    g_hideTabSim = iniF("menu_hide_simhub", 0.0f) > 0.5f;
+    g_hideTabFfb = iniF("menu_hide_ffb", 0.0f) > 0.5f;
     g_aimHideCross = iniF("aim_hide_crosshair", 1.0f) > 0.5f;
     g_cabFwd = clampf(iniF("cockpit_forward_m", 0.0f), -0.5f, 0.5f);
     for (int i = 0; i < kVehN; i++) g_cabFwdVeh[i] = clampf(iniF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
@@ -3547,7 +3550,12 @@ static int panelCurItem() { return tabItem(g_panelTab, g_panelSel); }
 // v1.0.24: on the monitor (flat edition, or flat mode of the VR edition) the menu is drawn over the game, with only the SimHub, FFB and
 // FFB fx tabs.
 static bool flatMenu() { return g_flatOnly || g_flat; }
-static bool tabShown(int t) { return !flatMenu() || (t >= 4 && t <= 6); }
+static bool tabShown(int t) {
+    if (flatMenu()) return t >= 4 && t <= 6;
+    if (t == 4) return !g_hideTabSim;
+    if (t == 5 || t == 6) return !g_hideTabFfb;
+    return true;
+}
 static void selectTab(int t) {
     g_panelSelTab[g_panelTab] = g_panelSel;
     g_panelTab = t;
@@ -4165,7 +4173,7 @@ static void drawPanel() {
         g_panelPix.assign((size_t)PANEL_W * PANEL_H * 4, 255);
     }
     if (!g_pbits) return;
-    if (!tabShown(g_panelTab)) selectTab(4);
+    if (!tabShown(g_panelTab)) { int t = flatMenu() ? 4 : 0; while (t < NTAB && !tabShown(t)) t++; selectTab(t < NTAB ? t : 0); }
     {
         Graphics g(g_pdc);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
