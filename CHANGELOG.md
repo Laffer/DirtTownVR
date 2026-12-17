@@ -1424,3 +1424,12 @@ Three changes from Patrick Veilleux's fork:
 - Flat mode: the VR menu key and the gamepad menu gesture no longer switch back to VR; they open this menu. The VR / flat key (F10) or
   button returns to VR.
 - Flat Earth Edition: closing the menu saves only the SimHub and force feedback settings, so the VR settings stay as they are.
+
+## v1.0.25
+- New: **LAUNCH FLAT** button in the launcher (above LAUNCH). The game starts in flat mode on the monitor with the headset connected;
+  the VR / flat key or button switches to VR at any time, and the VR menu key shows the SimHub / FFB menu. Log:
+  `flat mode: on requested (launched flat)`.
+- New: **spray can crosshair offset** (VR menu, UI & input tab, "Spray can crosshair: left / right" and "up / down", 0.5 % steps of
+  the window, up to 40 %; ini `spray_offset_x_pct`, `spray_offset_y_pct`). The game aims the spray can at its mouse point and draws
+  its crosshair there, so the mod moves that point: crosshair and paint move together. It applies in VR while the spray can is out
+  (key 6 takes it out, 1-5 and 7-0 put it away; log `spray can: out` / `put away`) and the game is in play (mouse look), not in menus.

@@ -73,7 +73,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.24"
+#define VR_VERSION "v1.0.25"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -472,6 +472,8 @@ static bool g_fpSeen = false;                          // the character has been
 static Uint64 g_vehLastFrame = ~0ull;
 static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
+static float g_sprayX = 0.0f, g_sprayY = 0.0f;  // v1.0.25: spray can crosshair offset, % of the window (right, down), ini spray_offset_x_pct / _y_pct
+static bool g_sprayOut = false;                  // the spray can is in hand (key 6 takes it out, the other tool keys put it away)
 static bool g_hideDriver = false;                        // v1.0.23: do not draw your character in vehicles (view, mirrors, shadows), ini hide_driver
 static float g_last240Any[3] = {0, 0, 0};                // translation of the last per-draw block in any pass
 static void *g_lastPipe = nullptr;                       // pipeline bound last (any pass)
@@ -990,6 +992,8 @@ static void saveRest() {
     iniPutF("height_offset_m", g_heightOff);
     for (int i = 0; i < kVehN; i++) iniPutF((std::string("cockpit_height_") + kVehId[i] + "_m").c_str(), g_cabUpVeh[i]);
     iniPutI("hide_driver", g_hideDriver ? 1 : 0);
+    iniPutF("spray_offset_x_pct", g_sprayX);
+    iniPutF("spray_offset_y_pct", g_sprayY);
     iniPutF("cockpit_forward_m", g_cabFwd);
     for (int i = 0; i < kVehN; i++) iniPutF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), g_cabFwdVeh[i]);
     iniPutI("dual_eye", g_dualSetting ? 1 : 0);
@@ -1151,6 +1155,8 @@ static void loadSettings() {
     g_heightOff = clampf(iniF("height_offset_m", 0.0f), -0.5f, 0.5f);
     for (int i = 0; i < kVehN; i++) g_cabUpVeh[i] = clampf(iniF((std::string("cockpit_height_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
     g_hideDriver = iniF("hide_driver", 0.0f) > 0.5f;
+    g_sprayX = clampf(iniF("spray_offset_x_pct", 0.0f), -40.0f, 40.0f);
+    g_sprayY = clampf(iniF("spray_offset_y_pct", 0.0f), -40.0f, 40.0f);
     g_cabFwd = clampf(iniF("cockpit_forward_m", 0.0f), -0.5f, 0.5f);
     for (int i = 0; i < kVehN; i++) g_cabFwdVeh[i] = clampf(iniF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
     g_dualSetting = iniF("dual_eye", 1.0f) != 0.0f;
@@ -3490,7 +3496,7 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 101, 4, 156, 13, 9, 26, 157, 160, 40, 62, 106, -1},  // pitch offset, horizon roll, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
     {3, 14, 15, 16, 158, 159, 2, 163, 162, 161, 41, 80, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
-    {5, 6, 7, 8, 11, 20, 21, 79, -1, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
+    {5, 6, 7, 8, 11, 20, 21, 79, 164, 165, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
     {81, 83, 82, 84, 89, 68, 87, 67, 88, -1, -1}, // force feedback on, third person, wheel device / strength, joystick device / strength, test pulse, debug overlay, status
     {100, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99}, // which device, then its per-effect strengths (wheel: the first 6)
@@ -3560,6 +3566,12 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 13: snprintf(name, ns, "Both eyes every frame  [5]"); snprintf(val, vs, "%s", g_dualSetting ? "On" : "Off (alternate)"); break;
         case 14: snprintf(name, ns, "First person: eye height"); snprintf(val, vs, "%+.2f m", g_fpUp); break;
         case 158: snprintf(name, ns, "Cockpit seat: all vehicles"); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
+        case 164: snprintf(name, ns, "Spray can crosshair: left / right");
+            if (std::fabs(g_sprayX) < 0.01f) snprintf(val, vs, "Centre"); else snprintf(val, vs, "%.1f %% %s", std::fabs(g_sprayX), g_sprayX > 0 ? "right" : "left");
+            break;
+        case 165: snprintf(name, ns, "Spray can crosshair: up / down");
+            if (std::fabs(g_sprayY) < 0.01f) snprintf(val, vs, "Centre"); else snprintf(val, vs, "%.1f %% %s", std::fabs(g_sprayY), g_sprayY > 0 ? "down" : "up");
+            break;
         case 162: snprintf(name, ns, "Hide your character in vehicles  [5]"); snprintf(val, vs, "%s", g_hideDriver ? "On" : "Off"); break;
         case 163: {
             const int v = seatVehicle();
@@ -3774,6 +3786,8 @@ static void panelAdjust(int i, int d) {
         case 101: g_rollOff = clampf(std::round((g_rollOff + 0.5f * d) * 2.0f) / 2.0f, -15.0f, 15.0f); break;
         case 2: g_heightOff = clampf(std::round((g_heightOff + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f); break;
         case 162: g_hideDriver = !g_hideDriver; break;
+        case 164: g_sprayX = clampf(std::round((g_sprayX + 0.5f * d) * 2.0f) / 2.0f, -40.0f, 40.0f); break;
+        case 165: g_sprayY = clampf(std::round((g_sprayY + 0.5f * d) * 2.0f) / 2.0f, -40.0f, 40.0f); break;
         case 163: {
             const int v = seatVehicle();
             if (v >= 0) g_cabUpVeh[v] = clampf(std::round((g_cabUpVeh[v] + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f);
@@ -7833,7 +7847,9 @@ static void flatOnlyFrame() {
     }
 }
 
+static void sprayKeys();
 static void onFrameSubmitted() {
+    if (g_xrOk) sprayKeys();
     const double tEntry = qpcNow();
     const int rendered = g_eye;
     const bool xr = g_xrOk && !g_flat;  // flat mode: the game does not talk to the headset at all (the loading-screen thread does)
@@ -8894,6 +8910,31 @@ static void mouseK(float &kx, float &ky) {  // the mouse position belongs to the
     if (g_hudW && g_hudH && g_realSwapW && g_realSwapH) { kx = (float)g_hudW / (float)g_realSwapW; ky = (float)g_hudH / (float)g_realSwapH; }
     else mouseScaleK(kx, ky);
 }
+// v1.0.25: spray can crosshair offset. The game aims the spray can at its mouse point and draws its crosshair there; with the
+// spray can out (in play, VR) the mod moves the mouse point the game sees by the offset, so crosshair and paint move together.
+static void sprayKeys() {
+    DWORD pid = 0;
+    HWND fg = GetForegroundWindow();
+    if (!fg || (GetWindowThreadProcessId(fg, &pid), pid != GetCurrentProcessId())) return;
+    static bool st[10] = {};
+    for (int k = 0; k < 10; k++) {
+        if (!keyEdge('0' + k, st[k]) || g_panelOpen) continue;
+        const bool out = k == 6;
+        if (out != g_sprayOut) { g_sprayOut = out; logf("spray can: %s (key %d)", out ? "out" : "put away", k); }
+    }
+}
+static bool sprayOffOn() {
+    return g_sprayOut && g_xrOk && !g_flat && !g_panelOpen && (g_sprayX != 0.0f || g_sprayY != 0.0f) && g_window &&
+           g_real.SDL_GetWindowRelativeMouseMode(g_window);
+}
+static void sprayOffset(float &x, float &y, float kx, float ky, float sign) {  // x, y in the game's units (window units times k)
+    int w = 0, h = 0;
+    g_real.SDL_GetWindowSize(g_window, &w, &h);
+    if (w <= 0 || h <= 0) return;
+    const float W = w * kx, H = h * ky;
+    x = clampf(x + sign * g_sprayX / 100.0f * W, 0.0f, W - 1.0f);
+    y = clampf(y + sign * g_sprayY / 100.0f * H, 0.0f, H - 1.0f);
+}
 static bool pollEventInner(SDL_Event *a);
 static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
     const bool r = pollEventInner(a);
@@ -8913,6 +8954,13 @@ static bool SDLCALL H_SDL_PollEvent(SDL_Event *a) {
                 break;
             default: break;
         }
+    }
+    if (r && a && sprayOffOn()) {
+        float kx = 1.0f, ky = 1.0f;
+        if (sizeChanged()) mouseK(kx, ky);
+        if (a->type == SDL_EVENT_MOUSE_MOTION) sprayOffset(a->motion.x, a->motion.y, kx, ky, 1.0f);
+        else if (a->type == SDL_EVENT_MOUSE_BUTTON_DOWN || a->type == SDL_EVENT_MOUSE_BUTTON_UP) sprayOffset(a->button.x, a->button.y, kx, ky, 1.0f);
+        else if (a->type == SDL_EVENT_MOUSE_WHEEL) sprayOffset(a->wheel.mouse_x, a->wheel.mouse_y, kx, ky, 1.0f);
     }
     return r;
 }
@@ -9017,12 +9065,15 @@ static SDL_MouseButtonFlags SDLCALL H_SDL_GetRelativeMouseState(float *a, float 
 static SDL_MouseButtonFlags SDLCALL H_SDL_GetMouseState(float *a, float *b) {
     g_inMouseState++;
     const SDL_MouseButtonFlags r = g_real.SDL_GetMouseState(a, b);
-    if (sizeChanged()) { float kx, ky; mouseK(kx, ky); if (a) *a *= kx; if (b) *b *= ky; }
+    float kx = 1.0f, ky = 1.0f;
+    if (sizeChanged()) { mouseK(kx, ky); if (a) *a *= kx; if (b) *b *= ky; }
+    if (a && b && sprayOffOn()) sprayOffset(*a, *b, kx, ky, 1.0f);
     return r;
 }
 static void SDLCALL H_SDL_WarpMouseInWindow(SDL_Window *w, float x, float y) {
     float kx = 1.0f, ky = 1.0f;
     if (sizeChanged()) mouseK(kx, ky);
+    if (sprayOffOn()) sprayOffset(x, y, kx, ky, -1.0f);  // the game warps to where it saw the mouse: take the offset back off
     g_real.SDL_WarpMouseInWindow(w, x / kx, y / ky);
 }
 
@@ -9178,6 +9229,9 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
         const char *fo = getenv("DTVR_FLAT");
         g_flatOnly = fo && fo[0] == '1';
         SetEnvironmentVariableA("DTVR_FLAT", nullptr);
+        const char *sf = getenv("DTVR_START_FLAT");  // v1.0.25: the launcher's LAUNCH FLAT button: start in flat mode (the VR / flat key goes to VR)
+        if (sf && sf[0] == '1' && !g_flatOnly) { g_flatReq = true; logf("flat mode: on requested (launched flat)"); }
+        SetEnvironmentVariableA("DTVR_START_FLAT", nullptr);
     }
     loadSettings();
     if (g_flatOnly) {

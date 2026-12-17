@@ -17,7 +17,7 @@
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v1.0.24"
+#define LAUNCHER_VERSION L"v1.0.25"
 // v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same mod files,
 // started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback and the effects
 // (the game reloads vrprobe.ini while it runs).
@@ -26,7 +26,7 @@ using namespace Gdiplus;
 static const float W = 760.0f, H = 1000.0f;  // logical window size (scaled by the system DPI)
 #else
 #define APP_TITLE L"Dirt Town VR"
-static const float W = 760.0f, H = 1174.0f;  // logical window size (scaled by the system DPI)
+static const float W = 760.0f, H = 1214.0f;  // logical window size (scaled by the system DPI)
 #endif
 
 // ---------------------------------------------------------------- state
@@ -68,7 +68,7 @@ static std::vector<std::pair<std::string, std::string>> g_live;  // vrprobe_stat
 static int g_tab = 0;                                              // 0 SimHub, 1 force feedback, 2 effects
 static std::string liveVal(const char *k) { for (auto &p : g_live) if (p.first == k) return p.second; return std::string(); }
 #endif
-enum { B_BROWSE = 1, B_INSTALL, B_LOG, B_LAUNCH, B_RESET, B_UNINSTALL, B_XRFORCE, B_COLLECT, B_MATCH, B_OVR, B_NEWS, B_SIMDEF, B_DIAG, B_FFB, B_FFBSTR, B_FFBWHEEL, B_FFBSTICK, B_FFBSTR2, B_MLOCK, B_KEY0 = 22, B_MUSDIR = 40, B_RADIO };
+enum { B_BROWSE = 1, B_INSTALL, B_LOG, B_LAUNCH, B_RESET, B_UNINSTALL, B_XRFORCE, B_COLLECT, B_MATCH, B_OVR, B_NEWS, B_SIMDEF, B_DIAG, B_FFB, B_FFBSTR, B_FFBWHEEL, B_FFBSTICK, B_FFBSTR2, B_MLOCK, B_KEY0 = 22, B_MUSDIR = 40, B_RADIO, B_LAUNCHFLAT };
 struct Btn { int id; RectF r; };
 static std::vector<Btn> g_btns;
 
@@ -850,7 +850,7 @@ static void doLog() {
     ShellExecuteW(g_hwnd, L"open", log.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-static void doLaunch() {
+static void doLaunch(bool flat = false) {
     refresh();
     if (g_gameDir.empty() || !fileExists(g_gameDir + L"dirttown.exe")) { setStatus(L"Pick the game folder first (BROWSE).", true); return; }
     if (g_modDir.empty()) { setStatus(L"The mod files are missing: press INSTALL AND UPDATE.", true); return; }
@@ -875,6 +875,7 @@ static void doLaunch() {
     }
     SetEnvironmentVariableW(L"SDL3_DYNAMIC_API", (g_modDir + L"vrprobe.dll").c_str());
 #ifndef DT_FLAT
+    SetEnvironmentVariableW(L"DTVR_START_FLAT", flat ? L"1" : nullptr);  // the game starts in flat mode; F10 switches to VR
     if (g_forceXr && !g_steamXr.empty()) SetEnvironmentVariableW(L"XR_RUNTIME_JSON", g_steamXr.c_str());
 #endif
     STARTUPINFOW si{};
@@ -888,7 +889,7 @@ static void doLaunch() {
 #ifdef DT_FLAT
         setStatus(L"Game started (flat, SimHub and force feedback). Settings here apply while it runs. Log: " + g_modDir + L"vrprobe.log");
 #else
-        setStatus(L"Game started with " + xrRuntime().name + std::wstring(g_useOvr ? L" (OpenVR)" : L" as the OpenXR runtime") + L". Log: " + g_modDir + L"vrprobe.log");
+        setStatus(std::wstring(flat ? L"Game started in flat mode (the VR / flat key switches to VR) with " : L"Game started with ") + xrRuntime().name + std::wstring(g_useOvr ? L" (OpenVR)" : L" as the OpenXR runtime") + L". Log: " + g_modDir + L"vrprobe.log");
 #endif
     } else {
         setStatus(L"Could not start dirttown.exe (error " + std::to_wstring(GetLastError()) + L").", true);
@@ -1330,7 +1331,13 @@ static void paint(HDC hdc) {
     stampButton(g, B_UNINSTALL, L"UNINSTALL", 240, by, 112, 46, false);
     stampButton(g, B_LOG, L"SHOW LOG", 360, by, 96, 46, false);
     stampButton(g, B_COLLECT, L"COLLECT LOGS", 464, by, 126, 46, false);
+#ifdef DT_FLAT
     stampButton(g, B_LAUNCH, L"LAUNCH", 598, by, W - 52 - 598, 46, true);
+#else
+    stampButton(g, B_LAUNCH, L"LAUNCH", 598, by, W - 52 - 598, 46, true);
+    stampButton(g, B_LAUNCHFLAT, L"LAUNCH FLAT", W - 52 - 160, by - 40, 160, 30, false);
+    hint(g, L"LAUNCH FLAT starts the game in flat mode on the monitor (the VR menu key shows the SimHub / FFB menu). The VR / flat key or button switches to VR.", cGrey, 52, by - 40, W - 52 - 160 - 60, true);
+#endif
     g.DrawLine(&rule2, 52.0f, by + 56.0f, W - 52.0f, by + 56.0f);
     text(g, g_status.empty() ? L"Ready." : g_status, g_mono, 12.0f, FontStyleRegular, g_statusRed ? cRed : cGrey, 52, by + 60, W - 104, StringAlignmentNear, true);
 
@@ -1621,6 +1628,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             else if (id == B_LOG) doLog();
             else if (id == B_COLLECT) doCollect();
             else if (id == B_LAUNCH) doLaunch();
+            else if (id == B_LAUNCHFLAT) doLaunch(true);
             else if (id == B_RESET) doReset();
             else if (id == B_NEWS) showNews();
             else if (id == B_SIMDEF) doSimDef();
