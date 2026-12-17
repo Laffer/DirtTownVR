@@ -1447,3 +1447,15 @@ Three changes from Patrick Veilleux's fork:
   left / right" and "up / down", same ini keys `spray_offset_x_pct`, `spray_offset_y_pct`) now move the game HUD picture in the
   headset, crosshair included, in % of its size. Spray at a spot and move the crosshair onto where the paint lands. The mouse arrow
   moves with the HUD. The game's mouse is left as it is again.
+
+## v1.0.28
+- New: **spray can aim marker.** The game sprays along its own camera's centre line, starting at its own camera (in first person
+  that is the chase camera behind you), not from where you see. So the game's crosshair on the HUD panel was off, by an amount
+  that changed with distance and angle, and no fixed offset could fix it. The mod now reads the depth of the picture at 64 points
+  along the game's line (a small compute pass on the left eye, 2-3 frames behind), finds where the line meets the ground or an
+  object, and draws a yellow ring there. Aim with the ring, not the game's crosshair.
+  - VR menu, UI & input tab: "Spray can aim marker" Off / Spray can (default) / Always (on foot, in play).
+  - The mod knows the spray can is in hand from the game's own log (`tick ... belt spray`, `belt none`).
+  - To read the depth, the scene's depth buffer is made readable when the game creates it.
+  - Log: `aim marker: depth reader ready`, `aim marker: spray can in hand / put away`, and a line every 1800 reads with the hits.
+- Removed the v1.0.27 HUD offset: the game HUD is back in place (ini `spray_offset_x_pct` / `_y_pct` are deleted).

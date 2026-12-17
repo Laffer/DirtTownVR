@@ -30,6 +30,8 @@
 // Platform-specific types that SDL_dynapi_procs.h refers to (from the SDL source tree).
 #include <intrin.h>
 #include "mirror_math.h"
+#include "aim_math.h"
+#include "aim_depth_dxil.h"
 #include "core/SDL_core_unsupported.h"
 #include "video/SDL_video_unsupported.h"
 #include "dynapi/SDL_dynapi_unsupported.h"
@@ -73,7 +75,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.27"
+#define VR_VERSION "v1.0.28"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -133,6 +135,7 @@ struct PassRec {
     Uint32 ncolor = 0;
     Uint32 w = 0, h = 0;
     int fmt = 0, depthFmt = 0, loadOp = 0;
+    void *depthTex = nullptr;  // v1.0.28: the depth target (aim marker)
     unsigned draws = 0, pipelineBinds = 0, matrices = 0;
     float vp[4] = {0, 0, 0, 0};
     bool vpSet = false;
@@ -472,7 +475,28 @@ static bool g_fpSeen = false;                          // the character has been
 static Uint64 g_vehLastFrame = ~0ull;
 static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
-static float g_sprayX = 0.0f, g_sprayY = 0.0f;  // v1.0.27: the game HUD picture (with its crosshair) moved in the headset, % of its width / height (right, down), ini spray_offset_x_pct / _y_pct
+static int g_aimMode = 1;  // v1.0.28: aim marker: 0 off, 1 while the spray can is in hand, 2 always in play; ini aim_marker_mode
+struct AimSlot {
+    SDL_GPUTransferBuffer *tb = nullptr;
+    SDL_GPUFence *fence = nullptr;
+    aim::Samples smp;
+};
+static AimSlot g_aimSlot[3];
+static SDL_GPUComputePipeline *g_aimPipe = nullptr;
+static SDL_GPUBuffer *g_aimBuf = nullptr;
+static SDL_GPUSampler *g_aimSmp = nullptr;
+static int g_aimInit = 0;  // 0 not tried, 1 ready, -1 failed
+static float g_aimM[16], g_aimF[3], g_aimCam[3];
+static void *g_aimDepth = nullptr;
+static Uint32 g_aimTW = 0, g_aimTH = 0;
+static unsigned long long g_aimCapFrame = ~0ull, g_aimHitFrame = 0;
+static float g_aimHitD = -1.0f;
+static bool g_sprayHeld = false;
+static unsigned g_aimDispatched = 0, g_aimHits = 0, g_aimMisses = 0;
+static std::vector<unsigned char> g_aimPix;
+
+static void aimCapture(void *depth, Uint32 w, Uint32 h);
+static bool aimWanted();
 static bool g_hideDriver = false;                        // v1.0.23: do not draw your character in vehicles (view, mirrors, shadows), ini hide_driver
 static float g_last240Any[3] = {0, 0, 0};                // translation of the last per-draw block in any pass
 static void *g_lastPipe = nullptr;                       // pipeline bound last (any pass)
@@ -991,8 +1015,9 @@ static void saveRest() {
     iniPutF("height_offset_m", g_heightOff);
     for (int i = 0; i < kVehN; i++) iniPutF((std::string("cockpit_height_") + kVehId[i] + "_m").c_str(), g_cabUpVeh[i]);
     iniPutI("hide_driver", g_hideDriver ? 1 : 0);
-    iniPutF("spray_offset_x_pct", g_sprayX);
-    iniPutF("spray_offset_y_pct", g_sprayY);
+    iniPut("spray_offset_x_pct", nullptr);  // v1.0.28: the HUD offset is gone (the aim marker replaces it)
+    iniPut("spray_offset_y_pct", nullptr);
+    iniPutI("aim_marker_mode", g_aimMode);
     iniPutF("cockpit_forward_m", g_cabFwd);
     for (int i = 0; i < kVehN; i++) iniPutF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), g_cabFwdVeh[i]);
     iniPutI("dual_eye", g_dualSetting ? 1 : 0);
@@ -1154,8 +1179,7 @@ static void loadSettings() {
     g_heightOff = clampf(iniF("height_offset_m", 0.0f), -0.5f, 0.5f);
     for (int i = 0; i < kVehN; i++) g_cabUpVeh[i] = clampf(iniF((std::string("cockpit_height_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
     g_hideDriver = iniF("hide_driver", 0.0f) > 0.5f;
-    g_sprayX = clampf(iniF("spray_offset_x_pct", 0.0f), -40.0f, 40.0f);
-    g_sprayY = clampf(iniF("spray_offset_y_pct", 0.0f), -40.0f, 40.0f);
+    g_aimMode = (int)clampf(iniF("aim_marker_mode", 1.0f), 0.0f, 2.0f);
     g_cabFwd = clampf(iniF("cockpit_forward_m", 0.0f), -0.5f, 0.5f);
     for (int i = 0; i < kVehN; i++) g_cabFwdVeh[i] = clampf(iniF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
     g_dualSetting = iniF("dual_eye", 1.0f) != 0.0f;
@@ -3323,6 +3347,7 @@ static const void *maybePatch(SDL_GPUCommandBuffer *cmd, const void *data, Uint3
         const bool ok = (g_xrOk && g_xrFrameValid) ? patchCameraBlockXR(buf, g_eye, !pass.hasDepth)
                                                    : patchCameraBlock(buf, g_eye, !pass.hasDepth);
         if (!ok) return data;
+        if (g_xrOk && g_xrFrameValid && g_eye == 0 && pass.hasDepth && pass.depthTex) aimCapture(pass.depthTex, pass.w, pass.h);
         g_patchedThisFrame++;
         g_patchedTotal++;
         if (stage == 1 && slot == 0 && g_xrOk && g_xrFrameValid) {
@@ -3495,7 +3520,7 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 101, 4, 156, 13, 9, 26, 157, 160, 40, 62, 106, -1},  // pitch offset, horizon roll, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
     {3, 14, 15, 16, 158, 159, 2, 163, 162, 161, 41, 80, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
-    {5, 6, 7, 8, 11, 20, 21, 79, 164, 165, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
+    {5, 6, 7, 8, 11, 20, 21, 79, 164, -1, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
     {81, 83, 82, 84, 89, 68, 87, 67, 88, -1, -1}, // force feedback on, third person, wheel device / strength, joystick device / strength, test pulse, debug overlay, status
     {100, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99}, // which device, then its per-effect strengths (wheel: the first 6)
@@ -3565,12 +3590,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 13: snprintf(name, ns, "Both eyes every frame  [5]"); snprintf(val, vs, "%s", g_dualSetting ? "On" : "Off (alternate)"); break;
         case 14: snprintf(name, ns, "First person: eye height"); snprintf(val, vs, "%+.2f m", g_fpUp); break;
         case 158: snprintf(name, ns, "Cockpit seat: all vehicles"); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
-        case 164: snprintf(name, ns, "Game HUD / crosshair: left / right");
-            if (std::fabs(g_sprayX) < 0.01f) snprintf(val, vs, "Centre"); else snprintf(val, vs, "%.1f %% %s", std::fabs(g_sprayX), g_sprayX > 0 ? "right" : "left");
-            break;
-        case 165: snprintf(name, ns, "Game HUD / crosshair: up / down");
-            if (std::fabs(g_sprayY) < 0.01f) snprintf(val, vs, "Centre"); else snprintf(val, vs, "%.1f %% %s", std::fabs(g_sprayY), g_sprayY > 0 ? "down" : "up");
-            break;
+        case 164: snprintf(name, ns, "Spray can aim marker  [5]"); snprintf(val, vs, "%s", g_aimMode == 0 ? "Off" : (g_aimMode == 1 ? "Spray can" : "Always")); break;
         case 162: snprintf(name, ns, "Hide your character in vehicles  [5]"); snprintf(val, vs, "%s", g_hideDriver ? "On" : "Off"); break;
         case 163: {
             const int v = seatVehicle();
@@ -3785,8 +3805,7 @@ static void panelAdjust(int i, int d) {
         case 101: g_rollOff = clampf(std::round((g_rollOff + 0.5f * d) * 2.0f) / 2.0f, -15.0f, 15.0f); break;
         case 2: g_heightOff = clampf(std::round((g_heightOff + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f); break;
         case 162: g_hideDriver = !g_hideDriver; break;
-        case 164: g_sprayX = clampf(std::round((g_sprayX + 0.5f * d) * 2.0f) / 2.0f, -40.0f, 40.0f); break;
-        case 165: g_sprayY = clampf(std::round((g_sprayY + 0.5f * d) * 2.0f) / 2.0f, -40.0f, 40.0f); break;
+        case 164: g_aimMode = (g_aimMode + 3 + (d > 0 ? 1 : -1)) % 3; break;
         case 163: {
             const int v = seatVehicle();
             if (v >= 0) g_cabUpVeh[v] = clampf(std::round((g_cabUpVeh[v] + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f);
@@ -3969,6 +3988,7 @@ static void panelAction(int i) {
     else if (i == 27) g_cplAxes = 1 - g_cplAxes;
     else if (i == 40) applyRenderScale();
     else if (i == 70) g_vigMode = (g_vigMode + 1) % 3;
+    else if (i == 164) g_aimMode = (g_aimMode + 1) % 3;
     else if (i == 77) g_simTestMs = g_simTestMs ? 0 : (g_simOn ? GetTickCount64() : 0);
     else if (i == 54) g_fovMode = (g_fovMode + 1) % 3;
     else if (i == 63) g_fovDebug = 1 - g_fovDebug;
@@ -7083,7 +7103,7 @@ static void xrFrameEnd(int renderedEye) {
             ov.uiH = g_uiTexH;
             ov.uiFmt = dxgiFromSdl(g_eyeFmt);
             for (int k = 0; k < 4; k++) ov.ui.q[k] = g_qref[k];
-            placeInHeadFrame(g_sprayX / 100.0f * W, -g_sprayY / 100.0f * H, -g_uiDist, ov.ui.p);  // v1.0.27: HUD / crosshair offset
+            placeInHeadFrame(0.0f, 0.0f, -g_uiDist, ov.ui.p);
             ov.ui.w = W;
             ov.ui.h = H;
         }
@@ -7206,6 +7226,19 @@ static void xrFrameEnd(int renderedEye) {
                 }
             }
         }
+        if (g_aimInit > 0 && aimWanted() && g_aimHitD > 0.0f && g_frame - g_aimHitFrame < 20 && g_vwFrame[0] != ~0ull) {
+            // v1.0.28: the ring where the game's aim line meets the scene (this frame's line, the last measured distance)
+            const float Pr[3] = {g_aimHitD * g_fpFw[0], g_aimHitD * g_fpFw[1], g_aimHitD * g_fpFw[2]};
+            float X[3];
+            camRelToXr(0, Pr, X);
+            const float dx = X[0] - g_vwEyeP[0][0], dy = X[1] - g_vwEyeP[0][1], dz = X[2] - g_vwEyeP[0][2];
+            const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            ov.aimPix = g_aimPix.data();
+            ov.aimW = ov.aimH = 64;
+            memcpy(ov.aim.p, X, sizeof X);
+            memcpy(ov.aim.q, g_vwEyeQ[0], sizeof ov.aim.q);
+            ov.aim.w = ov.aim.h = std::fmax(0.02f, 0.035f * dist);  // about 2 degrees across
+        }
         // Mouse cursor: the OS cursor is not part of the rendered image, so draw it as a small panel on the UI.
         if (uiShown) {
             if (!g_hwnd && g_window) {
@@ -7220,7 +7253,7 @@ static void xrFrameEnd(int renderedEye) {
                 if (u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f) {
                     const float cw = 0.05f * g_uiWidth;  // cursor panel size; the arrow tip sits at its top-left corner
                     for (int k = 0; k < 4; k++) ov.cur.q[k] = g_qref[k];
-                    placeInHeadFrame((u - 0.5f + g_sprayX / 100.0f) * W + cw * 0.5f, (0.5f - v - g_sprayY / 100.0f) * H - cw * 0.5f, -g_uiDist + 0.004f, ov.cur.p);
+                    placeInHeadFrame((u - 0.5f) * W + cw * 0.5f, (0.5f - v) * H - cw * 0.5f, -g_uiDist + 0.004f, ov.cur.p);
                     ov.cur.w = ov.cur.h = cw;
                     ov.cursor = true;
                 }
@@ -7846,11 +7879,224 @@ static void flatOnlyFrame() {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------
+// v1.0.28: spray can aim marker. The game sprays along its own camera's centre line from its own camera, not from where you see
+// (see aim_math.h), so its crosshair on the HUD panel misleads. Each frame the mod reads the left eye's depth buffer at 64 points
+// along that line (a small compute pass, 2-3 frames behind), finds where the line meets the scene and draws a ring there.
+// The spray can is known from the game's own log ("tick N belt spray" when it is taken in hand, "belt none" / another tool after).
+// ---------------------------------------------------------------------------------------------------------------------------
+static void aimCapture(void *depth, Uint32 w, Uint32 h) {  // eye 0's scene camera block was just patched: its matrix and depth target
+    if (g_aimCapFrame == g_frame) return;
+    g_aimCapFrame = g_frame;
+    memcpy(g_aimM, g_Mnew, sizeof g_aimM);
+    memcpy(g_aimF, g_fpFw, sizeof g_aimF);
+    memcpy(g_aimCam, g_fpCam, sizeof g_aimCam);
+    g_aimDepth = depth;
+    g_aimTW = w;
+    g_aimTH = h;
+}
+
+static void sprayLogPoll() {  // follows the game's run log for the tool in hand
+    static std::wstring path;
+    static long long pos = -1;
+    static ULONGLONG next = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    next = now + 200;
+    if (path.empty()) {
+        next = now + 2000;
+        const wchar_t *ad = _wgetenv(L"APPDATA");
+        if (!ad) return;
+        FILE *f = _wfopen((std::wstring(ad) + L"\\Dirt Town\\dirttown.log").c_str(), L"rb");
+        if (!f) return;
+        char line[1024];
+        while (fgets(line, sizeof line, f)) {
+            if (strncmp(line, "run log: ", 9) != 0) continue;
+            std::string p(line + 9);
+            while (!p.empty() && (p.back() == '\n' || p.back() == '\r')) p.pop_back();
+            const int n = MultiByteToWideChar(CP_UTF8, 0, p.c_str(), -1, nullptr, 0);
+            if (n > 1) { path.resize(n - 1); MultiByteToWideChar(CP_UTF8, 0, p.c_str(), -1, &path[0], n); }
+            break;
+        }
+        fclose(f);
+        if (path.empty()) return;
+        logf("aim marker: following the game's run log for the tool in hand");
+        next = now;
+    }
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER sz;
+    if (GetFileSizeEx(h, &sz)) {
+        if (pos < 0 || sz.QuadPart < pos) pos = 0;
+        if (sz.QuadPart > pos) {
+            std::string buf((size_t)std::min<long long>(sz.QuadPart - pos, 1 << 20), '\0');
+            LARGE_INTEGER at;
+            at.QuadPart = pos;
+            DWORD got = 0;
+            if (SetFilePointerEx(h, at, nullptr, FILE_BEGIN) && ReadFile(h, &buf[0], (DWORD)buf.size(), &got, nullptr)) {
+                buf.resize(got);
+                const size_t lastNl = buf.rfind('\n');
+                if (lastNl != std::string::npos) {
+                    pos += (long long)lastNl + 1;
+                    size_t a = 0;
+                    while (a <= lastNl) {
+                        const size_t b = buf.find('\n', a);
+                        const std::string ln = buf.substr(a, b - a);
+                        a = b + 1;
+                        const size_t k = ln.find(" belt ");
+                        if (ln.compare(0, 5, "tick ") != 0 || k == std::string::npos) continue;
+                        size_t e = k + 6;
+                        while (e < ln.size() && (isalnum((unsigned char)ln[e]) || ln[e] == '_')) e++;
+                        if (e < ln.size() && ln[e] == ':') continue;  // a note about the tool, not a change
+                        const bool spray = ln.compare(k + 6, e - (k + 6), "spray") == 0;
+                        if (spray != g_sprayHeld) { g_sprayHeld = spray; logf("aim marker: spray can %s (%s)", spray ? "in hand" : "put away", ln.substr(k + 1, e - k - 1).c_str()); }
+                    }
+                }
+            }
+        }
+    }
+    CloseHandle(h);
+}
+
+static bool aimInitGpu() {
+    if (g_aimInit) return g_aimInit > 0;
+    g_aimInit = -1;
+    if (!g_device || !(g_real.SDL_GetGPUShaderFormats(g_device) & SDL_GPU_SHADERFORMAT_DXIL)) { logf("aim marker: needs Direct3D 12 (DXIL shaders); off"); return false; }
+    SDL_GPUComputePipelineCreateInfo pc;
+    memset(&pc, 0, sizeof pc);
+    pc.code = g_aimDepthDxil;
+    pc.code_size = sizeof g_aimDepthDxil;
+    pc.entrypoint = "main";
+    pc.format = SDL_GPU_SHADERFORMAT_DXIL;
+    pc.num_samplers = 1;
+    pc.num_readwrite_storage_buffers = 1;
+    pc.num_uniform_buffers = 1;
+    pc.threadcount_x = 64;
+    pc.threadcount_y = 1;
+    pc.threadcount_z = 1;
+    g_aimPipe = g_real.SDL_CreateGPUComputePipeline(g_device, &pc);
+    SDL_GPUBufferCreateInfo bc;
+    memset(&bc, 0, sizeof bc);
+    bc.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+    bc.size = aim::kSamples * 4;
+    g_aimBuf = g_real.SDL_CreateGPUBuffer(g_device, &bc);
+    SDL_GPUSamplerCreateInfo sc;
+    memset(&sc, 0, sizeof sc);
+    sc.min_filter = sc.mag_filter = SDL_GPU_FILTER_NEAREST;
+    sc.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    sc.address_mode_u = sc.address_mode_v = sc.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    g_aimSmp = g_real.SDL_CreateGPUSampler(g_device, &sc);
+    bool ok = g_aimPipe && g_aimBuf && g_aimSmp;
+    for (AimSlot &sl : g_aimSlot) {
+        SDL_GPUTransferBufferCreateInfo tc;
+        memset(&tc, 0, sizeof tc);
+        tc.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        tc.size = aim::kSamples * 4;
+        sl.tb = g_real.SDL_CreateGPUTransferBuffer(g_device, &tc);
+        ok = ok && sl.tb;
+    }
+    logf("aim marker: depth reader %s%s", ok ? "ready" : "FAILED: ", ok ? "" : g_real.SDL_GetError());
+    if (ok) {  // the ring: yellow with a dark rim, and a centre dot
+        const int N = 64;
+        g_aimPix.assign(N * N * 4, 0);
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++) {
+                const float dx = x + 0.5f - N / 2.0f, dy = y + 0.5f - N / 2.0f, r = std::sqrt(dx * dx + dy * dy);
+                const float ring = clampf(1.0f - std::fabs(r - 25.0f) / 3.5f, 0.0f, 1.0f), rim = clampf(1.0f - std::fabs(r - 25.0f) / 5.5f, 0.0f, 1.0f);
+                const float dot = clampf(3.5f - r, 0.0f, 1.0f), dotRim = clampf(5.5f - r, 0.0f, 1.0f);
+                const float col = std::fmax(ring, dot), a = std::fmax(rim, dotRim);
+                unsigned char *px = &g_aimPix[(y * N + x) * 4];
+                px[0] = (unsigned char)(255 * col); px[1] = (unsigned char)(215 * col); px[2] = (unsigned char)(40 * col);
+                px[3] = (unsigned char)(255 * a);
+            }
+    }
+    g_aimInit = ok ? 1 : -1;
+    return ok;
+}
+
+static bool aimWanted() {
+    return g_aimMode > 0 && (g_aimMode == 2 || g_sprayHeld) && g_xrOk && !g_flat && !g_inVeh && !g_panelOpen && g_window &&
+           g_real.SDL_GetWindowRelativeMouseMode(g_window);
+}
+
+static void aimStep() {
+    if (g_aimMode == 1) sprayLogPoll();
+    if (!g_aimInit && !aimWanted()) return;
+    if (!aimInitGpu()) return;
+    for (AimSlot &sl : g_aimSlot) {  // finished reads
+        if (!sl.fence || !g_real.SDL_QueryGPUFence(g_device, sl.fence)) continue;
+        g_real.SDL_ReleaseGPUFence(g_device, sl.fence);
+        sl.fence = nullptr;
+        const float *rd = (const float *)g_real.SDL_MapGPUTransferBuffer(g_device, sl.tb, false);
+        if (!rd) continue;
+        float read[aim::kSamples];
+        memcpy(read, rd, sizeof read);
+        g_real.SDL_UnmapGPUTransferBuffer(g_device, sl.tb);
+        const float d = aim::findHit(sl.smp, read);
+        if (d > 0.0f) { g_aimHitD = d; g_aimHitFrame = g_frame; g_aimHits++; } else g_aimMisses++;
+    }
+    if (!aimWanted() || g_aimCapFrame != g_frame || !g_aimDepth) return;
+    {   // the depth target must be readable (made so at creation)
+        auto it = g_tex.find(g_aimDepth);
+        if (it == g_tex.end() || !(it->second.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+            static int nLog = 0;
+            if (nLog++ < 3) logf("aim marker: the scene's depth buffer was made before the mod could make it readable (restart the game)");
+            return;
+        }
+    }
+    AimSlot *sl = nullptr;
+    for (AimSlot &x : g_aimSlot) if (!x.fence) { sl = &x; break; }
+    if (!sl) return;
+    float start = 0.4f;  // start past the character (in third person the line passes it)
+    if (g_fpHave) {
+        float d2 = 0;
+        for (int j = 0; j < 3; j++) { const float d = g_fpWorld[j] - g_aimCam[j]; d2 += d * d; }
+        start = std::fmax(start, std::sqrt(d2) + 0.4f);
+    }
+    aim::buildSamples(g_aimM, g_aimF, start, 80.0f, (float)g_aimTW, (float)g_aimTH, sl->smp);
+    float pts[aim::kSamples * 2];
+    for (int i = 0; i < aim::kSamples; i++) { pts[2 * i] = sl->smp.px[i]; pts[2 * i + 1] = sl->smp.py[i]; }
+    SDL_GPUCommandBuffer *cmd = g_real.SDL_AcquireGPUCommandBuffer(g_device);
+    if (!cmd) return;
+    g_real.SDL_PushGPUComputeUniformData(cmd, 0, pts, sizeof pts);
+    SDL_GPUStorageBufferReadWriteBinding sb;
+    memset(&sb, 0, sizeof sb);
+    sb.buffer = g_aimBuf;
+    sb.cycle = true;
+    SDL_GPUComputePass *cp = g_real.SDL_BeginGPUComputePass(cmd, nullptr, 0, &sb, 1);
+    if (cp) {
+        g_real.SDL_BindGPUComputePipeline(cp, g_aimPipe);
+        SDL_GPUTextureSamplerBinding tsb;
+        tsb.texture = (SDL_GPUTexture *)g_aimDepth;
+        tsb.sampler = g_aimSmp;
+        g_real.SDL_BindGPUComputeSamplers(cp, 0, &tsb, 1);
+        g_real.SDL_DispatchGPUCompute(cp, 1, 1, 1);
+        g_real.SDL_EndGPUComputePass(cp);
+    }
+    SDL_GPUCopyPass *cpy = g_real.SDL_BeginGPUCopyPass(cmd);
+    if (cpy) {
+        SDL_GPUBufferRegion src;
+        src.buffer = g_aimBuf;
+        src.offset = 0;
+        src.size = aim::kSamples * 4;
+        SDL_GPUTransferBufferLocation dst;
+        dst.transfer_buffer = sl->tb;
+        dst.offset = 0;
+        g_real.SDL_DownloadFromGPUBuffer(cpy, &src, &dst);
+        g_real.SDL_EndGPUCopyPass(cpy);
+    }
+    sl->fence = g_real.SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    g_aimDispatched++;
+    if (g_aimDispatched == 1 || g_aimDispatched % 1800 == 0)
+        logf("aim marker: %u reads, %u met the scene, %u did not (last hit %.1f m along the game's line)", g_aimDispatched, g_aimHits, g_aimMisses, g_aimHitD);
+}
+
 static void onFrameSubmitted() {
     const double tEntry = qpcNow();
     const int rendered = g_eye;
     const bool xr = g_xrOk && !g_flat;  // flat mode: the game does not talk to the headset at all (the loading-screen thread does)
     if (g_xrOk) { perfTick(); if (!g_presetDone && !g_flat) forceImmediatePresent(); }
+    if (g_xrOk && !g_flatOnly) aimStep();
     if (xr) xrFrameEnd(rendered);
     if (xr) { vrxr::gpuMark(1, g_tfN); vrxr::endFrameTimes(g_efLast); }
     g_tfDraws = g_patchedDrawsThisFrame; g_tfOps = g_statOps;
@@ -7898,6 +8144,13 @@ static SDL_GPUDevice *SDLCALL H_SDL_CreateGPUDeviceWithProperties(SDL_Properties
 }
 
 static SDL_GPUTexture *SDLCALL H_SDL_CreateGPUTexture(SDL_GPUDevice *a, const SDL_GPUTextureCreateInfo *b) {
+    SDL_GPUTextureCreateInfo ci2;
+    if (b && (b->usage & SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET) && !(b->usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) && b->width >= 1024 &&
+        b->sample_count == SDL_GPU_SAMPLECOUNT_1 && b->type == SDL_GPU_TEXTURETYPE_2D && g_xrOk && !g_flatOnly) {
+        ci2 = *b;  // v1.0.28: the scene's depth buffer can be read by the aim marker's compute pass
+        ci2.usage |= SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        b = &ci2;
+    }
     SDL_GPUTexture *t = g_real.SDL_CreateGPUTexture(a, b);
     Lock l;
     if (t && b) {
@@ -8018,6 +8271,7 @@ static SDL_GPURenderPass *SDLCALL H_SDL_BeginGPURenderPass(SDL_GPUCommandBuffer 
     }
     if (d) {
         rec.hasDepth = true;
+        rec.depthTex = d->texture;
         auto it = g_tex.find(d->texture);
         if (it != g_tex.end()) rec.depthFmt = it->second.fmt;
     }

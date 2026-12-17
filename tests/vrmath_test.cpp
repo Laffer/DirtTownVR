@@ -98,3 +98,45 @@ TEST(mirror_no_head_offset_changes_nothing_and_bad_ones_are_refused) {
     CHECK(!mirrors::shearFor(n, -1.1, behind).valid);
     CHECK(!mirrors::shearFor(n, -1.1, farOff).valid);
 }
+
+// Aim marker: where the game camera's centre ray meets a wall, seen from an eye placed away from the game camera.
+#include "aim_math.h"
+namespace {
+// The mod's eye projection (patchCameraBlockXR) with an unrotated view, 90 degree FOV, eye at `ev` from the game camera.
+void eyeMatrix(const float ev[3], float nearP, float (&M)[16]) {
+    for (float &m : M) m = 0.0f;
+    M[0] = 1.0f; M[5] = 1.0f; M[11] = -1.0f;  // x, y, w = -z (view looks down -z)
+    M[12] = -ev[0]; M[13] = -ev[1]; M[14] = nearP; M[15] = ev[2];
+}
+// Depth buffer of a wall at world z = -wallZ, read at the sample pixels (the same at every pixel of a flat facing wall).
+void wallReads(const aim::Samples &s, const float ev[3], float wallZ, float (&read)[aim::kSamples]) {
+    for (int i = 0; i < aim::kSamples; i++) read[i] = s.px[i] < 0.0f ? -1.0f : s.nearP / (wallZ + ev[2]);
+}
+}  // namespace
+
+TEST(aim_ray_meets_a_wall_from_an_offset_eye) {
+    const float ev[3] = {0.5f, 0.3f, 2.0f}, nearP = 0.05f;
+    float M[16];
+    eyeMatrix(ev, nearP, M);
+    const float l = std::sqrt(0.3f * 0.3f + 1.0f);
+    const float fwds[2][3] = {{0.0f, 0.0f, -1.0f}, {0.3f / l, 0.0f, -1.0f / l}};
+    for (const auto &f : fwds) {
+        aim::Samples s;
+        aim::buildSamples(M, f, 0.3f, 60.0f, 2000.0f, 2000.0f, s);
+        float read[aim::kSamples];
+        wallReads(s, ev, 10.0f, read);
+        const float want = 10.0f / -f[2];
+        CHECK(std::fabs(aim::findHit(s, read) - want) < 0.01f);
+    }
+}
+
+TEST(aim_ray_into_the_sky_meets_nothing) {
+    const float ev[3] = {0.0f, 0.0f, 0.0f}, f[3] = {0.0f, 0.0f, -1.0f};
+    float M[16];
+    eyeMatrix(ev, 0.05f, M);
+    aim::Samples s;
+    aim::buildSamples(M, f, 0.3f, 60.0f, 2000.0f, 2000.0f, s);
+    float read[aim::kSamples];
+    for (float &r : read) r = 0.0f;
+    CHECK(aim::findHit(s, read) < 0.0f);
+}

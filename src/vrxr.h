@@ -56,6 +56,9 @@ struct Overlay {
     const uint8_t *musPix = nullptr;  // optional music player popup: RGBA8, straight alpha; its own layer above the HUD
     uint32_t musW = 0, musH = 0;
     Quad mus{};
+    const uint8_t *aimPix = nullptr;  // v1.0.28: optional spray can aim marker: RGBA8, straight alpha; a small layer in the world
+    uint32_t aimW = 0, aimH = 0;
+    Quad aim{};
     // Foveation debug: one RGBA8 (straight alpha) image per eye covering that eye's whole image; drawn as a quad layer at 1 m that
     // maps 1:1 onto the eye image, visible to that eye only.
     const uint8_t *dbgPix[2] = {nullptr, nullptr};
