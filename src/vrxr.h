@@ -45,6 +45,7 @@ struct Overlay {
     Quad ui{};
     bool cursor = false;
     Quad cur{};
+    bool loadingOnly = false;  // v1.1.0: the game is loading: show only the VR loading screen (no game picture, HUD or panels)
     bool exactFov = false;  // submit each eye with the FOV the runtime reported (asymmetric), not the symmetric frustum
     int eye2 = -1;  // optional second eye image submitted in the same call (both eyes rendered this frame)
     void *eye2Res = nullptr;
@@ -114,6 +115,8 @@ void gpuMark(int slot, unsigned long long frame);
 // Time spent in the last endFrame (ms): [0] swapchain acquire + wait, [1] waiting for a free command allocator (GPU), [2] swapchain release,
 // [3] xrEndFrame, [4] the whole endFrame.
 void endFrameTimes(double out[5]);
+// v1.1.0: hold the VR loading screen while the game loads (one animation clock for game frames and stall frames)
+void setLoadingHold(bool on);
 bool gpuPoll(GpuTime &out);
 
 }  // namespace vrxr

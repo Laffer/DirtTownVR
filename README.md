@@ -83,7 +83,7 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 - **Resolution from** (View tab, default Headset): each eye is rendered at the size the headset's runtime asks for, so SteamVR's resolution setting works (change it before starting the game). Monitor = the game window's size, as before v1.0.19; on an ultrawide monitor that gives a blurry, jagged picture.
 - **Render scale** (50-150 %, step 5): a percentage of that size; Headset and Monitor each keep their own. Press 5 on the row to apply.
 - **Cab mirrors follow your head** (1st pers. tab, default on): leaning changes what you see in them. Both eyes share one mirror picture.
-- **Mirror** on the desktop window: off, current eye, or side by side. Loading screen in the headset while the game loads.
+- **Mirror** on the desktop window: off, current eye, or side by side. One steady loading screen in the headset while the game loads (the game's own loading screen is held back).
 - Auto-recenter countdown at the start (can be switched off).
 
 ### Menus and HUD

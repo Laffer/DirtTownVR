@@ -76,7 +76,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.36"
+#define VR_VERSION "v1.1.0"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -479,6 +479,10 @@ static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
 static bool g_aimHideCross = true;  // v1.0.29: erase the game's own crosshair (HUD centre) while the aim marker is up; ini aim_hide_crosshair
 static bool g_hideTabSim = false, g_hideTabFfb = false;  // v1.0.31: set in the launcher: SimHub / FFB + FFB fx tabs left out of the VR menu; ini menu_hide_simhub / menu_hide_ffb
+// v1.1.0: one VR loading screen while the game loads a site (the menu backdrop or a save): from the run log's start line until the
+// world has been drawn smoothly for 1.5 s after "site '...' loaded"; the game's own loading screen is not shown in the headset.
+static std::atomic<bool> g_ldHold{false}, g_ldSiteDone{false};
+static std::atomic<unsigned long long> g_ldT0{0}, g_ldDoneT{0};
 static int g_aimMode = 1;  // v1.0.28: aim marker: 0 off, 1 while the spray can is in hand, 2 always in play; ini aim_marker_mode
 struct AimSlot {
     SDL_GPUTransferBuffer *tb = nullptr;
@@ -7041,6 +7045,25 @@ static void xrFrameEnd(int renderedEye) {
 
     vrxr::Overlay ov;
     ov.exactFov = g_matchFov;
+    {   // v1.1.0: loading hold: released once the world has been drawn smoothly for 1.5 s after the site loaded (or after a timeout)
+        static ULONGLONG lastF = 0, steadySince = 0;
+        const ULONGLONG now = GetTickCount64();
+        if (!lastF || now - lastF > 100) steadySince = now;
+        lastF = now;
+        if (g_ldHold) {
+            const char *why = nullptr;
+            if (!g_loadScr || g_flat) why = "loading screen off or flat mode";
+            else if (g_ldSiteDone && now - g_ldDoneT >= 700 && now - steadySince >= 1500) why = "the world is running smoothly";
+            else if (g_ldSiteDone && now - g_ldDoneT > 30000) why = "30 s after the site loaded";
+            else if (!g_ldSiteDone && now - g_ldT0 > 180000) why = "no end of loading in 3 minutes";
+            if (why) {
+                g_ldHold = false;
+                vrxr::setLoadingHold(false);
+                logf("loading screen: released after %.1f s (%s)", (now - g_ldT0) / 1000.0, why);
+            }
+        }
+        ov.loadingOnly = g_ldHold && g_loadScr && !g_flat;
+    }
     if (g_fovDebug && g_vrsBuilt) {
         const int N = 256;
         for (int e = 0; e < 2; e++) {
@@ -7680,6 +7703,7 @@ static void logElevation(const char *when) {
 }
 
 static void tfBegin();
+static void sprayLogPoll();
 static void maybeInitXr() {  // called without the lock, after the eye textures exist
     if (g_flatOnly) return;
     if (g_xrTried || !g_device || !g_eyeTex[0] || !g_realMod) return;
@@ -7700,6 +7724,7 @@ static void maybeInitXr() {  // called without the lock, after the eye textures 
     vrxr::setLogger(xrLogSink);
     gamecam::setLogger(xrLogSink);
     vrxr::setLoadingScreen(loadingRender, g_loadScr);
+    CloseHandle(CreateThread(nullptr, 0, [](void *) -> DWORD { for (;;) { sprayLogPoll(); Sleep(25); } }, nullptr, 0, nullptr));  // v1.1.0: run log follower
     vrxr::setBackend(iniF("backend_openvr", 0.0f) > 0.5f ? 1 : 0);
     logElevation("at VR start");
     logCompat();
@@ -7947,10 +7972,11 @@ static void aimCapture(void *depth, Uint32 w, Uint32 h) {  // eye 0's scene came
 static void sprayLogPoll() {  // follows the game's run log for the tool in hand
     static std::wstring path;
     static long long pos = -1;
+    static bool caughtUp = false;
     static ULONGLONG next = 0;
     const ULONGLONG now = GetTickCount64();
     if (now < next) return;
-    next = now + 200;
+    next = now + 50;
     if (path.empty()) {
         next = now + 2000;
         const wchar_t *ad = _wgetenv(L"APPDATA");
@@ -7968,7 +7994,7 @@ static void sprayLogPoll() {  // follows the game's run log for the tool in hand
         }
         fclose(f);
         if (path.empty()) return;
-        logf("aim marker: following the game's run log for the tool in hand");
+        logf("run log: following the game's run log (tool in hand, loading)");
         next = now;
     }
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -7984,6 +8010,7 @@ static void sprayLogPoll() {  // follows the game's run log for the tool in hand
             if (SetFilePointerEx(h, at, nullptr, FILE_BEGIN) && ReadFile(h, &buf[0], (DWORD)buf.size(), &got, nullptr)) {
                 buf.resize(got);
                 const size_t lastNl = buf.rfind('\n');
+                const bool atEnd = pos + (long long)got >= sz.QuadPart, catchUp = !atEnd || !caughtUp;  // catchUp: reading what the game wrote before
                 if (lastNl != std::string::npos) {
                     pos += (long long)lastNl + 1;
                     size_t a = 0;
@@ -7991,6 +8018,21 @@ static void sprayLogPoll() {  // follows the game's run log for the tool in hand
                         const size_t b = buf.find('\n', a);
                         const std::string ln = buf.substr(a, b - a);
                         a = b + 1;
+                        if ((ln.find(" row(s) from ") != std::string::npos && ln.find("recipe") != std::string::npos) ||
+                            (ln.compare(0, 6, "save: ") == 0 && ln.find(" was made on ") != std::string::npos)) {
+                            if (!g_ldHold && g_loadScr && !g_flat) {
+                                g_ldSiteDone = false;
+                                g_ldT0 = GetTickCount64();
+                                g_ldHold = true;
+                                vrxr::setLoadingHold(true);
+                                logf("loading screen: the game started loading a site; holding the VR loading screen");
+                            }
+                            continue;
+                        }
+                        if (ln.compare(0, 6, "site '") == 0 && ln.find("' loaded in ") != std::string::npos) {
+                            if (g_ldHold && !g_ldSiteDone) { g_ldDoneT = GetTickCount64(); g_ldSiteDone = true; logf("loading screen: %s", ln.substr(0, 120).c_str()); }
+                            continue;
+                        }
                         const size_t k = ln.find(" belt ");
                         if (ln.compare(0, 5, "tick ") != 0 || k == std::string::npos) continue;
                         size_t e = k + 6;
@@ -8000,6 +8042,8 @@ static void sprayLogPoll() {  // follows the game's run log for the tool in hand
                         if (spray != g_sprayHeld) { g_sprayHeld = spray; logf("aim marker: spray can %s (%s)", spray ? "in hand" : "put away", ln.substr(k + 1, e - k - 1).c_str()); }
                     }
                 }
+                if (catchUp && g_ldHold && g_ldSiteDone) { g_ldHold = false; vrxr::setLoadingHold(false); }  // an old load, already over
+                if (atEnd) caughtUp = true;
             }
         }
     }
@@ -8068,7 +8112,6 @@ static bool aimWanted() {
 }
 
 static void aimStep() {
-    if (g_aimMode == 1) sprayLogPoll();
     if (!g_aimInit && !aimWanted()) return;
     if (!aimInitGpu()) return;
     for (AimSlot &sl : g_aimSlot) {  // finished reads

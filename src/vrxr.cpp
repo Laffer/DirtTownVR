@@ -1394,10 +1394,15 @@ static void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t
 }
 
 // Loading screen: a head-locked overlay (the scene keeps its last frame) while WaitGetPoses keeps the compositor loop alive.
+static void ovrLoadingShow(double t);
 static void ovrLoadingFrame(double t) {
     if (!g_running || !g_vrc) return;
     vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
     g_vrc->WaitGetPoses(poses, vr::k_unMaxTrackedDeviceCount, nullptr, 0);
+    ovrLoadingShow(t);
+}
+static void ovrLoadingShow(double t) {  // v1.1.0: also used for game frames while the loading screen is held
+    if (!g_running || !g_vrc) return;
     ovrOvHide(g_ovVig);  // no vignette over the loading screen
     if (!g_loadFn || !g_vro || !ovrOvEnsure(g_ovLoad, "dirttown.vr.loading", "Dirt Town VR Loading", 40)) return;
     static std::vector<uint8_t> pix;
@@ -1411,6 +1416,47 @@ static void ovrLoadingFrame(double t) {
 }
 
 
+// v1.1.0: while the game loads, the loading screen is held: it keeps one animation clock (from the hold's start) whether the game
+// sends frames or stalls, and it stays where it was first put in the room (1.6 m ahead of your head, level), instead of being
+// stuck to the headset.
+static std::atomic<unsigned long long> g_loadHoldT0{0};
+static bool g_loadPlaced = false;
+static XrPosef g_loadPose{};
+void setLoadingHold(bool on) {
+    if (on) { unsigned long long z = 0; g_loadHoldT0.compare_exchange_strong(z, GetTickCount64()); }
+    else g_loadHoldT0 = 0;
+}
+static bool loadingLayer(XrCompositionLayerQuad &ql, double t) {  // renders the loading picture and fills its layer (under g_mx)
+    if (g_viewSpace == XR_NULL_HANDLE || !g_loadFn) return false;
+    static std::vector<uint8_t> pix;
+    pix.resize((size_t)LOAD_W * LOAD_H * 4);
+    g_loadFn(t, pix.data(), LOAD_W, LOAD_H);
+    if (!ensureSwapchain(g_load, "loading", LOAD_W, LOAD_H, 28, true) ||
+        !uploadImage(g_load, g_loadUpload, g_loadUploadSize, g_loadFenceVal, pix.data(), LOAD_W, LOAD_H))
+        return false;
+    if (!g_loadPlaced && g_viewsValid) {
+        const float *q = g_eye[0].q;  // forward of the left eye (-z), level
+        const float fx = -2.0f * (q[0] * q[2] + q[3] * q[1]), fz = -(1.0f - 2.0f * (q[0] * q[0] + q[1] * q[1]));
+        const float n = std::sqrt(fx * fx + fz * fz);
+        if (n > 1e-3f) {
+            const float ux = fx / n, uz = fz / n, th = std::atan2(-ux, -uz);
+            g_loadPose.orientation = {0.0f, std::sin(th * 0.5f), 0.0f, std::cos(th * 0.5f)};
+            g_loadPose.position = {(g_eye[0].p[0] + g_eye[1].p[0]) * 0.5f + 1.6f * ux, (g_eye[0].p[1] + g_eye[1].p[1]) * 0.5f,
+                                   (g_eye[0].p[2] + g_eye[1].p[2]) * 0.5f + 1.6f * uz};
+            g_loadPlaced = true;
+        }
+    }
+    Quad qd{};
+    if (g_loadPlaced) {
+        qd.q[0] = g_loadPose.orientation.x; qd.q[1] = g_loadPose.orientation.y; qd.q[2] = g_loadPose.orientation.z; qd.q[3] = g_loadPose.orientation.w;
+        qd.p[0] = g_loadPose.position.x; qd.p[1] = g_loadPose.position.y; qd.p[2] = g_loadPose.position.z;
+    } else { qd.q[3] = 1.0f; qd.p[2] = -1.6f; }
+    qd.w = 1.2f;
+    qd.h = 0.6f;
+    fillQuad(ql, g_load, qd, 0, g_loadPlaced ? XR_NULL_HANDLE : g_viewSpace);
+    return true;
+}
+
 void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dxgiFormat, float renderedTanH,
               float renderedTanV, const Overlay &ov) {
     g_lastActive = GetTickCount64();
@@ -1419,7 +1465,30 @@ void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dx
     std::lock_guard<std::mutex> lk(g_mx);
     struct Touch { double t0; ~Touch() { g_lastActive = GetTickCount64(); g_efT[4] = qms() - t0; } } touch_{tEf0};
     if (!g_frameBegun) return;
+    if (g_ovr && ov.loadingOnly && g_loadFn) {  // v1.1.0: loading hold on OpenVR: the loading overlay, no game picture
+        const unsigned long long h0 = g_loadHoldT0;
+        ovrLoadingShow(h0 ? (GetTickCount64() - h0) / 1000.0 : 0.0);
+        g_frameBegun = false;
+        return;
+    }
     if (g_ovr) { ovrEndFrame(renderedEye, eyeResource, w, h, dxgiFormat, renderedTanH, renderedTanV, ov); return; }
+    if (ov.loadingOnly && g_loadFn) {  // v1.1.0: the game is loading: the loading screen alone, the game's own picture held back
+        const unsigned long long h0 = g_loadHoldT0;
+        XrCompositionLayerQuad ql{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        const XrCompositionLayerBaseHeader *one[1] = {(const XrCompositionLayerBaseHeader *)&ql};
+        const bool ok = g_shouldRender && loadingLayer(ql, h0 ? (GetTickCount64() - h0) / 1000.0 : 0.0);
+        XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
+        ei.displayTime = g_displayTime;
+        ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        ei.layerCount = ok ? 1 : 0;
+        ei.layers = ok ? one : nullptr;
+        const XrResult r = xrEndFrame(g_sess, &ei);
+        if (XR_FAILED(r)) logf("OpenXR: xrEndFrame (loading) failed (%d)", (int)r);
+        g_frameBegun = false;
+        g_framesSubmitted++;
+        return;
+    }
+    g_loadPlaced = false;  // a game frame: the next loading screen is placed afresh
 
     auto copyEye = [&](int e, void *res, float tH, float tV) {
         if (!(g_shouldRender && g_viewsValid && (e == 0 || e == 1) && res)) return;
@@ -1615,21 +1684,7 @@ static void loadingFrame(double t) {
     XrCompositionLayerQuad ql{XR_TYPE_COMPOSITION_LAYER_QUAD};
     const XrCompositionLayerBaseHeader *layers[1];
     uint32_t nl = 0;
-    if (fs.shouldRender && g_viewSpace != XR_NULL_HANDLE && g_loadFn) {
-        static std::vector<uint8_t> pix;
-        pix.resize((size_t)LOAD_W * LOAD_H * 4);
-        g_loadFn(t, pix.data(), LOAD_W, LOAD_H);
-        if (ensureSwapchain(g_load, "loading", LOAD_W, LOAD_H, 28, true) &&
-            uploadImage(g_load, g_loadUpload, g_loadUploadSize, g_loadFenceVal, pix.data(), LOAD_W, LOAD_H)) {
-            Quad q{};
-            q.q[3] = 1.0f;
-            q.p[2] = -1.6f;
-            q.w = 1.2f;
-            q.h = 0.6f;
-            fillQuad(ql, g_load, q, 0, g_viewSpace);
-            layers[nl++] = (const XrCompositionLayerBaseHeader *)&ql;
-        }
-    }
+    if (fs.shouldRender && loadingLayer(ql, t)) layers[nl++] = (const XrCompositionLayerBaseHeader *)&ql;
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
     ei.displayTime = fs.predictedDisplayTime;
     ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -1656,7 +1711,8 @@ static DWORD WINAPI wdThread(LPVOID) {
         if (GetTickCount64() - g_lastActive < 250) continue;  // the game came back while we waited for the lock
         if (!shown) { shown = true; t0 = GetTickCount64(); logf("loading screen: no game frame for 250 ms, keeping the headset alive"); }
         try {
-            loadingFrame((GetTickCount64() - t0) / 1000.0);
+            const unsigned long long h0 = g_loadHoldT0;
+            loadingFrame((GetTickCount64() - (h0 ? h0 : t0)) / 1000.0);
             fails = 0;
         } catch (int code) {
             logf("loading screen: OpenXR call %d failed (%d in a row)", code, ++fails);

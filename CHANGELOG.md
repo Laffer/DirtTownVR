@@ -1522,3 +1522,15 @@ Performance work from a user's report (fast turns while digging miss frames; tha
   - Each overlay picture had one upload buffer, so a picture redrawn every frame waited for last frame's copy of it. Now 3 per
     picture, used in turn.
   This also helps the VR menu, the HUD, the music panel and the aim marker, which upload the same way.
+
+## v1.1.0
+- One steady loading screen. When the game loads a site (your save, or the main menu's backdrop), the headset now shows only the
+  mod's VR loading screen, from the start of the load until the world has run smoothly for 1.5 s. Before, it came and went: the
+  mod's screen showed only while the game stopped drawing for 250 ms or more, and in between you saw the game's own loading screen
+  with its messages (about 15 switches in one load in your last log).
+  - The mod reads the start and the end of a load from the game's run log ("save: ... was made on", "... row(s) from ... recipe",
+    "site '...' loaded in ...").
+  - The loading picture keeps one animation from start to end, and it stays still in the room (1.6 m ahead of where you looked,
+    level) instead of following your head.
+  - Safety releases: 30 s after the site has loaded, or 3 minutes with no end of loading in the log.
+  - The View tab's "Loading screen" setting turns this off too; flat mode is unchanged.
