@@ -1511,3 +1511,14 @@ Performance work from a user's report (fast turns while digging miss frames; tha
   first 60 frames and while tracing.
 - Found while checking excavator turns: the game only accepts `tick_hz` 30 or 60 in its settings (other values are ignored), and
   the mod's steady game clock (Comfort tab, on by default) evens out the cab's per-frame steps (about +-13 % -> +-6 %); keep it on.
+
+## v1.0.36
+- Fixed hitching with the performance overlay on. Your on / off test (v1.0.35, excavator) showed the mod's frame hand-off waiting
+  for the GPU about 5 ms every frame with the overlay on ("waiting for the GPU (command allocator)" 5.0 ms, 0.00 ms off), and only
+  then frames over 14 ms appeared (0.4-0.8 %). Two causes in the headset layer, both fixed:
+  - Every copy the mod sends to the GPU (the eye images, each overlay picture) took the next of only 3 command allocators; with the
+    overlay redrawn every frame they wrapped within about a frame, and each new copy waited for the GPU to finish the last one.
+    Now 16.
+  - Each overlay picture had one upload buffer, so a picture redrawn every frame waited for last frame's copy of it. Now 3 per
+    picture, used in turn.
+  This also helps the VR menu, the HUD, the music panel and the aim marker, which upload the same way.

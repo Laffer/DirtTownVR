@@ -23,6 +23,7 @@
 #include <cstring>
 #include <mutex>
 #include <vector>
+#include <unordered_map>
 
 namespace vrxr {
 
@@ -104,8 +105,11 @@ static ID3D12CommandQueue *g_queue = nullptr;
 static ID3D12Fence *g_fence = nullptr;
 static UINT64 g_fenceValue = 0;
 static HANDLE g_fenceEvent = nullptr;
-static ID3D12CommandAllocator *g_alloc[3] = {};
-static UINT64 g_allocFence[3] = {};
+// v1.0.36: 16 allocators (was 3). Every copy list (eye images, each overlay picture upload) takes the next one; with the
+// performance overlay redrawn every frame, 3 wrapped within about a frame and each list waited ~5 ms for the GPU to finish the last frame.
+static const int kAllocN = 16;
+static ID3D12CommandAllocator *g_alloc[kAllocN] = {};
+static UINT64 g_allocFence[kAllocN] = {};
 static ID3D12GraphicsCommandList *g_list = nullptr;
 static int g_allocIdx = 0;
 static unsigned g_framesSubmitted = 0;
@@ -482,7 +486,7 @@ static bool initD3dCopy() {
     // D3D12 copy machinery (runs on SDL's queue, so it is ordered after SDL's own submissions)
     if (FAILED(g_dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g_fence)))) { logf("CreateFence failed"); return false; }
     g_fenceEvent = CreateEventA(nullptr, FALSE, FALSE, nullptr);
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < kAllocN; i++)
         if (FAILED(g_dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&g_alloc[i])))) {
             logf("CreateCommandAllocator failed");
             return false;
@@ -740,7 +744,7 @@ static D3D12_RESOURCE_BARRIER transition(ID3D12Resource *r, D3D12_RESOURCE_STATE
 
 static int beginList() {  // returns the allocator index in use
     const int a = g_allocIdx;
-    g_allocIdx = (g_allocIdx + 1) % 3;
+    g_allocIdx = (g_allocIdx + 1) % kAllocN;
     if (g_fence->GetCompletedValue() < g_allocFence[a]) {
         const double t0 = qms();
         g_fence->SetEventOnCompletion(g_allocFence[a], g_fenceEvent);
@@ -847,8 +851,17 @@ static void makeCursor() {
         }
 }
 
-static bool uploadImage(Swap &s, ID3D12Resource *&up, UINT64 &upSize, UINT64 &upFence, const uint8_t *pix, uint32_t pw,
+// v1.0.36: each picture uploads through 3 buffers in turn (was 1): a picture redrawn every frame (the performance overlay) waited
+// ~5 ms for the GPU to finish last frame's copy before it could write the buffer again.
+struct UpRing { ID3D12Resource *r[3] = {}; UINT64 size[3] = {}, fence[3] = {}; int next = 0; };
+static std::unordered_map<ID3D12Resource **, UpRing> g_upRings;
+static bool uploadImage(Swap &s, ID3D12Resource *&upCaller, UINT64 &, UINT64 &, const uint8_t *pix, uint32_t pw,
                         uint32_t ph) {
+    UpRing &ring = g_upRings[&upCaller];
+    const int slot = ring.next;
+    ring.next = (ring.next + 1) % 3;
+    ID3D12Resource *&up = ring.r[slot];
+    UINT64 &upSize = ring.size[slot], &upFence = ring.fence[slot];
     ID3D12Resource *dst = nullptr;
     if (!acquire(s, &dst)) return false;
 
