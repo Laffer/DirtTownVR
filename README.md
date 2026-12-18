@@ -40,6 +40,7 @@ To update, download the new zip and press INSTALL AND UPDATE again: the MOD FILE
 ## 3. Launcher (`DirtTown vr launcher.exe`)
 
 A small program in the look of the game's menus:
+- **Updates:** at start the launcher asks GitHub for the latest release. If it is newer, it downloads and unpacks it next to the launcher (`update` folder) and shows **UPDATE TO vX** at the top right. Press it (with the game closed): the new files replace this release folder, the launcher restarts and installs the new mod files into the game. Turn the check off with `check_updates=0` under `[launcher]` in `DirtTownVR.ini`.
 - **Game folder:** found automatically through Steam's library folders, or set with BROWSE (remembered in `DirtTownVR.ini`).
 - **Install mod files:** copies `vrprobe.dll`, `SDL3_real.dll` and the `simhub` folder into the game folder (an existing `vrprobe.ini` is never overwritten). Close the game first.
 - **Checklist:** game found, mod files installed (and up to date), SteamVR installed, the OpenXR runtime the game will use, and that runtime running. With FORCE off and another runtime as the system default (e.g. Virtual Desktop), it checks that runtime instead of SteamVR, and LAUNCH only warns about the runtime actually used. Each problem has its fix written next to it.

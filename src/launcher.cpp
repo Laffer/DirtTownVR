@@ -7,6 +7,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
+#include <winhttp.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -17,7 +18,7 @@
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v1.0.32"
+#define LAUNCHER_VERSION L"v1.0.33"
 // v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same mod files,
 // started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback and the effects
 // (the game reloads vrprobe.ini while it runs).
@@ -69,7 +70,7 @@ static std::vector<std::pair<std::string, std::string>> g_live;  // vrprobe_stat
 static int g_tab = 0;                                              // 0 SimHub, 1 force feedback, 2 effects
 static std::string liveVal(const char *k) { for (auto &p : g_live) if (p.first == k) return p.second; return std::string(); }
 #endif
-enum { B_BROWSE = 1, B_INSTALL, B_LOG, B_LAUNCH, B_RESET, B_UNINSTALL, B_XRFORCE, B_COLLECT, B_MATCH, B_OVR, B_NEWS, B_SIMDEF, B_DIAG, B_FFB, B_FFBSTR, B_FFBWHEEL, B_FFBSTICK, B_FFBSTR2, B_MLOCK, B_KEY0 = 22, B_MUSDIR = 40, B_RADIO, B_LAUNCHFLAT, B_HIDESIM, B_HIDEFFB };
+enum { B_BROWSE = 1, B_INSTALL, B_LOG, B_LAUNCH, B_RESET, B_UNINSTALL, B_XRFORCE, B_COLLECT, B_MATCH, B_OVR, B_NEWS, B_SIMDEF, B_DIAG, B_FFB, B_FFBSTR, B_FFBWHEEL, B_FFBSTICK, B_FFBSTR2, B_MLOCK, B_KEY0 = 22, B_MUSDIR = 40, B_RADIO, B_LAUNCHFLAT, B_HIDESIM, B_HIDEFFB, B_UPDATE };
 struct Btn { int id; RectF r; };
 static std::vector<Btn> g_btns;
 
@@ -593,6 +594,190 @@ static void doInstall() {
     if (ok) removeOurAppId(g_gameDir, true);
     if (ok) setStatus(L"Mod files installed in the game folder.");
     else setStatus(L"Could not copy the files (error " + std::to_wstring(GetLastError()) + L"). Is the game running?", true);
+}
+
+// ---- v1.0.33: updates from GitHub ----
+// At start (launcher.ini [launcher] check_updates=1, the default) a background thread asks GitHub for the latest release. If it is
+// newer than this launcher, its zip is downloaded into <launcher folder>\update\ and unpacked there (Windows' own tar.exe). The
+// UPDATE button then copies the new files over this release folder, restarts the launcher and installs the mod into the game.
+static const wchar_t *kUpdHost = L"api.github.com", *kUpdPath = L"/repos/Laffer/DirtTownVR/releases/latest";
+static const UINT WM_UPD = WM_APP + 7;
+static std::wstring g_updTag, g_updDir;  // the newer release's tag and its unpacked folder (holds DirtTown vr launcher.exe etc.)
+static bool g_updReady = false;
+static std::vector<int> verParts(const std::wstring &v) {
+    std::vector<int> r;
+    int cur = -1;
+    for (wchar_t c : v) {
+        if (c >= L'0' && c <= L'9') cur = (cur < 0 ? 0 : cur * 10) + (c - L'0');
+        else if (cur >= 0) { r.push_back(cur); cur = -1; }
+    }
+    if (cur >= 0) r.push_back(cur);
+    return r;
+}
+static bool verNewer(const std::wstring &a, const std::wstring &b) {  // a newer than b
+    const std::vector<int> x = verParts(a), y = verParts(b);
+    for (size_t i = 0; i < (std::max)(x.size(), y.size()); i++) {
+        const int p = i < x.size() ? x[i] : 0, q = i < y.size() ? y[i] : 0;
+        if (p != q) return p > q;
+    }
+    return false;
+}
+// GET https://host/path; the body goes to out (memory) or to the file. Redirects (GitHub sends downloads to its file host) are followed.
+static bool httpGet(const std::wstring &host, const std::wstring &path, std::string *out, const std::wstring &file) {
+    bool ok = false;
+    HINTERNET s = WinHttpOpen(L"DirtTownVR-launcher", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s) return false;
+    WinHttpSetTimeouts(s, 10000, 10000, 15000, 30000);
+    HINTERNET c = WinHttpConnect(s, host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+    HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
+    if (r && WinHttpSendRequest(r, L"Accept: application/vnd.github+json\r\n", (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr)) {
+        DWORD code = 0, sz = sizeof code;
+        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz, WINHTTP_NO_HEADER_INDEX);
+        if (code == 200) {
+            FILE *f = file.empty() ? nullptr : _wfopen(file.c_str(), L"wb");
+            if (file.empty() || f) {
+                ok = true;
+                char buf[65536];
+                DWORD n = 0;
+                while (WinHttpReadData(r, buf, sizeof buf, &n) && n > 0) {
+                    if (f) { if (fwrite(buf, 1, n, f) != n) { ok = false; break; } }
+                    else out->append(buf, n);
+                }
+                if (f) fclose(f);
+            }
+        }
+    }
+    if (r) WinHttpCloseHandle(r);
+    if (c) WinHttpCloseHandle(c);
+    WinHttpCloseHandle(s);
+    return ok;
+}
+static std::string jsonStr(const std::string &j, const char *key, size_t from = 0, size_t *at = nullptr) {
+    const std::string k = std::string("\"") + key + "\"";
+    size_t p = j.find(k, from);
+    if (p == std::string::npos) return "";
+    p = j.find('"', j.find(':', p + k.size()));
+    if (p == std::string::npos) return "";
+    const size_t e = j.find('"', p + 1);
+    if (e == std::string::npos) return "";
+    if (at) *at = e;
+    return j.substr(p + 1, e - p - 1);
+}
+static void delTree(const std::wstring &dir) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring n = fd.cFileName;
+            if (n == L"." || n == L"..") continue;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) delTree(dir + L"\\" + n);
+            else { SetFileAttributesW((dir + L"\\" + n).c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW((dir + L"\\" + n).c_str()); }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryW(dir.c_str());
+}
+static bool runWait(const std::wstring &cmd) {
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    std::wstring c = cmd;
+    if (!CreateProcessW(nullptr, &c[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return false;
+    WaitForSingleObject(pi.hProcess, 120000);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code == 0;
+}
+static DWORD WINAPI updThread(void *) {
+    std::string j;
+    if (!httpGet(kUpdHost, kUpdPath, &j, L"")) return 0;  // offline or GitHub unreachable: say nothing
+    const std::wstring tag = widen(jsonStr(j, "tag_name"));
+    if (tag.empty() || !verNewer(tag, wcsstr(GetCommandLineW(), L"/updtest") ? L"v0.0.0" : LAUNCHER_VERSION)) return 0;  // /updtest: take any release as newer (testing)
+    std::string url;
+    for (size_t at = 0;;) {
+        const std::string u = jsonStr(j, "browser_download_url", at, &at);
+        if (u.empty()) break;
+        if (u.size() > 4 && u.compare(u.size() - 4, 4, ".zip") == 0) { url = u; break; }
+    }
+    if (url.rfind("https://", 0) != 0) return 0;
+    const size_t slash = url.find('/', 8);
+    if (slash == std::string::npos) return 0;
+    const std::wstring base = g_exeDir + L"update", zip = base + L"\\" + tag + L".zip", dir = base + L"\\" + tag;
+    PostMessageW(g_hwnd, WM_UPD, 1, 0);
+    delTree(base);
+    CreateDirectoryW(base.c_str(), nullptr);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    wchar_t sys[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    const bool ok = httpGet(widen(url.substr(8, slash - 8)), widen(url.substr(slash)), nullptr, zip) &&
+                    runWait(L"\"" + std::wstring(sys) + L"\\tar.exe\" -xf \"" + zip + L"\" -C \"" + dir + L"\"");
+    // the zip holds one folder (DirtTownVR) with the launchers, the docs and the mod folder
+    std::wstring root;
+    if (ok) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                const std::wstring n = fd.cFileName;
+                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && n != L"." && n != L".." && GetFileAttributesW((dir + L"\\" + n + L"\\mod\\vrprobe.dll").c_str()) != INVALID_FILE_ATTRIBUTES) root = dir + L"\\" + n + L"\\";
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
+    if (root.empty()) { PostMessageW(g_hwnd, WM_UPD, 3, 0); return 0; }
+    g_updTag = tag;
+    g_updDir = root;
+    PostMessageW(g_hwnd, WM_UPD, 2, 0);
+    return 0;
+}
+// Copies the unpacked release over this one. Running exes can be renamed but not overwritten, so they move to *.old first (deleted
+// by the next start). Then the new launcher starts with /updated, which installs the mod into the game.
+static bool copyTree(const std::wstring &from, const std::wstring &to) {
+    CreateDirectoryW(to.c_str(), nullptr);
+    bool ok = true;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((from + L"*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    do {
+        const std::wstring n = fd.cFileName;
+        if (n == L"." || n == L"..") continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { ok = copyTree(from + n + L"\\", to + n + L"\\") && ok; continue; }
+        const std::wstring dst = to + n;
+        if (lower(n.substr(n.size() > 4 ? n.size() - 4 : 0)) == L".exe" && GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            DeleteFileW((dst + L".old").c_str());
+            MoveFileExW(dst.c_str(), (dst + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
+        }
+        if (!CopyFileW((from + n).c_str(), dst.c_str(), FALSE)) ok = false;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return ok;
+}
+static void applyUpdate() {
+    if (!g_updReady) return;
+    if (processRunning(L"dirttown.exe")) { setStatus(L"Close the game first, then press UPDATE again.", true); return; }
+    if (!copyTree(g_updDir, g_exeDir)) { setStatus(L"The update could not replace all files (error " + std::to_wstring(GetLastError()) + L"). Is a file open?", true); return; }
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" /updated";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(exe, &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, g_exeDir.c_str(), &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        PostQuitMessage(0);
+    } else setStatus(L"Updated to " + g_updTag + L": start the launcher again.");
+}
+static void afterUpdate() {  // started with /updated: tidy up, install the new mod files into the game
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((g_exeDir + L"*.old").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do DeleteFileW((g_exeDir + fd.cFileName).c_str()); while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    delTree(g_exeDir + L"update");
 }
 
 // The full game ships without steam_appid.txt. Started directly (as this launcher does) it then restarts itself through the Steam
@@ -1231,6 +1416,7 @@ static void paint(HDC hdc) {
     text(g, g_gameDir.empty() ? L"(not found - press BROWSE)" : g_gameDir, g_mono, 13.0f, FontStyleRegular, g_gameDir.empty() ? cRed : cInk, 52, 180, 520, StringAlignmentNear, true);
     stampButton(g, B_BROWSE, L"BROWSE", W - 52 - 124, 170, 124, 32, false);
     stampButton(g, B_NEWS, L"UPDATE LOG", W - 52 - 112, 44, 112, 22, false);
+    if (g_updReady) stampButton(g, B_UPDATE, (L"UPDATE TO " + g_updTag).c_str(), W - 52 - 112 - 10 - 170, 44, 170, 22, true);
 
     // checklist
     label(g, L"CHECKLIST", 52, 222);
@@ -1614,6 +1800,11 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         case WM_ERASEBKGND: return 1;
+        case WM_UPD:
+            if (w == 1) setStatus(L"A newer version is out on GitHub: downloading it...");
+            else if (w == 2) { g_updReady = true; setStatus(L"Version " + g_updTag + L" is downloaded: press UPDATE TO " + g_updTag + L" (top right) to install it."); }
+            else if (w == 3) setStatus(L"A newer version is out, but the download failed. Get it from github.com/Laffer/DirtTownVR/releases.", true);
+            return 0;
         case WM_TIMER:
             if (g_capture < 0) { refresh(); InvalidateRect(h, nullptr, FALSE); }
             return 0;
@@ -1642,6 +1833,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             else if (id == B_LAUNCHFLAT) doLaunch(true);
             else if (id == B_RESET) doReset();
             else if (id == B_NEWS) showNews();
+            else if (id == B_UPDATE) applyUpdate();
             else if (id == B_SIMDEF) doSimDef();
             else if (id == B_MUSDIR) doMusicFolder();
             else if (id == B_RADIO) doRadio();
@@ -1826,6 +2018,15 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
         if (g_gameDir.empty()) setStatus(L"Dirt Town was not found automatically: press BROWSE.", true);
         else if (g_modDir.empty()) setStatus(L"Press INSTALL, then LAUNCH.");
         else setStatus(L"Ready.");
+        if (wcsstr(GetCommandLineW(), L"/updated")) {
+            Sleep(500);  // the old launcher is closing
+            afterUpdate();
+            if (!g_modDir.empty()) doInstall();
+            if (!g_statusRed) setStatus(std::wstring(L"Updated to ") + LAUNCHER_VERSION + (g_modDir.empty() ? L". Press INSTALL, then LAUNCH." : L", and the mod files are installed in the game folder."));
+        } else if (GetPrivateProfileIntW(L"launcher", L"check_updates", 1, launcherIni().c_str()) != 0) {
+            WritePrivateProfileStringW(L"launcher", L"check_updates", L"1", launcherIni().c_str());
+            CloseHandle(CreateThread(nullptr, 0, updThread, nullptr, 0, nullptr));
+        }
 
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }

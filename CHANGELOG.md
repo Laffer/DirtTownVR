@@ -1486,3 +1486,12 @@ Performance work from a user's report (fast turns while digging miss frames; tha
   rows out of it. On D3D12 that buffer is write-combined memory, which ordinary CPU reads go through very slowly; the copy now uses
   streaming loads (SSE4.1), which read it many times faster. Its time and size are in the new log line.
 - `diag_joy` is off by default and only works with `diagnostics=1`, so moving the sticks no longer writes `joyaxis` log lines.
+
+## v1.0.33
+- Launcher: **updates from GitHub.** At start the launcher asks GitHub for the latest release (Laffer/DirtTownVR). If it is newer
+  than the launcher, the release zip is downloaded and unpacked next to the launcher (`update` folder, using Windows' own
+  `tar.exe`) and an **UPDATE TO vX** button appears at the top right. Pressing it (game closed) copies the new files over the
+  release folder, restarts the launcher and installs the new mod files into the game folder; the leftovers are deleted. Offline
+  or no newer release: nothing is shown. Off with `check_updates=0` under `[launcher]` in `DirtTownVR.ini` (or
+  `DirtTownSimHubFFB.ini` for the flat edition). Both launchers update the same way.
+- Note: launchers before v1.0.33 do not have this, so the step to v1.0.33 is still a manual download.
