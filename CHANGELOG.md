@@ -1475,3 +1475,14 @@ Three changes from Patrick Veilleux's fork:
 - Launcher: two new options, **HIDE SIMHUB TAB** and **HIDE FFB AND FFB FX TABS** (one option for both force feedback tabs). They
   leave those tabs out of the VR menu from the next game start; their settings keep working. The monitor menu in flat mode still
   shows them (it has nothing else). ini `menu_hide_simhub`, `menu_hide_ffb`.
+
+## v1.0.32
+Performance work from a user's report (fast turns while digging miss frames; thanks for reading the source):
+- The game's own GPU waits are now measured. The mod times the game's `SDL_WaitForGPUFences` / `SDL_WaitForGPUIdle` calls (its
+  per-frame soil readback, for example), which were hidden inside "cpu" before. New log line every few seconds:
+  `timing: game thread extras (avg / max ms per frame): game's own GPU waits ... (N calls), part-row copy ... (KB)`, and new
+  `vrprobe_perf.csv` columns `part_copy_ms`, `part_copy_kb`, `game_gpu_wait_ms` (with diagnostics on).
+- Faster part-row copy. When the game unmaps a transfer buffer that feeds the part rows (used by the cab lock), the mod copies the
+  rows out of it. On D3D12 that buffer is write-combined memory, which ordinary CPU reads go through very slowly; the copy now uses
+  streaming loads (SSE4.1), which read it many times faster. Its time and size are in the new log line.
+- `diag_joy` is off by default and only works with `diagnostics=1`, so moving the sticks no longer writes `joyaxis` log lines.

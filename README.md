@@ -235,7 +235,7 @@ tabs out of the VR menu from the next game start (the monitor menu in flat mode 
 | `simhub_smooth_ms`, `simhub_ramp_s` | 100, 0.8 | SimHub smoothing |
 | `simhub_strength_pct` | 100 | scales the tilt and accelerations sent to SimHub (0..200) |
 | `simhub_tilt_max_deg` | 60 | pitch / roll are soft-limited to this many degrees |
-| `diag_joy` | 1 | 1 = log joystick axes and the game's force feedback calls to vrprobe.log (diagnostics) |
+| `diag_joy` | 0 | log joystick axis moves (`joyaxis` lines; only with `diagnostics=1`) |
 | `hud_own_shape` | 1 | the game's HUD keeps the monitor's shape and size; 0 = same as the 3D view |
 | `mirrors_follow_head` | 1 | cab mirrors are reflected from your head position |
 | `hide_driver` | 0 | 1 = your character is not drawn in vehicles |

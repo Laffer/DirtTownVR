@@ -29,6 +29,7 @@
 #include <SDL3/SDL_gpu.h>
 // Platform-specific types that SDL_dynapi_procs.h refers to (from the SDL source tree).
 #include <intrin.h>
+#include <smmintrin.h>
 #include "mirror_math.h"
 #include "aim_math.h"
 #include "aim_depth_dxil.h"
@@ -75,7 +76,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.31"
+#define VR_VERSION "v1.0.32"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -392,7 +393,7 @@ typedef int(SDLCALL *PFN_VrsSet)(SDL_GPUCommandBuffer *, void *);
 static PFN_VrsSet g_vrsSet = nullptr;                      // SDLVR_D3D12_SetShadingRateImage in the patched SDL3_real.dll
 static bool g_vrsBuilt = false;                            // per-eye shading-rate images exist (owned by vrxr)
 static long long g_vrsKeyE[2] = {0, 0};
-static bool g_diagJoy = true;                               // diagnostics: log joystick axes / what the game does with force feedback (ini diag_joy)
+static bool g_diagJoy = false;                              // diagnostics: log joystick axes / what the game does with force feedback (ini diag_joy)
 static unsigned g_diagGameAxisCalls = 0;                    // times the game itself asked for a raw joystick axis
 static int g_fovDebug = 0;                                  // tint the foveated zones in the headset
 static float g_vrsCx[2] = {0.5f, 0.5f}, g_vrsCy[2] = {0.5f, 0.5f};  // sharp-zone centre per eye (image 0..1) as last used
@@ -1163,7 +1164,7 @@ static void loadSettings() {
     g_cockpitMouseLock = iniF("cockpit_mouse_lock", 1.0f) != 0.0f;
     if (iniF("settings_rev", 0.0f) < 95.0f) g_cockpitMouseLock = true;  // v1.0.18: cockpit mouse lock on by default (one-time)
     if (g_cockpitMouseLock) g_mouseBlock = true;
-    g_diagJoy = iniF("diag_joy", 1.0f) != 0.0f;
+    g_diagJoy = iniF("diag_joy", 0.0f) != 0.0f;  // v1.0.32: off by default (was on)
     g_vigMode = (int)clampf(iniF("vignette_mode", 0.0f), 0.0f, 2.0f);
     g_vigPct = (int)clampf(iniF("vignette_pct", 50.0f), 10.0f, 300.0f);
     g_vigDeg = (int)clampf(iniF("vignette_turn_deg", 8.0f), 0.0f, 360.0f);
@@ -5197,7 +5198,7 @@ static void joysticksStep(ULONGLONG now) {
         for (int b = 0; b < nb; b++) if (g_real.SDL_GetJoystickButton(g_joy[i].j, b)) m.set(b);
         g_joyMask[i] = m;
     }
-    if (g_diagJoy && g_real.SDL_GetNumJoystickAxes && g_real.SDL_GetJoystickAxis) {
+    if (g_diagJoy && g_diag && g_real.SDL_GetNumJoystickAxes && g_real.SDL_GetJoystickAxis) {  // v1.0.32: only with diagnostics on
         // Axis log for working out how stick input relates to digging: a line whenever an axis moved by more than 1500 (of 32767),
         // at most 4 per second per stick and 3000 lines per session. t = seconds, v = speed in the cab (km/h), veh = in a vehicle.
         static Sint16 last[8][16];
@@ -7740,12 +7741,16 @@ static double qpcToMs(double d) { static double f = 0; if (f == 0) { LARGE_INTEG
 static unsigned long long g_tfN = 0;     // frame counter for timing (frame begins when the headset releases the game)
 static double g_tfStart = 0;              // QPC when this frame's CPU work began
 static double g_tfAcq = 0, g_tfSub = 0, g_tfRep = 0;  // ms spent this frame in swapchain acquire, SDL submit, right-eye replay
-struct TfRec { unsigned long long n = ~0ull; float cpu, acq, sub, rep, modEnd, wait; unsigned draws, ops; float head; int veh; float ef[5]; float dt; int menu; };
+struct TfRec { unsigned long long n = ~0ull; float cpu, acq, sub, rep, modEnd, wait; unsigned draws, ops; float head; int veh; float ef[5]; float dt; int menu; float copy, copyKb, gwait; };
+// v1.0.32: the game thread's time in the part-row copy (transfer buffer unmap) and in its own GPU waits (SDL_WaitForGPUFences /
+// SDL_WaitForGPUIdle, e.g. the soil readback), this frame. Both run on the game thread, inside "cpu".
+static double g_tfCopy = 0, g_tfCopyB = 0, g_tfGWait = 0;
+static unsigned g_tfGWaitN = 0;
 static double g_efLast[5] = {0, 0, 0, 0, 0};  // the last vrxr::endFrame split (see vrxr::endFrameTimes)
 static TfRec g_tfRing[16];
 static FILE *g_tfCsv = nullptr;
 static int g_tfLines = 0;
-struct TfAcc { int n = 0, gn = 0, cpuOver = 0, gpuOver = 0, frameOver = 0; double cpu = 0, cpuMax = 0, acq = 0, sub = 0, rep = 0, modEnd = 0, ef[5] = {0, 0, 0, 0, 0}, efMax[5] = {0, 0, 0, 0, 0}, gpu = 0, gpuMax = 0, busy = 0, after = 0, afterMax = 0; };
+struct TfAcc { int n = 0, gn = 0, cpuOver = 0, gpuOver = 0, frameOver = 0; double cpu = 0, cpuMax = 0, acq = 0, sub = 0, rep = 0, modEnd = 0, ef[5] = {0, 0, 0, 0, 0}, efMax[5] = {0, 0, 0, 0, 0}, gpu = 0, gpuMax = 0, busy = 0, after = 0, afterMax = 0, copy = 0, copyMax = 0, copyKb = 0, gwait = 0, gwaitMax = 0; unsigned gwaitN = 0; };
 static TfAcc g_tfAcc;
 static void tfBegin() {  // the headset released the game: a new frame's CPU work starts now
     g_tfN++;
@@ -7753,6 +7758,7 @@ static void tfBegin() {  // the headset released the game: a new frame's CPU wor
     if (g_tfStart > 0 && P > 1.0 && qpcToMs(now - g_tfStart) > 1.5 * P) g_tfAcc.frameOver++;  // a headset frame was missed
     g_tfStart = now;
     g_tfAcq = g_tfSub = g_tfRep = 0;
+    g_tfCopy = g_tfCopyB = g_tfGWait = 0;
     vrxr::gpuMark(0, g_tfN);
 }
 static void tfPoll(double P) {  // finished GPU frames: write their row, add them to the per-second summary
@@ -7771,8 +7777,8 @@ static void tfPoll(double P) {  // finished GPU frames: write their row, add the
         a.after += after; a.afterMax = std::fmax(a.afterMax, (double)after);
         if (P > 1.0 && gpu > P) a.gpuOver++;
         if (g_tfCsv && g_tfLines < 200000) {
-            fprintf(g_tfCsv, "%llu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%.1f,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d\n", gt.frame, r.cpu, r.acq, r.sub, r.rep, r.modEnd, r.wait, gpu, busy,
-                    after, r.draws, r.ops, r.head, r.veh, r.ef[0], r.ef[1], r.ef[2], r.ef[3], r.ef[4], r.dt, r.menu);
+            fprintf(g_tfCsv, "%llu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%.1f,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.3f,%.0f,%.3f\n", gt.frame, r.cpu, r.acq, r.sub, r.rep, r.modEnd, r.wait, gpu, busy,
+                    after, r.draws, r.ops, r.head, r.veh, r.ef[0], r.ef[1], r.ef[2], r.ef[3], r.ef[4], r.dt, r.menu, r.copy, r.copyKb, r.gwait);
             if ((++g_tfLines % 90) == 0) fflush(g_tfCsv);
         }
     }
@@ -7791,6 +7797,8 @@ static void tfSummary(double P) {  // once per perf log line
     logf("timing: cpu %.1f ms (max %.1f) = acquire %.1f + submit %.1f + right-eye replay %.1f + vr end %.1f + game; gpu %.1f ms (max %.1f), gpu busy with older frames %.1f, gpu done %.1f ms after cpu (max %.1f); "
          "over %.1f ms: cpu %d, gpu %d, missed %d of %d frames -> %s",
          cpu, a.cpuMax, a.acq / n, a.sub / n, a.rep / n, a.modEnd / n, gpu, a.gpuMax, a.busy / gn, after, a.afterMax, P, a.cpuOver, a.gpuOver, a.frameOver, a.n, verdict);
+    logf("timing: game thread extras (avg / max ms per frame): game's own GPU waits %.2f / %.2f (%u calls), part-row copy %.2f / %.2f (%.0f KB)",
+         a.gwait / n, a.gwaitMax, a.gwaitN, a.copy / n, a.copyMax, a.copyKb / n);
     logf("timing: vr end split (avg / max ms): swapchain acquire+wait %.1f / %.1f, waiting for the GPU (command allocator) %.1f / %.1f, release %.1f / %.1f, xrEndFrame %.1f / %.1f, whole hand-off %.1f / %.1f",
          a.ef[0] / n, a.efMax[0], a.ef[1] / n, a.efMax[1], a.ef[2] / n, a.efMax[2], a.ef[3] / n, a.efMax[3], a.ef[4] / n, a.efMax[4]);
     a = TfAcc();
@@ -7809,18 +7817,21 @@ static void tfEnd(double tEntry, double tBeforeWait, double P) {  // called when
     r.draws = g_tfDraws; r.ops = g_tfOps;
     r.head = std::atan2(-g_xe[0].Q[2], g_xe[0].Q[8]) * 57.29578f;
     r.veh = g_inVeh ? 1 : 0;
+    r.copy = (float)g_tfCopy; r.copyKb = (float)(g_tfCopyB / 1024.0); r.gwait = (float)g_tfGWait;
     for (int i = 0; i < 5; i++) r.ef[i] = (float)g_efLast[i];
     TfAcc &a = g_tfAcc;
     a.n++;
     a.cpu += r.cpu; a.cpuMax = std::fmax(a.cpuMax, (double)r.cpu);
     a.acq += r.acq; a.sub += r.sub; a.rep += r.rep; a.modEnd += r.modEnd;
+    a.copy += r.copy; a.copyMax = std::fmax(a.copyMax, (double)r.copy); a.copyKb += r.copyKb;
+    a.gwait += r.gwait; a.gwaitMax = std::fmax(a.gwaitMax, (double)r.gwait); a.gwaitN += g_tfGWaitN; g_tfGWaitN = 0;
     for (int i = 0; i < 5; i++) { a.ef[i] += r.ef[i]; a.efMax[i] = std::fmax(a.efMax[i], (double)r.ef[i]); }
     if (P > 1.0 && r.cpu + r.modEnd > P) a.cpuOver++;
     if (!g_tfCsv && g_diag) {
         char path[MAX_PATH + 40];
         snprintf(path, sizeof path, "%svrprobe_perf.csv", g_dir);
         g_tfCsv = fopen(path, "w");
-        if (g_tfCsv) fprintf(g_tfCsv, "frame,cpu_ms,acquire_ms,submit_ms,replay_ms,vr_end_ms,prev_wait_ms,gpu_ms,gpu_busy_before_ms,gpu_done_after_cpu_ms,draws,replay_ops,head_yaw,in_vehicle,xr_acquire_ms,xr_alloc_wait_ms,xr_release_ms,xr_endframe_ms,xr_end_total_ms,frame_interval_ms,menu_or_overlay\n");
+        if (g_tfCsv) fprintf(g_tfCsv, "frame,cpu_ms,acquire_ms,submit_ms,replay_ms,vr_end_ms,prev_wait_ms,gpu_ms,gpu_busy_before_ms,gpu_done_after_cpu_ms,draws,replay_ops,head_yaw,in_vehicle,xr_acquire_ms,xr_alloc_wait_ms,xr_release_ms,xr_endframe_ms,xr_end_total_ms,frame_interval_ms,menu_or_overlay,part_copy_ms,part_copy_kb,game_gpu_wait_ms\n");
     }
 }
 
@@ -8718,6 +8729,38 @@ static void *SDLCALL H_SDL_MapGPUTransferBuffer(SDL_GPUDevice *dev, SDL_GPUTrans
     if (p) { Lock l; g_tbPtr[tb] = p; toolOnMap(tb, p); }
     return p;
 }
+// v1.0.32: an upload transfer buffer lives in write-combined memory on D3D12, which ordinary CPU reads crawl through (each read
+// goes to memory uncached). Streaming loads (SSE4.1 MOVNTDQA) read it a cache line at a time, many times faster.
+static void copyFromWc(unsigned char *dst, const unsigned char *src, size_t n) {
+    const size_t head = (16 - ((uintptr_t)src & 15)) & 15;
+    if (head >= n) { memcpy(dst, src, n); return; }
+    memcpy(dst, src, head);
+    dst += head; src += head; n -= head;
+    _mm_mfence();
+    size_t i = 0;
+    for (; i + 64 <= n; i += 64) {
+        __m128i a = _mm_stream_load_si128((__m128i *)(src + i)), b = _mm_stream_load_si128((__m128i *)(src + i + 16));
+        __m128i c = _mm_stream_load_si128((__m128i *)(src + i + 32)), d = _mm_stream_load_si128((__m128i *)(src + i + 48));
+        _mm_storeu_si128((__m128i *)(dst + i), a); _mm_storeu_si128((__m128i *)(dst + i + 16), b);
+        _mm_storeu_si128((__m128i *)(dst + i + 32), c); _mm_storeu_si128((__m128i *)(dst + i + 48), d);
+    }
+    for (; i + 16 <= n; i += 16) _mm_storeu_si128((__m128i *)(dst + i), _mm_stream_load_si128((__m128i *)(src + i)));
+    if (i < n) memcpy(dst + i, src + i, n - i);
+}
+static bool SDLCALL H_SDL_WaitForGPUFences(SDL_GPUDevice *dev, bool all, SDL_GPUFence *const *f, Uint32 n) {
+    const double t0 = qpcNow();
+    const bool r = g_real.SDL_WaitForGPUFences(dev, all, f, n);
+    g_tfGWait += qpcToMs(qpcNow() - t0);
+    g_tfGWaitN++;
+    return r;
+}
+static bool SDLCALL H_SDL_WaitForGPUIdle(SDL_GPUDevice *dev) {
+    const double t0 = qpcNow();
+    const bool r = g_real.SDL_WaitForGPUIdle(dev);
+    g_tfGWait += qpcToMs(qpcNow() - t0);
+    g_tfGWaitN++;
+    return r;
+}
 static void SDLCALL H_SDL_UnmapGPUTransferBuffer(SDL_GPUDevice *dev, SDL_GPUTransferBuffer *tb) {
     {
         Lock l;
@@ -8726,7 +8769,11 @@ static void SDLCALL H_SDL_UnmapGPUTransferBuffer(SDL_GPUDevice *dev, SDL_GPUTran
             auto pt = g_tbPart.find(tb);
             if (pt != g_tbPart.end() && pt->second.hi > pt->second.lo && pt->second.hi - pt->second.lo <= (32u << 20)) {
                 TbSpan &sp = pt->second;
-                sp.snap.assign((const unsigned char *)it->second + sp.lo, (const unsigned char *)it->second + sp.hi);
+                const double t0 = qpcNow();
+                sp.snap.resize(sp.hi - sp.lo);
+                copyFromWc(sp.snap.data(), (const unsigned char *)it->second + sp.lo, sp.hi - sp.lo);
+                g_tfCopy += qpcToMs(qpcNow() - t0);
+                g_tfCopyB += (double)(sp.hi - sp.lo);
                 sp.snapLo = sp.lo;
                 sp.snapOk = true;
             }
@@ -9588,6 +9635,8 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     HOOK(SDL_MapGPUTransferBuffer);
     HOOK(SDL_UnmapGPUTransferBuffer);
     HOOK(SDL_UploadToGPUBuffer);
+    HOOK(SDL_WaitForGPUFences);
+    HOOK(SDL_WaitForGPUIdle);
     HOOK(SDL_CreateGPUComputePipeline);
     HOOK(SDL_BeginGPUComputePass);
     HOOK(SDL_BindGPUComputePipeline);
