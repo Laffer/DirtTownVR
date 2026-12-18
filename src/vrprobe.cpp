@@ -76,7 +76,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.33"
+#define VR_VERSION "v1.0.34"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -446,6 +446,7 @@ static int g_vigPct = 50;                                 // vignette strength (
 static int g_vigDeg = 8;                                  // dynamic vignette: camera turning rate (deg/s, 0..360) where it starts; full 52 deg/s above that
 static int effScale() { if (g_flat || g_flatOnly) return 100; return g_renderScale; }
 // The reported size the current settings ask for; false = monitor size x render scale.
+static int g_fovPctH = 100, g_fovPctV = 100;  // v1.0.34: field of view in % of the headset's (View tab); ini fov_horizontal_pct / fov_vertical_pct
 static bool wantFix(Uint32 &w, Uint32 &h) {
     w = h = 0;
     uint32_t rw = 0, rh = 0;
@@ -455,8 +456,8 @@ static bool wantFix(Uint32 &w, Uint32 &h) {
     double k = effScale() / 100.0;
     const double top = (double)(rw > rh ? rw : rh) * k;
     if (top > 8192.0) k *= 8192.0 / top;
-    w = (Uint32)(rw * k + 0.5) & ~1u;
-    h = (Uint32)(rh * k + 0.5) & ~1u;
+    w = (Uint32)(rw * k * g_fovPctH / 100.0 + 0.5) & ~1u;  // v1.0.34: a narrower field of view needs fewer pixels for the same sharpness
+    h = (Uint32)(rh * k * g_fovPctV / 100.0 + 0.5) & ~1u;
     return true;
 }
 static bool sizePending() { Uint32 w, h; wantFix(w, h); return effScale() != g_scaleApplied || w != g_fixW || h != g_fixH; }
@@ -999,6 +1000,8 @@ static void saveRest() {
         iniPutI("camera_hook", g_camHook ? 1 : 0);
     }
     iniPutI("match_headset_fov", g_matchFov ? 1 : 0);
+    iniPutI("fov_horizontal_pct", g_fovPctH);
+    iniPutI("fov_vertical_pct", g_fovPctV);
     iniPutI("fov_mode", g_fovMode);
     iniPutI("fov_inner_pct", g_fovInner);
     iniPutI("fov_outer_pct", g_fovOuter);
@@ -1205,6 +1208,9 @@ static void loadSettings() {
     g_hmdRes = iniF("headset_resolution", 1.0f) > 0.5f;
     g_scaleApplied = g_hmdRes && !g_flatOnly ? 100 : g_renderScale;  // the headset's size is only known once VR runs (maybeInitXr)
     g_matchFov = iniF("match_headset_fov", 0.0f) > 0.5f;
+    g_fovPctH = (int)clampf(iniF("fov_horizontal_pct", 100.0f), 50.0f, 100.0f);
+    g_fovPctV = (int)clampf(iniF("fov_vertical_pct", 100.0f), 50.0f, 100.0f);
+    vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f);
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
     g_seatStill = iniF("seat_still", 1.0f) > 0.5f;
     g_hudOwn = iniF("hud_own_shape", 1.0f) > 0.5f;
@@ -3524,7 +3530,7 @@ static int g_panelScroll[NTAB] = {};  // first row shown, per tab
 static int g_panelVis = 99;        // rows that fit on the current tab (set when the panel is drawn)
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
-    {1, 101, 4, 156, 13, 9, 26, 157, 160, 40, 62, 106, -1},  // pitch offset, horizon roll, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
+    {1, 101, 4, 156, 13, 9, 26, 157, 160, 40, 62, 166, 167, 106, -1},  // pitch offset, horizon roll, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
     {3, 14, 15, 16, 158, 159, 2, 163, 162, 161, 41, 80, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, 164, 165, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
@@ -3733,6 +3739,8 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             snprintf(val, vs, "%s", g_camHook ? st[gamecam::status() & 3] : "Off");
             break;
         }
+        case 166: snprintf(name, ns, "Field of view: horizontal  [5 = apply size]"); snprintf(val, vs, "%d %%%s", g_fovPctH, sizePending() ? " *" : ""); break;
+        case 167: snprintf(name, ns, "Field of view: vertical  [5 = apply size]"); snprintf(val, vs, "%d %%%s", g_fovPctV, sizePending() ? " *" : ""); break;
         case 62: snprintf(name, ns, "Match headset projection  [5]"); snprintf(val, vs, "%s", g_matchFov ? "On" : "Off (symmetric)"); break;
         case 54: snprintf(name, ns, "Foveated rendering  [5]"); snprintf(val, vs, "%s", g_fovMode == 0 ? "Off" : (g_fovMode == 1 ? "Fixed" : "Tracked (eyes)")); break;
         case 55: snprintf(name, ns, "Sharp zone"); snprintf(val, vs, "%d %%", g_fovInner); break;
@@ -3938,6 +3946,8 @@ static void panelAdjust(int i, int d) {
         case 130: g_musPopupS = (int)clampf((float)(g_musPopupS + d), 1.0f, 30.0f); break;
         case 131: g_musAutoplay = !g_musAutoplay; break;
         case 40: g_renderScale = (int)clampf((float)(g_renderScale + 5 * d), 50.0f, 150.0f); break;
+        case 166: g_fovPctH = (int)clampf((float)(g_fovPctH + 5 * d), 50.0f, 100.0f); vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f); break;
+        case 167: g_fovPctV = (int)clampf((float)(g_fovPctV + 5 * d), 50.0f, 100.0f); vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f); break;
         case 62: g_matchFov = !g_matchFov; break;
         case 156: g_camHook = !g_camHook; break;
         case 160: g_hudOwn = !g_hudOwn; break;
@@ -4010,7 +4020,7 @@ static void panelAction(int i) {
     else if (i == 84) ffbCycle(g_ffbStick, sizeof g_ffbStick, 1);
     else if (i == 53) g_tpTrack = !g_tpTrack;
     else if (i == 27) g_cplAxes = 1 - g_cplAxes;
-    else if (i == 40) applyRenderScale();
+    else if (i == 40 || i == 166 || i == 167) applyRenderScale();
     else if (i == 70) g_vigMode = (g_vigMode + 1) % 3;
     else if (i == 164) g_aimMode = (g_aimMode + 1) % 3;
     else if (i == 165) g_aimHideCross = !g_aimHideCross;

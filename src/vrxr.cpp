@@ -79,6 +79,8 @@ static bool g_inited = false, g_running = false, g_dead = false, g_frameBegun = 
 static bool g_viewsValid = false;
 static XrTime g_displayTime = 0;
 static Eye g_eye[2];
+static float g_fovSH = 1.0f, g_fovSV = 1.0f;  // v1.0.34: field of view scale (setFovScale)
+void setFovScale(float h, float v) { g_fovSH = h; g_fovSV = v; }
 static Swap g_swap[2];
 static Swap g_ui, g_cur, g_panel, g_load, g_hud, g_mus, g_aim;
 static XrSpace g_viewSpace = XR_NULL_HANDLE;
@@ -674,6 +676,7 @@ bool beginFrame() {
         g_eye[i].tanR = std::tan(views[i].fov.angleRight);
         g_eye[i].tanU = std::tan(views[i].fov.angleUp);
         g_eye[i].tanD = std::tan(views[i].fov.angleDown);
+        g_eye[i].tanL *= g_fovSH; g_eye[i].tanR *= g_fovSH; g_eye[i].tanU *= g_fovSV; g_eye[i].tanD *= g_fovSV;
     }
     g_viewsValid = true;
     return true;
@@ -1108,6 +1111,7 @@ static bool ovrBeginFrame() {
         g_eye[i].tanL = l; g_eye[i].tanR = r;
         g_eye[i].tanU = std::fmax(-tp, -bt);
         g_eye[i].tanD = std::fmin(-tp, -bt);
+        g_eye[i].tanL *= g_fovSH; g_eye[i].tanR *= g_fovSH; g_eye[i].tanU *= g_fovSV; g_eye[i].tanD *= g_fovSV;
     }
     g_viewsValid = true;
     return true;

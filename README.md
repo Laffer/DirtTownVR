@@ -177,7 +177,7 @@ output and the force feedback (wheel and FFB joystick).
 
 | Tab | Contents |
 |---|---|
-| View | pitch offset, world scale, both eyes every frame, camera hook, desktop mirror, loading screen, resolution from, game HUD shape, render scale, headset projection, play flat on the monitor |
+| View | pitch offset, world scale, both eyes every frame, camera hook, desktop mirror, loading screen, resolution from, game HUD shape, render scale, headset projection, field of view horizontal / vertical, play flat on the monitor |
 | 1st person | first person on foot, eye height / forward / pitch, cockpit seat forward / back and cockpit eye height (all vehicles / this vehicle), hide your character in vehicles, mirrors follow your head, cockpit position and rotation lock, cockpit mouse lock, face cab forward on entering |
 | Comfort | head-coupled camera, axes, recalibrate mouse sensitivity (these three only show when the camera hook is off or not found), comfort vignette, steady game clock, performance overlay |
 | UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing, spray can aim marker, hide the game's crosshair with the marker |
@@ -227,6 +227,8 @@ tabs out of the VR menu from the next game start (the monitor menu in flat mode 
 | `headset_scale_pct` | 100 | render scale with `headset_resolution=1` |
 | `render_scale_pct` | 100 | render scale with `headset_resolution=0` |
 | `match_headset_fov` | 0 | 1 = render with the headset's own projection |
+| `fov_horizontal_pct` | 100 | field of view across, in % of the headset's (50-100); the edges go black, the render size shrinks with it |
+| `fov_vertical_pct` | 100 | field of view up and down, in % of the headset's (50-100) |
 | `backend_openvr` | 0 | 1 = use OpenVR instead of OpenXR (experimental; no eye tracking; the comfort vignette is one overlay for both eyes; needs `openvr_api.dll`) |
 | `fov_mode` | 0 | foveation: 0 off, 1 fixed, 2 tracked (eyes) |
 | `fov_inner_pct` / `fov_outer_pct` | 40 / 75 | sharp zone and blend zone size |

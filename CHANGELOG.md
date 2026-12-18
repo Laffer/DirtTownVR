@@ -1495,3 +1495,11 @@ Performance work from a user's report (fast turns while digging miss frames; tha
   or no newer release: nothing is shown. Off with `check_updates=0` under `[launcher]` in `DirtTownVR.ini` (or
   `DirtTownSimHubFFB.ini` for the flat edition). Both launchers update the same way.
 - Note: launchers before v1.0.33 do not have this, so the step to v1.0.33 is still a manual download.
+
+## v1.0.34
+- New: **adjustable field of view**, horizontal and vertical apart. VR menu, View tab: "Field of view: horizontal" and "Field of
+  view: vertical", 50-100 % of the headset's own, in 5 % steps (ini `fov_horizontal_pct`, `fov_vertical_pct`). The view is
+  narrowed where the mod reads the headset's view, so the game renders a narrower picture and the headset is told so: the world
+  keeps its size and the edges go black (like a narrower lens), nothing is stretched. The new FOV shows at once; with "Resolution
+  from" set to the headset, the render size shrinks with it (fewer pixels at the same sharpness, so less GPU work). Press 5 on
+  either row (or on Render scale) to apply the new size.

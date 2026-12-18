@@ -22,6 +22,8 @@ int backend();     // the backend actually in use after init()
 
 // The size per eye the runtime asks for (SteamVR: its resolution setting), read at init(). 0 x 0 = unknown.
 void recommendedSize(uint32_t &w, uint32_t &h);
+// v1.0.34: narrow the field of view: the headset's view tangents are scaled (1 = full) before the mod renders and submits them
+void setFovScale(float h, float v);
 
 bool running();     // session is running and frames can be submitted
 bool beginFrame();  // poll events, xrWaitFrame (blocks to the headset cadence), xrBeginFrame, xrLocateViews
