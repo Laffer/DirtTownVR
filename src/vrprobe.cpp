@@ -76,7 +76,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.0"
+#define VR_VERSION "v1.1.1"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {

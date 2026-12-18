@@ -1534,3 +1534,15 @@ Performance work from a user's report (fast turns while digging miss frames; tha
     level) instead of following your head.
   - Safety releases: 30 s after the site has loaded, or 3 minutes with no end of loading in the log.
   - The View tab's "Loading screen" setting turns this off too; flat mode is unchanged.
+
+## v1.1.1
+- Signed updates. The launcher's self-update (since v1.0.33) trusted whatever the latest GitHub release held, so a hacked GitHub
+  account could have pushed a bad update to everyone. Now each release carries `DirtTownVR-vX.zip.sig`, an ECDSA P-256 signature of
+  the zip made with the Dirt Town VR release key. The private key stays on the author's PC (not in the repository, not on GitHub);
+  the public key is built into the launcher.
+  - The launcher downloads the signature, checks the zip against it before unpacking anything, and refuses an unsigned, changed or
+    wrongly signed zip ("Update refused (...): not a genuine release?"); the download is deleted.
+  - Launchers 1.0.33 to 1.1.0 do not check signatures; download this version by hand once (or let them update to it), and later
+    updates are checked.
+  - Developers: `tools/dtsign.cpp` (CMake target `dtsign`, not shipped) makes the key and signs releases; the check is in
+    `src/relsig.h`.

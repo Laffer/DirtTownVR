@@ -171,11 +171,16 @@ add_custom_command(TARGET vrprobe POST_BUILD
 add_custom_command(TARGET vrprobe POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/simhub" "$<TARGET_FILE_DIR:vrprobe>/simhub")
 
+# v1.1.1: release signing tool (not shipped): dtsign genkey / sign / verify, see tools/dtsign.cpp and src/relsig.h
+add_executable(dtsign EXCLUDE_FROM_ALL tools/dtsign.cpp)
+target_include_directories(dtsign PRIVATE "${VR_SRC_DIR}")
+target_link_libraries(dtsign PRIVATE bcrypt crypt32)
+
 # Launcher / setup program ("DirtTown vr launcher.exe"): finds the game, installs the mod files, edits key bindings, starts the game.
 if(EXISTS "${VR_SRC_DIR}/launcher.cpp")
   add_executable(DirtTownVR WIN32 "${VR_SRC_DIR}/launcher.cpp" "${VR_SRC_DIR}/launcher.rc")  # launcher.rc: the exe / window icon (launcher.ico)
   set_target_properties(DirtTownVR PROPERTIES OUTPUT_NAME "DirtTown vr launcher")
-  target_link_libraries(DirtTownVR PRIVATE gdiplus ole32 shell32 shlwapi advapi32 user32 gdi32 winhttp)
+  target_link_libraries(DirtTownVR PRIVATE gdiplus ole32 shell32 shlwapi advapi32 user32 gdi32 winhttp bcrypt)
   # the launcher's UPDATE LOG window reads CHANGELOG.md from its own folder
   add_custom_command(TARGET DirtTownVR POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md" $<TARGET_FILE_DIR:DirtTownVR>)
@@ -183,5 +188,5 @@ if(EXISTS "${VR_SRC_DIR}/launcher.cpp")
   add_executable(DirtTownFlat WIN32 "${VR_SRC_DIR}/launcher.cpp" "${VR_SRC_DIR}/launcher.rc")
   set_target_properties(DirtTownFlat PROPERTIES OUTPUT_NAME "DirtTown SimHub FFB")
   target_compile_definitions(DirtTownFlat PRIVATE DT_FLAT=1)
-  target_link_libraries(DirtTownFlat PRIVATE gdiplus ole32 shell32 shlwapi advapi32 user32 gdi32 winhttp)
+  target_link_libraries(DirtTownFlat PRIVATE gdiplus ole32 shell32 shlwapi advapi32 user32 gdi32 winhttp bcrypt)
 endif()

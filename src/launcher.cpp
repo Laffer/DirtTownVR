@@ -8,6 +8,7 @@
 #include <shlobj.h>
 #include <tlhelp32.h>
 #include <winhttp.h>
+#include "relsig.h"  // v1.1.1: release signature check
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -18,7 +19,7 @@
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v1.1.0"
+#define LAUNCHER_VERSION L"v1.1.1"
 // v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same mod files,
 // started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback and the effects
 // (the game reloads vrprobe.ini while it runs).
@@ -604,6 +605,7 @@ static const wchar_t *kUpdHost = L"api.github.com", *kUpdPath = L"/repos/Laffer/
 static const UINT WM_UPD = WM_APP + 7;
 static std::wstring g_updTag, g_updDir;  // the newer release's tag and its unpacked folder (holds DirtTown vr launcher.exe etc.)
 static bool g_updReady = false;
+static std::wstring g_updWhy;  // v1.1.1: why a downloaded update was refused (signature check)
 static std::vector<int> verParts(const std::wstring &v) {
     std::vector<int> r;
     int cur = -1;
@@ -690,29 +692,66 @@ static bool runWait(const std::wstring &cmd) {
     CloseHandle(pi.hProcess);
     return code == 0;
 }
-static DWORD WINAPI updThread(void *) {
-    std::string j;
-    if (!httpGet(kUpdHost, kUpdPath, &j, L"")) return 0;  // offline or GitHub unreachable: say nothing
-    const std::wstring tag = widen(jsonStr(j, "tag_name"));
-    if (tag.empty() || !verNewer(tag, wcsstr(GetCommandLineW(), L"/updtest") ? L"v0.0.0" : LAUNCHER_VERSION)) return 0;  // /updtest: take any release as newer (testing)
-    std::string url;
-    for (size_t at = 0;;) {
-        const std::string u = jsonStr(j, "browser_download_url", at, &at);
-        if (u.empty()) break;
-        if (u.size() > 4 && u.compare(u.size() - 4, 4, ".zip") == 0) { url = u; break; }
-    }
-    if (url.rfind("https://", 0) != 0) return 0;
+// v1.1.1: every update must come with <zip>.sig, signed with the Dirt Town VR release key (src/relsig.h). The check runs on the
+// downloaded zip before anything is unpacked; an unsigned or changed zip is deleted and not offered.
+static bool urlGet(const std::string &url, std::string *out, const std::wstring &file) {
+    if (url.rfind("https://", 0) != 0) return false;
     const size_t slash = url.find('/', 8);
-    if (slash == std::string::npos) return 0;
+    if (slash == std::string::npos) return false;
+    return httpGet(widen(url.substr(8, slash - 8)), widen(url.substr(slash)), out, file);
+}
+static DWORD WINAPI updThread(void *) {
+    // /updfile <zip>: test the signature check and the update with a local zip and its .sig (no GitHub)
+    std::wstring localZip;
+    if (const wchar_t *uf = wcsstr(GetCommandLineW(), L"/updfile ")) {
+        localZip = uf + 9;
+        if (!localZip.empty() && localZip[0] == L'"') { localZip = localZip.substr(1); localZip = localZip.substr(0, localZip.find(L'"')); }
+    }
+    std::string j, url, sigUrl;
+    std::wstring tag;
+    if (localZip.empty()) {
+        if (!httpGet(kUpdHost, kUpdPath, &j, L"")) return 0;  // offline or GitHub unreachable: say nothing
+        tag = widen(jsonStr(j, "tag_name"));
+        if (tag.empty() || !verNewer(tag, wcsstr(GetCommandLineW(), L"/updtest") ? L"v0.0.0" : LAUNCHER_VERSION)) return 0;  // /updtest: take any release as newer (testing)
+        std::vector<std::string> urls;
+        for (size_t at = 0;;) {
+            const std::string u = jsonStr(j, "browser_download_url", at, &at);
+            if (u.empty()) break;
+            urls.push_back(u);
+        }
+        for (const std::string &u : urls)
+            if (url.empty() && u.size() > 4 && u.compare(u.size() - 4, 4, ".zip") == 0) url = u;
+        for (const std::string &u : urls)
+            if (!url.empty() && u == url + ".sig") sigUrl = u;
+        if (url.rfind("https://", 0) != 0) return 0;
+    } else tag = L"local";
     const std::wstring base = g_exeDir + L"update", zip = base + L"\\" + tag + L".zip", dir = base + L"\\" + tag;
     PostMessageW(g_hwnd, WM_UPD, 1, 0);
     delTree(base);
     CreateDirectoryW(base.c_str(), nullptr);
+    std::string sigText;
+    bool got;
+    if (localZip.empty()) {
+        if (sigUrl.empty()) { g_updWhy = L"no signature file"; PostMessageW(g_hwnd, WM_UPD, 4, 0); return 0; }
+        got = urlGet(sigUrl, &sigText, L"") && urlGet(url, nullptr, zip);
+    } else {
+        FILE *f = _wfopen((localZip + L".sig").c_str(), L"rb");
+        if (f) { char b[512]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) sigText.append(b, n); fclose(f); }
+        got = CopyFileW(localZip.c_str(), zip.c_str(), FALSE) != 0;
+        if (got && sigText.empty()) { DeleteFileW(zip.c_str()); g_updWhy = L"no signature file"; PostMessageW(g_hwnd, WM_UPD, 4, 0); return 0; }
+    }
+    if (!got) { PostMessageW(g_hwnd, WM_UPD, 3, 0); return 0; }
+    std::string why;
+    if (!relsig::verify(zip, sigText, &why)) {
+        DeleteFileW(zip.c_str());
+        g_updWhy = widen(why);
+        PostMessageW(g_hwnd, WM_UPD, 4, 0);
+        return 0;
+    }
     CreateDirectoryW(dir.c_str(), nullptr);
     wchar_t sys[MAX_PATH];
     GetSystemDirectoryW(sys, MAX_PATH);
-    const bool ok = httpGet(widen(url.substr(8, slash - 8)), widen(url.substr(slash)), nullptr, zip) &&
-                    runWait(L"\"" + std::wstring(sys) + L"\\tar.exe\" -xf \"" + zip + L"\" -C \"" + dir + L"\"");
+    const bool ok = runWait(L"\"" + std::wstring(sys) + L"\\tar.exe\" -xf \"" + zip + L"\" -C \"" + dir + L"\"");
     // the zip holds one folder (DirtTownVR) with the launchers, the docs and the mod folder
     std::wstring root;
     if (ok) {
@@ -1804,6 +1843,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (w == 1) setStatus(L"A newer version is out on GitHub: downloading it...");
             else if (w == 2) { g_updReady = true; setStatus(L"Version " + g_updTag + L" is downloaded: press UPDATE TO " + g_updTag + L" (top right) to install it."); }
             else if (w == 3) setStatus(L"A newer version is out, but the download failed. Get it from github.com/Laffer/DirtTownVR/releases.", true);
+            else if (w == 4) setStatus(L"Update refused (" + g_updWhy + L"): not a genuine release?", true);
             return 0;
         case WM_TIMER:
             if (g_capture < 0) { refresh(); InvalidateRect(h, nullptr, FALSE); }
