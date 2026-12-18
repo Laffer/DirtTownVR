@@ -62,7 +62,7 @@ A small program in the look of the game's menus:
 
 `vrprobe.log` is written in the game folder and `vrprobe.ini` (settings) is created there on the first run.
 
-Without the launcher (advanced): set the Steam launch options for Dirt Town to `cmd /c "set SDL3_DYNAMIC_API=C:\path	orprobe.dll&& %command%"` (no space before `&&`), pointing at the installed `vrprobe.dll`.
+Without the launcher (advanced): set the Steam launch options for Dirt Town to `cmd /c "set SDL3_DYNAMIC_API=C:\path\to\vrprobe.dll&& %command%"` (no space before `&&`), pointing at the installed `vrprobe.dll`.
 
 If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.dll` is wrong or `SDL3_real.dll` is missing. Press INSTALL AND UPDATE in the launcher again.
 
@@ -305,4 +305,11 @@ Not needed to play: the release zip is ready to use. Needs Visual Studio 2022 (C
     cmake -S . -B build -A x64
     cmake --build build --config Release
 
-The first run downloads SDL 3.4.0, the OpenXR loader and OpenVR, and patches SDL a little. The result in `build\Release` has the same layout as the release zip. If the game's own SDL is newer than 3.4.0, raise `GIT_TAG` in `CMakeLists.txt`. Source: `srcrprobe.cpp` (the mod), `srcrxr.cpp` / `vrxr.h` (OpenXR / OpenVR), `src\launcher.cpp` (the launcher). `launch.bat` is an old helper for starting without the launcher.
+The first run downloads SDL 3.4.0, the OpenXR loader and OpenVR, and patches SDL a little. The result in `build\Release` has the same layout as the release zip. If the game's own SDL is newer than 3.4.0, raise `GIT_TAG` in `CMakeLists.txt`. Source: `src\vrprobe.cpp` (the mod), `src\vrxr.cpp` / `vrxr.h` (OpenXR / OpenVR), `src\launcher.cpp` (the launcher). `launch.bat` is an old helper for starting without the launcher.
+
+## Contributors
+
+- **Laffer**: author of the mod.
+- **[patrix87](https://github.com/patrix87)** (Patrick Veilleux): [fork](https://github.com/patrix87/DirtTownVR) with a large code clean-up (split source folders, unit tests, Windows CI build, linting and formatting) and work on direct game-camera control, seat and cockpit defaults, render-scale downsampling and an OpenXR runtime check in the launcher. Several of those ideas are in the mod.
+
+All forks: https://github.com/Laffer/DirtTownVR/forks
