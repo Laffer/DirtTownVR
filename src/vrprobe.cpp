@@ -76,7 +76,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.0.34"
+#define VR_VERSION "v1.0.35"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -5506,7 +5506,7 @@ static void endFrame() {
         logf("gamepad: the game read %llu axes and %llu buttons in the last 600 frames", g_padAxisCalls, g_padBtnCalls);
         g_padAxisCalls = g_padBtnCalls = 0;
     }
-    const bool summarize = (g_frame <= 60) || (g_frame % 300 == 0) || g_tracing;
+    const bool summarize = (g_frame <= 60) || g_tracing;  // v1.0.35: no longer every 300th frame (see g_collect)
     if (summarize) {
         logf("=== frame %llu: %zu passes (swapchain %ux%u) ===", (unsigned long long)g_frame, g_passes.size(), g_swapW,
              g_swapH);
@@ -5596,7 +5596,9 @@ static void endFrame() {
         }
     }
     g_eye = observeOnly() ? 0 : (int)((g_frame & 1) ^ (g_swapEyes ? 1 : 0));  // eye for the frame that starts now
-    g_collect = g_tracing || (g_frame + 1) <= 60 || (g_diag && (g_frame + 1) % 300 == 0);
+    // v1.0.35: the per-draw / uniform bookkeeping ran on every 300th frame with diagnostics on and cost the game thread ~4 ms there:
+    // a hitch every 3.3 s (seen as a jump in excavator turns). Now only at the start and while tracing.
+    g_collect = g_tracing || (g_frame + 1) <= 60;
 }
 
 

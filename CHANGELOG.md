@@ -1503,3 +1503,11 @@ Performance work from a user's report (fast turns while digging miss frames; tha
   keeps its size and the edges go black (like a narrower lens), nothing is stretched. The new FOV shows at once; with "Resolution
   from" set to the headset, the render size shrinks with it (fewer pixels at the same sharpness, so less GPU work). Press 5 on
   either row (or on Render scale) to apply the new size.
+
+## v1.0.35
+- Fixed a hitch every 3.3 seconds with diagnostics on (the default). Every 300th frame the mod collected a full frame summary
+  (every pass, every shader constant scanned for matrices) for the log, which cost the game thread about 4 ms on that frame: one
+  long frame, then the view jumped (in an excavator turn, a 0.58 deg step among 0.43 deg ones). The summary now runs only for the
+  first 60 frames and while tracing.
+- Found while checking excavator turns: the game only accepts `tick_hz` 30 or 60 in its settings (other values are ignored), and
+  the mod's steady game clock (Comfort tab, on by default) evens out the cab's per-frame steps (about +-13 % -> +-6 %); keep it on.
