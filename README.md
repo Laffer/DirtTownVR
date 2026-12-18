@@ -15,6 +15,8 @@ Other OpenXR headsets and runtimes should work but are untested. With VDXR, set 
 **No headset?** The Flat Earth Edition (`DirtTown SimHub FFB.exe`) runs the game on the monitor with only the SimHub motion output and
 force feedback. See "Flat Earth Edition" below.
 
+**Support:** the mod is free. If you enjoy it and feel like it, you can buy me a coffee on [Ko-fi](https://ko-fi.com/laffer84178), but only if you want to. No pressure.
+
 ---
 
 ## 1. Requirements
