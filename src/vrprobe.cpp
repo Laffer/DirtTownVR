@@ -78,7 +78,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.3"
+#define VR_VERSION "v1.1.4"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -554,7 +554,6 @@ static BlkRec g_blkRec[6];                         // camera blocks seen (eye 0)
 static int g_cbN = 0, g_blkNPrev = 0;
 static BlkRec g_blkPrev[6];
 static Uint64 g_blkFrame = ~0ull;
-static int g_posLock = 100;                         // cockpit position lock: percent of the camera shake relative to the cab that is removed
 static float g_lockD[3] = {0, 0, 0};               // offset (game camera axes) that moves the game camera to its slow-average spot in the cab
 static float g_lockRrel[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, g_lockTc[3] = {0, 0, 0};  // cab orientation / position relative to the game camera (camera axes), last measured
 struct LabCand { float R[9], t[3], l; int buf = -1, row = -1; };            // a rigid-looking draw near the camera: orientation (world<-part), camera-relative position, scale
@@ -1004,7 +1003,6 @@ static void saveRest() {
         iniPutF("couple_delay_frames", g_cplLag);
         iniPutI("loading_screen", g_loadScr ? 1 : 0);
         iniPutI("couple_axes", g_cplAxes);
-        iniPutI("cab_pos_pct", g_posLock);
         iniPutI("cab_rot_lock", g_rotLock ? 1 : 0);
         iniPutI("settings_rev", 95);
         iniPutF("gesture_hold_s", g_holdS);
@@ -1186,7 +1184,6 @@ static void loadSettings() {
         g_cplLag = clampf(iniF("couple_delay_frames", 2.0f), 0.0f, 8.0f);
         g_loadScr = iniF("loading_screen", 1.0f) != 0.0f;
         g_cplAxes = iniF("couple_axes", 1.0f) >= 0.5f ? 1 : 0;
-        g_posLock = (int)clampf(iniF("cab_pos_pct", 100.0f), 0.0f, 100.0f);
         g_rotLock = iniF("cab_rot_lock", 1.0f) != 0.0f;
     }
     g_fpUp = clampf(iniF("fp_head_m", 1.8f), -2.0f, 3.0f);
@@ -1253,7 +1250,6 @@ static void loadSettings() {
     g_fovY = (int)clampf(iniF("fov_y_pct", 0.0f), -40.0f, 40.0f);
 
     if (iniF("settings_rev", 0.0f) < 93.0f) g_simOn = false;  // v0.8.8: SimHub output is experimental and off by default (one-time)
-    if (iniF("settings_rev", 0.0f) < 92.0f) g_posLock = 100;  // v0.8.5: position lock default 100 % (one-time)
     if (iniF("settings_rev", 0.0f) < 91.0f && g_keyRecenter == VK_F8) g_keyRecenter = VK_F7;  // v0.8.15: recenter default is F7 again (one-time)
     if (iniF("settings_rev", 0.0f) < 90.0f) {  // v0.8.14: recenter key F7 -> F8, countdown 5 s -> 8 s (only if still at the old defaults)
         if (g_keyRecenter == VK_F7) g_keyRecenter = VK_F8;
@@ -1324,7 +1320,7 @@ static float matAngle(const float *a, const float *b) {  // angle of the rotatio
 static unsigned g_labAniso = 0;  // candidates with per-axis scale (this frame)
 static void labSample(const float *f) {
     const bool tp = g_inVeh && g_cplMode == 0;  // vehicle, third person
-    if (!tp && (g_labN >= kLabMax || !((g_posLock > 0) && g_inVeh))) return;
+    if (!tp && (g_labN >= kLabMax || !g_inVeh)) return;
     if (tp && g_tpN >= 320 && g_labN >= kLabMax) return;
     const float c0[3] = {f[16], f[17], f[18]}, c1[3] = {f[20], f[21], f[22]}, c2[3] = {f[24], f[25], f[26]}, t[3] = {f[28], f[29], f[30]};
     const float l0 = std::sqrt(c0[0] * c0[0] + c0[1] * c0[1] + c0[2] * c0[2]), l1 = std::sqrt(c1[0] * c1[0] + c1[1] * c1[1] + c1[2] * c1[2]),
@@ -1514,8 +1510,8 @@ static void labFrame() {
     g_labN = 0;
     const unsigned nAniso = g_labAniso;
     g_labAniso = 0;
-    lockWhy(g_posLock <= 0 ? 0 : (!g_inVeh ? 1 : (g_lockUse ? 4 : (g_refTrkOk ? 3 : 2))));
-    if (!((g_posLock > 0) && g_inVeh)) { g_lockD[0] = g_lockD[1] = g_lockD[2] = 0.0f; g_refTrkOk = false; g_refCnt = 0; g_lockInit = false; g_lockUse = false; return; }
+    lockWhy(!g_inVeh ? 1 : (g_lockUse ? 4 : (g_refTrkOk ? 3 : 2)));
+    if (!g_inVeh) { g_lockD[0] = g_lockD[1] = g_lockD[2] = 0.0f; g_refTrkOk = false; g_refCnt = 0; g_lockInit = false; g_lockUse = false; return; }
     int pick = -1;
     bool haveCab = false;  // tracking: cab frame found from the member parts (not from a single draw)
     RefPose cab;
@@ -2428,7 +2424,7 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
     memcpy(Rcb0, Rcb, sizeof Rcb0);
     bool tkOk = false;
     bool cfUsed = false;  // v0.9.85: tkR / tkD are this frame's measured cab (not a prediction)
-    if (g_posLock > 0 && g_inVeh && g_lockUse) {
+    if (g_inVeh && g_lockUse) {
         // The head-coupling estimate can be wrong by many degrees for a few frames (the game stops turning its cockpit camera at
         // about 91 degrees; after the VR menu closes the coupling catches up a large turn). Then the game camera jumps against the
         // cab; use the measured cab pose instead and treat the camera as where the cab says it is.
@@ -2537,7 +2533,7 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
             quatToMat(qa, Rcb);
         }
     }
-    if (g_rotLock && g_posLock > 0 && g_inVeh && g_lockUse && g_cplMode == 2) {
+    if (g_rotLock && g_inVeh && g_lockUse && g_cplMode == 2) {
         // Cab rotation lock: view rotation = cab orientation * slow camera-in-cab average. The game camera (turned by the head
         // coupling, only needed for culling) no longer decides what you see, so coupling errors and lag cannot turn the world.
         float Ro[9], Rb[9];
@@ -2623,9 +2619,8 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
     }  // along the cab (with the rotation lock), not along the head; -z is forward
     double swaySpot[3];
     bool swayKnown = false;
-    if (g_posLock > 0 && g_inVeh && g_lockUse) {  // cockpit position lock: hold the eye at the camera's slow-average spot in the cab (removes shake and sway)
-        const float lam = (float)g_posLock * 0.01f;
-        for (int j = 0; j < 3; j++) dp[j] *= 1.0f - lam;  // the lock's spot already includes the swing-back
+    if (g_inVeh && g_lockUse) {  // cockpit position lock: hold the eye at the camera's slow-average spot in the cab (removes shake and sway)
+        for (int j = 0; j < 3; j++) dp[j] = 0.0f;  // the lock's spot already includes the swing-back
         float dW[3];  // lock offset in world axes (it is kept in the game camera's axes)
         for (int i = 0; i < 3; i++) dW[i] = Rcb0[i * 3 + 0] * g_lockD[0] + Rcb0[i * 3 + 1] * g_lockD[1] + Rcb0[i * 3 + 2] * g_lockD[2];
         if (tkOk) {  // v0.9.84: the step-predicted eye, unless it is far (5 cm) from the carried one
@@ -2655,11 +2650,11 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
         for (int i = 0; i < 3; i++) {
             float acc = 0;
             for (int j = 0; j < 3; j++) acc += Vg[i][j] * dW[j];
-            ev[i] += lam * acc;
+            ev[i] += acc;
         }
         for (int i = 0; i < 3; i++) swaySpot[i] = (double)f[64 + i] + dW[i];
         swayKnown = true;
-        if (eye == 0) { g_lockDbg[0] = g_camJump ? 2.0f : 1.0f; g_lockDbg[2] = lam * g_lockD[0]; g_lockDbg[3] = lam * g_lockD[1]; g_lockDbg[4] = lam * g_lockD[2]; }
+        if (eye == 0) { g_lockDbg[0] = g_camJump ? 2.0f : 1.0f; g_lockDbg[2] = g_lockD[0]; g_lockDbg[3] = g_lockD[1]; g_lockDbg[4] = g_lockD[2]; }
     }
     if (g_cabSway > 0 && g_inVeh && g_cplMode == 2 && !g_fpValid) {
         float o[3];
@@ -3616,8 +3611,8 @@ static int g_panelScroll[NTAB] = {};  // first row shown, per tab
 static int g_panelVis = 99;        // rows that fit on the current tab (set when the panel is drawn)
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
-    {1, 101, 4, 156, 13, 9, 26, 157, 160, 40, 62, 166, 167, 106, -1},  // pitch offset, horizon roll, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
-    {3, 14, 15, 16, 158, 159, 2, 163, 162, 161, 41, 80, 168, 169, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
+    {1, 4, 9, 26, 157, 160, 40, 62, 166, 167, 106, -1},  // pitch offset, world scale, desktop mirror, loading screen, render scale, headset projection
+    {3, 14, 15, 16, 158, 159, 2, 163, 162, 80, 168, 169, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cab rotation lock, body sway, stay level, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, 164, 165, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
@@ -3691,7 +3686,6 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 102: snprintf(name, ns, "%s", tr("item.perf_overlay", "Performance overlay")); snprintf(val, vs, "%s", g_perfHud ? sOn : sOff); break;
         case 103: snprintf(name, ns, "%s", tr("item.face_cab_fwd", "Face cab forward on entering")); snprintf(val, vs, "%s", g_vehRecenter ? sOn : sOff); break;
         case 104: snprintf(name, ns, "%s", tr("item.steady_clock", "Steady game clock")); snprintf(val, vs, "%s", g_gameClock ? sOn : sOff); break;
-        case 101: snprintf(name, ns, "%s", tr("item.horizon_roll", "Horizon roll")); snprintf(val, vs, "%+.1f %s", g_rollOff, tr("unit.deg", "deg")); break;
         case 2: snprintf(name, ns, "%s", tr("item.cab_eye_all", "Cockpit eye height: all vehicles")); snprintf(val, vs, "%+.0f cm", g_heightOff * 100.0f); break;
         case 3: snprintf(name, ns, "%s  [5 = toggle]", tr("item.fp_on_foot", "First person on foot")); snprintf(val, vs, "%s", g_fpOn ? sOn : sOff); break;
         case 4: snprintf(name, ns, "%s", tr("item.world_scale", "World scale")); snprintf(val, vs, "%.2f x", g_xrScale); break;
@@ -3703,7 +3697,6 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 10: snprintf(name, ns, "%s  [5 = rebind]", tr("item.recenter_key", "Recenter key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyRecenter) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyRecenter).c_str()); break;
         case 11: snprintf(name, ns, "%s  [5]", tr("item.recenter_now", "Recenter now")); break;
         case 12: snprintf(name, ns, "%s  [5 = rebind]", tr("item.fp_key", "First person key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyFp) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyFp).c_str()); break;
-        case 13: snprintf(name, ns, "%s  [5]", tr("item.both_eyes", "Both eyes every frame")); snprintf(val, vs, "%s", g_dualSetting ? sOn : tr("val.off_alt", "Off (alternate)")); break;
         case 14: snprintf(name, ns, "%s", tr("item.fp_eye_height", "First person: eye height")); snprintf(val, vs, "%+.2f m", g_fpUp); break;
         case 158: snprintf(name, ns, "%s", tr("item.cab_seat_all", "Cockpit seat: all vehicles")); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
         case 165: snprintf(name, ns, "%s  [5]", tr("item.hide_crosshair", "Hide the game's crosshair with the marker")); snprintf(val, vs, "%s", g_aimHideCross ? sOn : sOff); break;
@@ -3824,20 +3817,13 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             else snprintf(val, vs, "%.1f s", g_bind[a].hold);
             break;
         }
-        case 156: {
-            const char *st[4] = {tr("val.camhook_start", "On (starting)"), tr("val.camhook_look", "On (looking for the renderer)"), sOn, tr("val.camhook_notfound", "On (not found, see log)")};
-            snprintf(name, ns, "%s  [5]", tr("item.camera_hook", "Camera Hook (Patrix)"));
-            snprintf(val, vs, "%s", g_camHook ? st[gamecam::status() & 3] : sOff);
-            break;
-        }
         case 168:
             snprintf(name, ns, "%s", tr("item.cab_sway", "Body sway and bounce in the cab"));
-            if (g_cabSway > 0 && g_posLock <= 0) snprintf(val, vs, "%d %% (%s)", g_cabSway, tr("val.needs_pos_lock", "needs position lock"));
-            else snprintf(val, vs, "%d %%", g_cabSway);
+            snprintf(val, vs, "%d %%", g_cabSway);
             break;
         case 169:
             snprintf(name, ns, "%s", tr("item.cab_horizon", "Stay level on slopes"));
-            if (g_cabHorizon > 0 && (!g_rotLock || g_posLock <= 0)) snprintf(val, vs, "%d %% (%s)", g_cabHorizon, tr("val.needs_locks", "needs both locks"));
+            if (g_cabHorizon > 0 && !g_rotLock) snprintf(val, vs, "%d %% (%s)", g_cabHorizon, tr("val.needs_rot_lock", "needs rotation lock"));
             else snprintf(val, vs, "%d %%", g_cabHorizon);
             break;
         case 166: snprintf(name, ns, "%s  [5 = apply size]", tr("item.fov_h", "Field of view: horizontal")); snprintf(val, vs, "%d %%%s", g_fovPctH, sizePending() ? " *" : ""); break;
@@ -3877,7 +3863,6 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             break;
         }
         case 160: snprintf(name, ns, "%s  [5]", tr("item.hud_shape", "Game HUD shape")); snprintf(val, vs, "%s", !g_hudW ? tr("val.same_3d_fixed", "Same as the 3D view (fixed)") : g_hudOwn ? tr("val.monitor", "Monitor") : tr("val.same_3d", "Same as the 3D view")); break;
-        case 161: snprintf(name, ns, "%s  [5]", tr("item.mirrors_head", "Mirrors follow your head")); snprintf(val, vs, "%s", g_mirHead ? sOn : sOff); break;
         case 70: {
             const char *vm[] = {sOff, tr("val.dynamic", "Dynamic"), tr("val.always", "Always")};
             snprintf(name, ns, "%s", tr("item.vignette", "Comfort vignette"));
@@ -3893,7 +3878,6 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             snprintf(name, ns, "%s", g_simTestMs ? tr("item.sim_test_run", "Rig test: RUNNING (5 = stop)") : tr("item.sim_test", "Rig test sweep, 12 s  [5]"));
             break;
         case 27: snprintf(name, ns, "%s  [5]", tr("item.couple_axes", "Head coupling axes")); snprintf(val, vs, "%s", g_cplAxes ? tr("val.horiz_only", "Horizontal only") : tr("val.both", "Both")); break;
-        case 41: snprintf(name, ns, "%s", tr("item.cab_pos_lock", "Cockpit position lock (sway)")); snprintf(val, vs, "%d %%", g_posLock); break;
         case 80: snprintf(name, ns, "%s  [5]", tr("item.cab_rot_lock", "Cockpit rotation lock")); snprintf(val, vs, "%s", g_rotLock ? (g_rotLockOn ? tr("val.on_active", "On (active)") : sOn) : sOff); break;
         case 106: snprintf(name, ns, "%s  [5]", tr("item.play_flat", "Play flat on the monitor")); snprintf(val, vs, i18n::trFmt("val.back_to_vr_fmt", "%s = back to VR"), vkDisplay(g_keyFlat).c_str()); break;
         case 26: snprintf(name, ns, "%s  [5]", tr("item.loading_scr", "Loading screen")); snprintf(val, vs, "%s", g_loadScr ? sOn : sOff); break;
@@ -3934,7 +3918,6 @@ static void panelAdjust(int i, int d) {
     const bool fine = g_adjFine || (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     switch (i) {
         case 1: g_pitchOff = clampf(g_pitchOff + 1.0f * d, -60.0f, 60.0f); break;
-        case 101: g_rollOff = clampf(std::round((g_rollOff + 0.5f * d) * 2.0f) / 2.0f, -15.0f, 15.0f); break;
         case 2: g_heightOff = clampf(std::round((g_heightOff + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f); break;
         case 162: g_hideDriver = !g_hideDriver; break;
         case 164: g_aimMode = (g_aimMode + 3 + (d > 0 ? 1 : -1)) % 3; break;
@@ -3960,7 +3943,6 @@ static void panelAdjust(int i, int d) {
         }
         case 15: g_fpFwd = clampf(g_fpFwd + 0.05f * d, -2.0f, 2.0f); break;
         case 16: g_fpPitch = clampf(g_fpPitch + 1.0f * d, -45.0f, 45.0f); break;
-        case 13: g_dualSetting = !g_dualSetting; break;
         case 17: g_couple = !g_couple; break;
         case 20: g_autoRecenter = !g_autoRecenter; break;
         case 21: g_arSecs = clampf(g_arSecs + 1.0f * d, 1.0f, 30.0f); break;
@@ -3986,7 +3968,6 @@ static void panelAdjust(int i, int d) {
         case 53: g_tpTrack = !g_tpTrack; break;
         case 42: g_simRampS = clampf(g_simRampS + 0.1f * d, 0.1f, 3.0f); break;
         case 27: g_cplAxes = 1 - g_cplAxes; break;
-        case 41: g_posLock = (int)clampf((float)(g_posLock + 5 * d), 0.0f, 100.0f); break;
         case 80: g_rotLock = !g_rotLock; break;
         case 45: case 46: case 47: case 48: case 65: case 69: case 108: case 138: case 139: case 140: case 141: case 142: if (d < 0) bindReset(btnRowBind(i)); break;
         case 49: case 50: case 51: case 52: case 66: case 109: { float &h = g_bind[holdRowBind(i)].hold; h = clampf(std::round((h + 0.5f * d) * 2.0f) / 2.0f, 0.0f, 10.0f); break; }
@@ -4052,9 +4033,7 @@ static void panelAdjust(int i, int d) {
         case 166: g_fovPctH = (int)clampf((float)(g_fovPctH + 5 * d), 50.0f, 100.0f); vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f); break;
         case 167: g_fovPctV = (int)clampf((float)(g_fovPctV + 5 * d), 50.0f, 100.0f); vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f); break;
         case 62: g_matchFov = !g_matchFov; break;
-        case 156: g_camHook = !g_camHook; break;
         case 160: g_hudOwn = !g_hudOwn; break;
-        case 161: g_mirHead = !g_mirHead; break;
         case 157: g_hmdRes = !g_hmdRes; applyRenderScale(); break;
         case 70: g_vigMode = (g_vigMode + 3 + d) % 3; break;
         case 79: g_msSmoothMs = (int)clampf((float)(g_msSmoothMs + 5 * d), 0.0f, 100.0f); break;
@@ -4087,7 +4066,6 @@ static void panelAction(int i) {
         g_rebind = true;
         for (int k = 1; k < 255; k++) g_rbHeld[k] = (GetAsyncKeyState(k) & 0x8000) != 0;
     } else if (i == 11) g_recenter = true;
-    else if (i == 13) g_dualSetting = !g_dualSetting;
     else if (i == 120) musicCmd(3);
     else if (i == 121) musicCmd(0);
     else if (i == 122) musicCmd(1);
@@ -4131,9 +4109,7 @@ static void panelAction(int i) {
     else if (i == 54) g_fovMode = (g_fovMode + 1) % 3;
     else if (i == 63) g_fovDebug = 1 - g_fovDebug;
     else if (i == 62) g_matchFov = !g_matchFov;
-    else if (i == 156) g_camHook = !g_camHook;
     else if (i == 160) g_hudOwn = !g_hudOwn;
-    else if (i == 161) g_mirHead = !g_mirHead;
     else if (i == 162) g_hideDriver = !g_hideDriver;
     else if (i == 157) { g_hmdRes = !g_hmdRes; applyRenderScale(); }
     else if (i == 26) { g_loadScr = !g_loadScr; vrxr::setLoadingEnabled(g_loadScr || g_flat); }
@@ -5812,7 +5788,7 @@ static void simUpdate() {
     static SimShared lastSh;
     static bool haveLast = false;
     if (!g_inVeh) haveLast = false;
-    const int mode = (g_inVeh && g_posLock > 0) ? (g_simVehOk ? 1 : ((g_tpTrack && g_cplMode == 0 && g_tpRun > 0) ? 3 : 2)) : 0;  // 0 camera based, 1 cab part, 2 held, 3 third person (orbit pivot)
+    const int mode = g_inVeh ? (g_simVehOk ? 1 : ((g_tpTrack && g_cplMode == 0 && g_tpRun > 0) ? 3 : 2)) : 0;  // 0 camera based, 1 cab part, 2 held, 3 third person (orbit pivot)
     static int lastMode = -1;
     const bool newMode = (mode != lastMode);
     if (newMode) {
@@ -7036,7 +7012,7 @@ static void musHeadCard(float X[3], float Rx[9]) {
 static void musicPlaceStart() {
     if (!g_xrOk || g_flat) return;
     const int slot = 0;
-    if (!musCabOk() || musViewEye() < 0) { logf("music: place in cab: not in a vehicle cab (or the cab is not tracked: cockpit view and position lock on)"); g_panelDirty = true; return; }
+    if (!musCabOk() || musViewEye() < 0) { logf("music: place in cab: not in a vehicle cab (or the cab is not tracked: cockpit view)"); g_panelDirty = true; return; }
     musicEnsure();
     g_musPlaceSlot = slot;
     g_musPlaceUntil = GetTickCount64() + 3000;
@@ -9740,7 +9716,6 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
         g_stereo = false;
         g_fpOn = false;
         g_mouseBlock = false;  // the saved cockpit_mouse_lock stays as it is for the VR edition
-        if (g_posLock <= 0) g_posLock = 100;  // the cab part tracking feeds the SimHub output
         for (int i = 0; i < 2; i++) {  // a still "headset" at the game camera: the shared VR code then reads the game as it is
             XrEyeData &x = g_xe[i];
             memset(&x, 0, sizeof x);

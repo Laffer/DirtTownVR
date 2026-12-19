@@ -86,7 +86,7 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 - **Match headset projection** (View tab, off by default): renders each eye with the headset's own asymmetric view frustum and submits exactly that field of view, instead of a symmetric one. Try it if the picture looks doubled (as if the IPD were too large) when the SteamVR dashboard is closed but fine when it is open.
 - **Resolution from** (View tab, default Headset): each eye is rendered at the size the headset's runtime asks for, so SteamVR's resolution setting works (change it before starting the game). Monitor = the game window's size, as before v1.0.19; on an ultrawide monitor that gives a blurry, jagged picture.
 - **Render scale** (50-150 %, step 5): a percentage of that size; Headset and Monitor each keep their own. Press 5 on the row to apply.
-- **Cab mirrors follow your head** (1st pers. tab, default on): leaning changes what you see in them. Both eyes share one mirror picture.
+- **Cab mirrors follow your head** (default on, ini `mirrors_follow_head`): leaning changes what you see in them. Both eyes share one mirror picture.
 - **Mirror** on the desktop window: off, current eye, or side by side. One steady loading screen in the headset while the game loads (the game's own loading screen is held back).
 - Auto-recenter countdown at the start (can be switched off).
 
@@ -100,13 +100,13 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 - **Cockpit seat** (1st pers. tab, 1 cm steps, up to 50 cm each way): moves your eye forward or back along the cab, only in the cockpit view. One row for all vehicles, and one for the vehicle you are in (truck, loaders, hauler, dozer, excavator) that is added to it.
 - **Cockpit eye height** (1st pers. tab, 1 cm steps, up to 50 cm each way): the same for up and down, also with one row for all vehicles and one for the vehicle you are in.
 - **Hide your character in vehicles** (1st pers. tab, default off): the driver is not drawn in the cab, from outside, in the mirrors or in shadows.
-- **Cab position lock** (default 100 %): the camera is locked to the cab, so the world does not sway when you move your head or the vehicle bounces.
+- **Cab position lock** (always on): the camera is locked to the cab, so the world does not sway when you move your head or the vehicle bounces.
 - **Seat held still** (on by default, ini `seat_still`): the game's driver seats ride on a spring and the cockpit camera rode with them. The mod sets every vehicle's seat travel to zero as the game loads it, so the seat does not bounce the view. The log says `game data:` when it works. By Patrick Veilleux.
 - **Cab rotation lock** (default on): in the cockpit the view rotation is taken from the cab itself, not from the game camera, so the cab stays fixed around you and head coupling errors cannot turn the world.
-- **Body sway and bounce in the cab** (1st pers. tab, 0-200 %, off by default): your body moves a little on the seat: forward when you brake, back when you accelerate, outwards in turns, up and down over bumps (up to about 10 cm at 100 %). Needs the cab position lock.
-- **Stay level on slopes** (1st pers. tab, 0-100 %, off by default): the cab tilts around you while your view stays level with the horizon. 100 % follows none of the cab's tilt, 50 % half of it. It fades out when the vehicle tips over. Needs both cab locks.
+- **Body sway and bounce in the cab** (1st pers. tab, 0-200 %, off by default): your body moves a little on the seat: forward when you brake, back when you accelerate, outwards in turns, up and down over bumps (up to about 10 cm at 100 %).
+- **Stay level on slopes** (1st pers. tab, 0-100 %, off by default): the cab tilts around you while your view stays level with the horizon. 100 % follows none of the cab's tilt, 50 % half of it. It fades out when the vehicle tips over. Needs the cab rotation lock.
 - **Head-coupled camera** (used when the camera hook is off or cannot find the renderer): the mod feeds small mouse movements to the game so the game's own camera follows your head. This keeps the game's culling (what it draws) matching where you look, so objects do not pop out. It calibrates the mouse sensitivity the first time (about a second of wobble, keep the mouse still). Default: horizontal only.
-- **Camera Hook (Patrix)** (View tab, on by default): instead of mouse movements, the mod gives the game's renderer a camera that points where you look and covers both eyes, so there is no calibration and no lag. The game's own direction then follows only the mouse and stick, so walking direction and tools may no longer follow your head. The log says `gamecam: camera hook on` when it works; if the renderer is not found, the head-coupled camera stays in use. By Patrick Veilleux ([fork](https://github.com/patrix87/DirtTownVR)).
+- **Camera Hook (Patrix)** (on by default, ini `camera_hook`): instead of mouse movements, the mod gives the game's renderer a camera that points where you look and covers both eyes, so there is no calibration and no lag. The game's own direction then follows only the mouse and stick, so walking direction and tools may no longer follow your head. The log says `gamecam: camera hook on` when it works; if the renderer is not found, the head-coupled camera stays in use. By Patrick Veilleux ([fork](https://github.com/patrix87/DirtTownVR)).
 - The game's camera field of view also matters for culling. Set the game's own FOV slider as wide as it goes (the game maximum is 110).
 
 ### Mouse block while driving
@@ -183,8 +183,8 @@ output and the force feedback (wheel and FFB joystick).
 
 | Tab | Contents |
 |---|---|
-| View | pitch offset, world scale, both eyes every frame, camera hook, desktop mirror, loading screen, resolution from, game HUD shape, render scale, headset projection, field of view horizontal / vertical, play flat on the monitor |
-| 1st person | first person on foot, eye height / forward / pitch, cockpit seat forward / back and cockpit eye height (all vehicles / this vehicle), hide your character in vehicles, mirrors follow your head, cockpit position and rotation lock, body sway in the cab, stay level on slopes, cockpit mouse lock, face cab forward on entering |
+| View | pitch offset, world scale, desktop mirror, loading screen, resolution from, game HUD shape, render scale, headset projection, field of view horizontal / vertical, play flat on the monitor |
+| 1st person | first person on foot, eye height / forward / pitch, cockpit seat forward / back and cockpit eye height (all vehicles / this vehicle), hide your character in vehicles, cockpit rotation lock, body sway in the cab, stay level on slopes, cockpit mouse lock, face cab forward on entering |
 | Comfort | head-coupled camera, axes, recalibrate mouse sensitivity (these three only show when the camera hook is off or not found), comfort vignette, steady game clock, performance overlay |
 | UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing, spray can aim marker, hide the game's crosshair with the marker |
 | SimHub | motion output on/off, UDP port, motion smoothing, view switch smoothing, vehicle for SimHub profile, live values and status |
@@ -225,7 +225,6 @@ tabs out of the VR menu from the next game start (the monitor menu in flat mode 
 | `cockpit_forward_truck_m`, `_loaders_m`, `_hauler_m`, `_dozer_m`, `_excavator_m` | 0 | the same per vehicle, added to `cockpit_forward_m` |
 | `height_offset_m` | 0 | cockpit view: eye higher (+) or lower (-), metres |
 | `cockpit_height_truck_m`, `_loaders_m`, `_hauler_m`, `_dozer_m`, `_excavator_m` | 0 | the same per vehicle, added to `height_offset_m` |
-| `cab_pos_pct` | 100 | cockpit position lock |
 | `cab_rot_lock` | 1 | cockpit rotation lock (view rotation from the cab) |
 | `cab_sway_pct` | 0 | body sway and bounce in the cab, 0-200 % |
 | `cab_horizon_pct` | 0 | how much of the cab's tilt the view does not follow (stay level on slopes), 0-100 % |
@@ -249,6 +248,8 @@ tabs out of the VR menu from the next game start (the monitor menu in flat mode 
 | `simhub_tilt_max_deg` | 60 | pitch / roll are soft-limited to this many degrees |
 | `diag_joy` | 0 | log joystick axis moves (`joyaxis` lines; only with `diagnostics=1`) |
 | `hud_own_shape` | 1 | the game's HUD keeps the monitor's shape and size; 0 = same as the 3D view |
+| `dual_eye` | 1 | 1 = both eyes every frame, 0 = one eye per frame in turn (faster, less smooth) |
+| `roll_offset_deg` | 0 | horizon roll: turns the view about its forward axis, -15 to 15 degrees |
 | `mirrors_follow_head` | 1 | cab mirrors are reflected from your head position |
 | `hide_driver` | 0 | 1 = your character is not drawn in vehicles |
 | `vignette_mode`, `vignette_pct`, `vignette_turn_deg` | 0, 50, 8 | comfort vignette: 0 off, 1 dynamic (follows how fast the game camera turns), 2 always; strength 10..300 (100 = the old maximum); dynamic mode starts at this camera turning rate (deg/s, 0..360) and is full 52 deg/s above it; hidden while the VR menu is open |
@@ -271,7 +272,7 @@ To reset everything, delete `vrprobe.ini`.
 ## 9. Known limits and tips
 
 - **Culling:** the game decides what to draw with its own camera. The camera hook (or the head-coupled camera) and a wide game FOV (up to 110) keep that closest to what you see.
-- **GPU load:** both eyes are rendered every frame. If the frame rate is low, lower the game's resolution or the render scale, or switch "Both eyes every frame" off (alternate-eye mode).
+- **GPU load:** both eyes are rendered every frame. If the frame rate is low, lower the game's resolution or the render scale, or set `dual_eye=0` in `vrprobe.ini` (alternate-eye mode).
 - **Third person:** works for viewing, but SimHub motion is held there. Head coupling and the cab lock apply in the cockpit and on foot.
 - **Game updates** can change the engine's data layout and break the mod. The log (`vrprobe.log`) says what it found and what it did.
 - **F10** (rebindable) switches between VR and flat play on the monitor (see "Flat mode" below).
@@ -285,7 +286,7 @@ To reset everything, delete `vrprobe.ini`.
 | Buttons do not register | The log lists `joysticks found`: is your device there? Press 5 on the binding row and then the button. |
 | Mouse does not move the view | "Mouse block while driving" on? Press F1 again. It only blocks in the cockpit view. |
 | SimHub shows no game or data | Output on in the SimHub tab? `simhub` folder next to `vrprobe.dll`, SimHub restarted, UDP port 30777 free. |
-| Objects pop out when turning your head | Look for `gamecam: camera hook on` in `vrprobe.log` (View tab, Camera Hook (Patrix)). Without it: head-coupled camera on, game FOV slider high, recalibrate the mouse sensitivity (Comfort tab). |
+| Objects pop out when turning your head | Look for `gamecam: camera hook on` in `vrprobe.log` (ini `camera_hook=1`). Without it: head-coupled camera on, game FOV slider high, recalibrate the mouse sensitivity (Comfort tab). |
 | My saves are gone after installing the mod | They are not deleted. Versions before v0.9.90 put a `steam_appid.txt` in the game folder, and with it the game keeps its saves in `<game folder>\out\home\<Steam id>\saves` instead of `%APPDATA%\Dirt Town\<Steam id>\saves`. Update to v0.9.90 or later and press INSTALL AND UPDATE (it removes the file), or delete `steam_appid.txt` and `vrprobe_appid.created` from the game folder yourself. Saves made while the file was there stay in the `out\home` folder; copy them across by hand if you want them (back up the normal saves folder first). |
 | Wrong vehicle in SimHub | Choose the vehicle by hand in the SimHub tab. Send `vrprobe.log` if detection fails. |
 

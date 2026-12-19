@@ -1562,3 +1562,12 @@ Performance work from a user's report (fast turns while digging miss frames; tha
   - **Stay level on slopes** (0-100 %): the cab tilts around you while your view stays level with the horizon. It fades out when the
     vehicle tips over. ini `cab_horizon_pct`.
   - Both work on top of the cockpit position and rotation locks, which stay on. Log: "cab camera: ...".
+
+## v1.1.4
+- Shorter VR menu. These moved out of it and are now set only in `vrprobe.ini` (with the game closed); their values are kept:
+  - Camera Hook (Patrix): `camera_hook`
+  - Both eyes every frame: `dual_eye`
+  - Horizon roll: `roll_offset_deg`
+  - Mirrors follow your head: `mirrors_follow_head`
+- Removed the old "Cockpit position lock (sway)" option: it no longer made a visible difference. The lock is now always fully on,
+  because the cab tracking, the rotation lock, body sway and the SimHub output build on it; `cab_pos_pct` in the ini is ignored.
