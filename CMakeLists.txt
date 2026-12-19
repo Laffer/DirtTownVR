@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.20)
 project(dirttown_vr CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
+if(MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
+endif()
 
 include(FetchContent)
 
@@ -170,6 +173,11 @@ add_custom_command(TARGET vrprobe POST_BUILD
 # SimHub definition + icon, next to vrprobe.dll (the shim registers simhub/Dirt Town.simdef with SimHub at game start)
 add_custom_command(TARGET vrprobe POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/simhub" "$<TARGET_FILE_DIR:vrprobe>/simhub")
+# External language files (lang/*.ini), next to vrprobe.dll (and copied to the game folder by the launcher)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lang")
+  add_custom_command(TARGET vrprobe POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/lang" "$<TARGET_FILE_DIR:vrprobe>/lang")
+endif()
 
 # v1.1.1: release signing tool (not shipped): dtsign genkey / sign / verify, see tools/dtsign.cpp and src/relsig.h
 add_executable(dtsign EXCLUDE_FROM_ALL tools/dtsign.cpp)
