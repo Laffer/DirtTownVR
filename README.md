@@ -1,7 +1,7 @@
 # Dirt Town VR
 
 
-> **AI-generated fork notice:** this fork (multi-language support) adds an external translation system (`src/i18n.h`, `lang/*.ini`) and the French translation. **The code changes and the translations in this fork were generated with AI assistance (Google Antigravity) and are not reviewed by the original author.** Original mod by [Laffer](https://github.com/Laffer/DirtTownVR). Translations may contain mistakes: feel free to correct them.
+> **AI-generated fork notice:** this fork (multi-language support) adds an external translation system (`src/i18n.h`, `lang/*.ini`) and AI-generated translations for **French (`fr.ini`), German (`de.ini`), Spanish (`es.ini`), and Italian (`it.ini`)**. **The code changes and the translations in this fork were generated with AI assistance (Google Antigravity) and are not reviewed by the original author.** Original mod by [Laffer](https://github.com/Laffer/DirtTownVR). Translations may contain mistakes: feel free to correct them.
 >
 > **Languages:** the launcher has a **LANG** button (top left) that cycles through every `lang/<code>.ini` file found next to the launcher; the choice is saved as `language=<code>` in `vrprobe.ini` and applies to the launcher *and* the in-game VR menu / overlays. To add a language, copy `lang/en.ini` to `lang/<code>.ini` (e.g. `it.ini`), set `lang_name` and translate the values (UTF-8, no recompilation needed). Missing keys fall back to English.
 A VR mod for **Dirt Town (Early Access)** (`dirttown.exe`, SDL3 / Direct3D 12). It gives you real stereo 3D, head tracking, a floating menu/HUD panel and motion-rig output (SimHub) through **OpenXR / SteamVR**. Made by Laffer.
