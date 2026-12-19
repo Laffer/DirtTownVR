@@ -112,4 +112,24 @@ inline float levelRotation(const float (&up)[3], float amount, float (&out)[9]) 
     return ang;
 }
 
+// cam: the game camera in the cab part's frame (row-major, columns right, up, back). out: the same heading, but upright in the cab:
+// its up is the part's axis closest to the camera's up (the parts are boxes lined up with the vehicle). Returns how far the camera
+// looks down against the cab, radians. Judged by the camera, not by the world, so it also holds for a vehicle on a steep slope.
+inline float uprightFrame(const float (&cam)[9], float (&out)[9]) {
+    for (int i = 0; i < 9; i++) out[i] = cam[i];
+    int k = 0;
+    for (int i = 1; i < 3; i++) if (std::fabs(cam[i * 3 + 1]) > std::fabs(cam[k * 3 + 1])) k = i;
+    float up[3] = {0.0f, 0.0f, 0.0f};
+    up[k] = cam[k * 3 + 1] > 0.0f ? 1.0f : -1.0f;
+    const float d = cam[k * 3 + 2] * up[k];  // the camera's back axis along up: above 0 when it looks down
+    float z[3] = {cam[2], cam[5], cam[8]};
+    z[k] = 0.0f;
+    const float l = std::sqrt(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]);
+    if (l < 0.2f) return 0.0f;
+    for (float &v : z) v /= l;
+    const float x[3] = {up[1] * z[2] - up[2] * z[1], up[2] * z[0] - up[0] * z[2], up[0] * z[1] - up[1] * z[0]};
+    for (int i = 0; i < 3; i++) { out[i * 3] = x[i]; out[i * 3 + 1] = up[i]; out[i * 3 + 2] = z[i]; }
+    return std::asin(std::clamp(d, -1.0f, 1.0f));
+}
+
 }  // namespace cabmotion

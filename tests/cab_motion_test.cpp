@@ -103,3 +103,32 @@ TEST(cab_level_rotation_levels_the_view_by_the_chosen_amount) {
     CHECK(std::fabs(cabmotion::levelRotation(side, 1.0f, L)) < 1e-4f);
     CHECK(std::fabs(cabmotion::levelRotation(roof, 1.0f, L)) < 1e-4f);
 }
+
+TEST(cab_upright_frame_leaves_the_camera_tilt_out) {
+    const float deg = 3.14159265f / 180.0f;
+    for (const float down : {9.0f, 0.0f, -12.0f, 25.0f}) {
+        for (const float heading : {0.0f, 30.0f, 170.0f}) {
+            const float c = std::cos(down * deg), s = std::sin(down * deg), ch = std::cos(heading * deg), sh = std::sin(heading * deg);
+            // heading about y, then looking down by `down`: columns right, up, back
+            const float y[9] = {ch, -sh * -s, sh * c, 0, c, s, -sh, -ch * s, ch * c};
+            // the same camera in a part whose up is its z axis (x, y, z) -> (x, -z, y), and in one that hangs upside down
+            const float z[9] = {y[0], y[1], y[2], -y[6], -y[7], -y[8], y[3], y[4], y[5]};
+            const float u[9] = {y[0], y[1], y[2], -y[3], -y[4], -y[5], -y[6], -y[7], -y[8]};
+            const float *cams[3] = {y, z, u};
+            const int axis[3] = {1, 2, 1};
+            const float sign[3] = {1, 1, -1};
+            for (int n = 0; n < 3; n++) {
+                float cam[9], out[9];
+                for (int i = 0; i < 9; i++) cam[i] = cams[n][i];
+                CHECK(std::fabs(cabmotion::uprightFrame(cam, out) / deg - down) < 0.01f);
+                CHECK(std::fabs(out[axis[n] * 3 + 1] - sign[n]) < 1e-5f);
+                CHECK(std::fabs(out[axis[n] * 3 + 2]) < 1e-5f);  // forward is level in the cab
+                float right = 0, det = 0;
+                for (int i = 0; i < 3; i++) right += out[i * 3] * cam[i * 3];
+                CHECK(std::fabs(right - 1.0f) < 1e-4f);  // same heading
+                det = out[0] * (out[4] * out[8] - out[5] * out[7]) - out[1] * (out[3] * out[8] - out[5] * out[6]) + out[2] * (out[3] * out[7] - out[4] * out[6]);
+                CHECK(std::fabs(det - 1.0f) < 1e-4f);
+            }
+        }
+    }
+}

@@ -1571,3 +1571,8 @@ Performance work from a user's report (fast turns while digging miss frames; tha
   - Mirrors follow your head: `mirrors_follow_head`
 - Removed the old "Cockpit position lock (sway)" option: it no longer made a visible difference. The lock is now always fully on,
   because the cab tracking, the rotation lock, body sway and the SimHub output build on it; `cab_pos_pct` in the ini is ignored.
+
+## v1.1.5
+- Fixed the pitch sent to SimHub in the cockpit view: it held the downward tilt of the game's cockpit camera (9 degrees in the
+  hauler), so a motion rig leaned forward all the time. Pitch and roll now come from the cab itself. The same pitch feeds the slope
+  pull of the force feedback. If you evened this out in SimHub, take that offset out again. Log: "simhub: vehicle frame from the cab".

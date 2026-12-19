@@ -78,7 +78,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.4"
+#define VR_VERSION "v1.1.5"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -1919,7 +1919,10 @@ static void labFrame() {
         const float o[3] = {-(Rrt[0] * te[0] + Rrt[1] * te[1] + Rrt[2] * te[2]), -(Rrt[3] * te[0] + Rrt[4] * te[1] + Rrt[5] * te[2]),
                             -(Rrt[6] * te[0] + Rrt[7] * te[1] + Rrt[8] * te[2])};
         if (!g_lockInit) {
-            memcpy(g_simC, Roff, sizeof Roff);  // calibration for the SimHub output: the camera frame at lock-in is taken as the vehicle frame
+            // calibration for the SimHub output: forward is where the camera looks at lock-in, up is the cab's own up axis. v1.1.5: the
+            // whole camera frame was taken before, and the game's cockpit camera looks down (9 deg in the hauler): a constant pitch
+            const float down = cabmotion::uprightFrame(Roff, g_simC);
+            logf("simhub: vehicle frame from the cab (game camera looks %.1f deg down in it, left out of the pitch)", down * 57.2958f);
             memcpy(g_lockQoff, q, sizeof q);
             memcpy(g_lockO, o, sizeof o);
             g_lockInit = true;
