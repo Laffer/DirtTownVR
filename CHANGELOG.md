@@ -1554,3 +1554,11 @@ Performance work from a user's report (fast turns while digging miss frames; tha
   - The texts are plain files in the `lang` folder: new languages can be added without a new build, and missing texts stay English.
   - Changes made while merging: a translated text with a wrong %s / %d is replaced by the English one instead of crashing the game,
     and values such as "Non reconnu", "No reconocido" or "Ausgewogen" are no longer drawn as an unticked checkbox in the VR menu.
+
+## v1.1.3
+- Two new settings for the cockpit view (1st pers. tab), both off by default, so nothing changes until you raise them:
+  - **Body sway and bounce in the cab** (0-200 %): the view is no longer fixed rigidly to the cab; your body moves forward when you
+    brake, back when you accelerate, outwards in turns, and up and down over bumps. ini `cab_sway_pct`.
+  - **Stay level on slopes** (0-100 %): the cab tilts around you while your view stays level with the horizon. It fades out when the
+    vehicle tips over. ini `cab_horizon_pct`.
+  - Both work on top of the cockpit position and rotation locks, which stay on. Log: "cab camera: ...".

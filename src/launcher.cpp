@@ -20,7 +20,7 @@
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v1.1.2"
+#define LAUNCHER_VERSION L"v1.1.3"
 // v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same mod files,
 // started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback and the effects
 // (the game reloads vrprobe.ini while it runs).

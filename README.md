@@ -103,6 +103,8 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 - **Cab position lock** (default 100 %): the camera is locked to the cab, so the world does not sway when you move your head or the vehicle bounces.
 - **Seat held still** (on by default, ini `seat_still`): the game's driver seats ride on a spring and the cockpit camera rode with them. The mod sets every vehicle's seat travel to zero as the game loads it, so the seat does not bounce the view. The log says `game data:` when it works. By Patrick Veilleux.
 - **Cab rotation lock** (default on): in the cockpit the view rotation is taken from the cab itself, not from the game camera, so the cab stays fixed around you and head coupling errors cannot turn the world.
+- **Body sway and bounce in the cab** (1st pers. tab, 0-200 %, off by default): your body moves a little on the seat: forward when you brake, back when you accelerate, outwards in turns, up and down over bumps (up to about 10 cm at 100 %). Needs the cab position lock.
+- **Stay level on slopes** (1st pers. tab, 0-100 %, off by default): the cab tilts around you while your view stays level with the horizon. 100 % follows none of the cab's tilt, 50 % half of it. It fades out when the vehicle tips over. Needs both cab locks.
 - **Head-coupled camera** (used when the camera hook is off or cannot find the renderer): the mod feeds small mouse movements to the game so the game's own camera follows your head. This keeps the game's culling (what it draws) matching where you look, so objects do not pop out. It calibrates the mouse sensitivity the first time (about a second of wobble, keep the mouse still). Default: horizontal only.
 - **Camera Hook (Patrix)** (View tab, on by default): instead of mouse movements, the mod gives the game's renderer a camera that points where you look and covers both eyes, so there is no calibration and no lag. The game's own direction then follows only the mouse and stick, so walking direction and tools may no longer follow your head. The log says `gamecam: camera hook on` when it works; if the renderer is not found, the head-coupled camera stays in use. By Patrick Veilleux ([fork](https://github.com/patrix87/DirtTownVR)).
 - The game's camera field of view also matters for culling. Set the game's own FOV slider as wide as it goes (the game maximum is 110).
@@ -182,7 +184,7 @@ output and the force feedback (wheel and FFB joystick).
 | Tab | Contents |
 |---|---|
 | View | pitch offset, world scale, both eyes every frame, camera hook, desktop mirror, loading screen, resolution from, game HUD shape, render scale, headset projection, field of view horizontal / vertical, play flat on the monitor |
-| 1st person | first person on foot, eye height / forward / pitch, cockpit seat forward / back and cockpit eye height (all vehicles / this vehicle), hide your character in vehicles, mirrors follow your head, cockpit position and rotation lock, cockpit mouse lock, face cab forward on entering |
+| 1st person | first person on foot, eye height / forward / pitch, cockpit seat forward / back and cockpit eye height (all vehicles / this vehicle), hide your character in vehicles, mirrors follow your head, cockpit position and rotation lock, body sway in the cab, stay level on slopes, cockpit mouse lock, face cab forward on entering |
 | Comfort | head-coupled camera, axes, recalibrate mouse sensitivity (these three only show when the camera hook is off or not found), comfort vignette, steady game clock, performance overlay |
 | UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing, spray can aim marker, hide the game's crosshair with the marker |
 | SimHub | motion output on/off, UDP port, motion smoothing, view switch smoothing, vehicle for SimHub profile, live values and status |
@@ -225,6 +227,8 @@ tabs out of the VR menu from the next game start (the monitor menu in flat mode 
 | `cockpit_height_truck_m`, `_loaders_m`, `_hauler_m`, `_dozer_m`, `_excavator_m` | 0 | the same per vehicle, added to `height_offset_m` |
 | `cab_pos_pct` | 100 | cockpit position lock |
 | `cab_rot_lock` | 1 | cockpit rotation lock (view rotation from the cab) |
+| `cab_sway_pct` | 0 | body sway and bounce in the cab, 0-200 % |
+| `cab_horizon_pct` | 0 | how much of the cab's tilt the view does not follow (stay level on slopes), 0-100 % |
 | `couple_head` | 1 | head-coupled camera |
 | `camera_hook` | 1 | 1 = camera hook, replaces the head-coupled camera's mouse movements |
 | `seat_still` | 1 | 1 = driver seats do not bounce the cockpit view (applies at the next game start) |

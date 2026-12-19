@@ -31,6 +31,7 @@
 #include <intrin.h>
 #include <smmintrin.h>
 #include "mirror_math.h"
+#include "cab_motion.h"
 #include "aim_math.h"
 #include "aim_depth_dxil.h"
 #include "core/SDL_core_unsupported.h"
@@ -77,7 +78,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.2"
+#define VR_VERSION "v1.1.3"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -361,6 +362,8 @@ static const double kPi = 3.14159265358979323846;
 // Settings (vrprobe.ini next to vrprobe.dll; edited by hand or through the in-VR panel)
 // ---------------------------------------------------------------------------
 static int g_keyRecenter = VK_F7, g_keyPanel = VK_F4;
+static int g_cabSway = 0;        // v1.1.3: body movement in the cab (braking, turns, bumps), percent, ini cab_sway_pct
+static int g_cabHorizon = 0;     // v1.1.3: how much of the cab's tilt the view does not follow, percent, ini cab_horizon_pct
 static bool g_cabLevel = true;   // v0.9.86: cockpit view base keeps only the heading of the game camera in the cab (no tilt)
 static float g_pitchOff = 0.0f;    // extra pitch in degrees (+ = look up)
 static unsigned g_cabRefGen = 0;  // v0.9.93: counts new cab reference parts (each has its own axes, so its own up axis)
@@ -1028,6 +1031,8 @@ static void saveRest() {
     iniPutF("fp_hide_radius_m", g_fpHideR);
     iniPutF("pitch_offset_deg", g_pitchOff);
     iniPutI("cab_level_view", g_cabLevel ? 1 : 0);
+    iniPutI("cab_sway_pct", g_cabSway);
+    iniPutI("cab_horizon_pct", g_cabHorizon);
     iniPutF("roll_offset_deg", g_rollOff);
     iniPutI("perf_overlay", g_perfHud ? 1 : 0);
     iniPutI("game_clock_steady", g_gameClock ? 1 : 0);
@@ -1201,6 +1206,8 @@ static void loadSettings() {
     g_fpHideR = clampf(iniF("fp_hide_radius_m", 0.5f), 0.1f, 3.0f);
     g_pitchOff = clampf(iniF("pitch_offset_deg", 0.0f), -60.0f, 60.0f);
     g_cabLevel = iniF("cab_level_view", 1.0f) != 0.0f;
+    g_cabSway = (int)clampf(iniF("cab_sway_pct", 0.0f), 0.0f, 200.0f);
+    g_cabHorizon = (int)clampf(iniF("cab_horizon_pct", 0.0f), 0.0f, 100.0f);
     g_rollOff = clampf(iniF("roll_offset_deg", 0.0f), -15.0f, 15.0f);
     g_perfHud = iniF("perf_overlay", 0.0f) != 0.0f;
     g_gameClock = iniF("game_clock_steady", 1.0f) != 0.0f;
@@ -2207,6 +2214,51 @@ static int cameraMode(const float *f) {
     if (n++ < 20) logf("cab lock: the game took the chase camera's near plane in the cab (frame %llu); cockpit mode kept", (unsigned long long)g_frame);
     return 2;
 }
+static double qpcSeconds();
+// v1.1.3: "Stay level on slopes": turns the cockpit view (rows right, up, back) from the cab's up towards the world's. The eye spot
+// stays where it is in the cab. While the cab lock is lost for a moment the last turn is kept.
+static void cabHorizon(float (&Vg)[3][3], int eye) {
+    static float L[9], gain = 0.0f;
+    static unsigned long long lastF = 0, gainF = 0;
+    static bool have = false;
+    if (eye == 0 && gainF != g_frame) {  // eased in when the cab view starts and when the setting changes
+        if (g_frame > gainF + 60) { gain = 0.0f; have = false; }
+        gainF = g_frame;
+        const float want = (float)g_cabHorizon * 0.01f;
+        gain += clampf(want - gain, -0.02f, 0.02f);
+    }
+    if (g_rotLockOn) {
+        if (eye == 0) {
+            const float up[3] = {Vg[1][0], Vg[1][1], Vg[1][2]};
+            const float a = cabmotion::levelRotation(up, gain, L);
+            have = gain > 0.0f;
+            lastF = g_frame;
+            static unsigned long long logF = 0;
+            if (have && g_frame - logF > 1800) { logF = g_frame; logf("cab camera: view levelled by %.1f deg (%.0f %%)", a * 57.2958f, gain * 100.0f); }
+        }
+    } else if (g_frame - lastF > 60) have = false;
+    if (!have) return;
+    for (int i = 0; i < 3; i++) {
+        const float v[3] = {Vg[i][0], Vg[i][1], Vg[i][2]};
+        for (int r = 0; r < 3; r++) Vg[i][r] = L[r * 3] * v[0] + L[r * 3 + 1] * v[1] + L[r * 3 + 2] * v[2];
+    }
+}
+
+// v1.1.3: "Body sway and bounce": eye offset in the world. spot = the locked eye spot (null while the cab is not locked).
+static void cabSway(const double *spot, int eye, float (&out)[3]) {
+    static cabmotion::BodySway body;
+    static float o[3] = {0, 0, 0}, most = 0.0f;
+    static unsigned long long fr = ~0ull, logF = 0;
+    if (eye == 0 && fr != g_frame) {
+        fr = g_frame;
+        body.update(spot, g_tickNow, qpcSeconds());
+        body.offset((float)g_cabSway * 0.01f, o);
+        most = std::fmax(most, std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]));
+        if (g_cabSway > 0 && g_frame - logF > 1800) { logF = g_frame; logf("cab camera: body sway up to %.1f cm (%d %%)", most * 100.0f, g_cabSway); most = 0.0f; }
+    }
+    for (int i = 0; i < 3; i++) out[i] = o[i];
+}
+
 static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
     if (!isCameraBlock(f)) return false;
     if (eye == 0) followGameCamera(f);
@@ -2564,9 +2616,13 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
     if (g_inVeh && g_cplMode == 2 && !g_fpValid) {
         float fwd, up;
         seatOffset(fwd, up);
-        ev[2] -= fwd;
-        ev[1] += up;
+        float seatW[3];  // in the world, along the cab
+        for (int j = 0; j < 3; j++) seatW[j] = Vg[1][j] * up - Vg[2][j] * fwd;
+        cabHorizon(Vg, eye);
+        for (int i = 0; i < 3; i++) ev[i] += Vg[i][0] * seatW[0] + Vg[i][1] * seatW[1] + Vg[i][2] * seatW[2];
     }  // along the cab (with the rotation lock), not along the head; -z is forward
+    double swaySpot[3];
+    bool swayKnown = false;
     if (g_posLock > 0 && g_inVeh && g_lockUse) {  // cockpit position lock: hold the eye at the camera's slow-average spot in the cab (removes shake and sway)
         const float lam = (float)g_posLock * 0.01f;
         for (int j = 0; j < 3; j++) dp[j] *= 1.0f - lam;  // the lock's spot already includes the swing-back
@@ -2601,7 +2657,14 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
             for (int j = 0; j < 3; j++) acc += Vg[i][j] * dW[j];
             ev[i] += lam * acc;
         }
+        for (int i = 0; i < 3; i++) swaySpot[i] = (double)f[64 + i] + dW[i];
+        swayKnown = true;
         if (eye == 0) { g_lockDbg[0] = g_camJump ? 2.0f : 1.0f; g_lockDbg[2] = lam * g_lockD[0]; g_lockDbg[3] = lam * g_lockD[1]; g_lockDbg[4] = lam * g_lockD[2]; }
+    }
+    if (g_cabSway > 0 && g_inVeh && g_cplMode == 2 && !g_fpValid) {
+        float o[3];
+        cabSway(swayKnown ? swaySpot : nullptr, eye, o);
+        for (int i = 0; i < 3; i++) ev[i] += Vg[i][0] * o[0] + Vg[i][1] * o[1] + Vg[i][2] * o[2];
     }
     {   // pitch offset: tilt the game camera about its own right axis by the pitch offset
         const float alpha = (g_pitchOff + (g_fpValid ? g_fpPitch : 0.0f)) * (float)(kPi / 180.0) + (g_fpValid ? g_fpOverS : 0.0f);
@@ -3554,7 +3617,7 @@ static int g_panelVis = 99;        // rows that fit on the current tab (set when
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 101, 4, 156, 13, 9, 26, 157, 160, 40, 62, 166, 167, 106, -1},  // pitch offset, horizon roll, world scale, both eyes, camera hook, mirror, loading screen, render scale, headset projection
-    {3, 14, 15, 16, 158, 159, 2, 163, 162, 161, 41, 80, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
+    {3, 14, 15, 16, 158, 159, 2, 163, 162, 161, 41, 80, 168, 169, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cockpit position lock, cab rotation lock, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, 164, 165, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
@@ -3767,6 +3830,16 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             snprintf(val, vs, "%s", g_camHook ? st[gamecam::status() & 3] : sOff);
             break;
         }
+        case 168:
+            snprintf(name, ns, "%s", tr("item.cab_sway", "Body sway and bounce in the cab"));
+            if (g_cabSway > 0 && g_posLock <= 0) snprintf(val, vs, "%d %% (%s)", g_cabSway, tr("val.needs_pos_lock", "needs position lock"));
+            else snprintf(val, vs, "%d %%", g_cabSway);
+            break;
+        case 169:
+            snprintf(name, ns, "%s", tr("item.cab_horizon", "Stay level on slopes"));
+            if (g_cabHorizon > 0 && (!g_rotLock || g_posLock <= 0)) snprintf(val, vs, "%d %% (%s)", g_cabHorizon, tr("val.needs_locks", "needs both locks"));
+            else snprintf(val, vs, "%d %%", g_cabHorizon);
+            break;
         case 166: snprintf(name, ns, "%s  [5 = apply size]", tr("item.fov_h", "Field of view: horizontal")); snprintf(val, vs, "%d %%%s", g_fovPctH, sizePending() ? " *" : ""); break;
         case 167: snprintf(name, ns, "%s  [5 = apply size]", tr("item.fov_v", "Field of view: vertical")); snprintf(val, vs, "%d %%%s", g_fovPctV, sizePending() ? " *" : ""); break;
         case 62: snprintf(name, ns, "%s  [5]", tr("item.match_fov", "Match headset projection")); snprintf(val, vs, "%s", g_matchFov ? sOn : tr("val.off_sym", "Off (symmetric)")); break;
@@ -3974,6 +4047,8 @@ static void panelAdjust(int i, int d) {
         case 130: g_musPopupS = (int)clampf((float)(g_musPopupS + d), 1.0f, 30.0f); break;
         case 131: g_musAutoplay = !g_musAutoplay; break;
         case 40: g_renderScale = (int)clampf((float)(g_renderScale + 5 * d), 50.0f, 150.0f); break;
+        case 168: g_cabSway = (int)clampf((float)(g_cabSway + 10 * d), 0.0f, 200.0f); break;
+        case 169: g_cabHorizon = (int)clampf((float)(g_cabHorizon + 10 * d), 0.0f, 100.0f); break;
         case 166: g_fovPctH = (int)clampf((float)(g_fovPctH + 5 * d), 50.0f, 100.0f); vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f); break;
         case 167: g_fovPctV = (int)clampf((float)(g_fovPctV + 5 * d), 50.0f, 100.0f); vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f); break;
         case 62: g_matchFov = !g_matchFov; break;
