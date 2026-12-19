@@ -38,6 +38,7 @@
 #include "dynapi/SDL_dynapi_unsupported.h"
 
 #include "vrxr.h"
+#include "i18n.h"
 #include "music.h"
 #include "gamecam/gamecam.h"
 #include "gamedata/gamedata.h"
@@ -667,6 +668,8 @@ static const char *kFxKey[FX_N] = {"ffb_fx_centring_pct", "ffb_fx_damper_pct", "
                                    "ffb_fx_tool_stiffness_pct", "ffb_fx_tool_grind_pct", "ffb_fx_tool_thud_pct", "ffb_fx_bucket_empty_pct"};
 static const char *kFxName[FX_N] = {"Centring spring", "Damper", "Slope pull", "Sideways / braking load", "Jolts (bumps, hits)", "Rumble (engine, road, tracks)",
                                     "Tool: stiffness in the soil", "Tool: grinding", "Tool: thud on contact", "Bucket emptying"};
+static const char *kFxI18n[FX_N] = {"fx.spring", "fx.damper", "fx.slope", "fx.load", "fx.jolt", "fx.rumble", "fx.tstiff", "fx.tgrind", "fx.tthud", "fx.dump"};
+static const char *trFxName(int i) { return i18n::tr(kFxI18n[i], kFxName[i]); }
 static volatile float g_toolSlots = 0.0f;          // tool contact: non-zero force entries in the game's tool force readback (0 = tool free)
 static volatile double g_toolT = 0.0;              // when it was last read
 static std::mutex g_ffbNameMx;
@@ -681,6 +684,8 @@ static float g_refWorld[3] = {0, 0, 0};            // world position of the trac
 static const int kVehN = 5;
 static const char *kVehId[kVehN] = {"truck", "loaders", "hauler", "dozer", "excavator"};
 static const char *kVehName[kVehN] = {"Truck", "Loaders", "Hauler", "Dozer", "Excavator"};
+static const char *kVehI18n[kVehN] = {"veh.truck", "veh.loaders", "veh.hauler", "veh.dozer", "veh.excavator"};
+static const char *trVehName(int i) { return (i >= 0 && i < kVehN) ? i18n::tr(kVehI18n[i], kVehName[i]) : ""; }
 static int g_vehSel = 0;                                     // 0 = auto (HUD panel), 1..4 = the vehicle chosen by hand
 static bool g_tpTrack = false;                               // SimHub motion in third person from the camera orbit pivot (experimental)
 static float g_liveSpeed = 0.0f, g_livePitch = 0.0f, g_liveRoll = 0.0f;   // what is being sent to SimHub (for the panel)
@@ -712,6 +717,9 @@ static const int kBindN = 12;
 static PadBind g_bind[kBindN];                               // 0 VR menu, 1 recenter, 2 first person, 3 mouse block, 4 motion output, 5 bucket dump (held, for the FFB), 6 VR / flat switch
 static const char *kBindName[kBindN] = {"VR menu", "Recenter", "First person", "Mouse block while driving", "Motion output on/off", "Bucket dump control", "VR / flat switch",
                                           "Music play / pause", "Music next", "Music previous", "Music source switch", "Music player show / hide"};  // v0.9.99: 7-11 music
+static const char *kBindI18n[kBindN] = {"bind.menu", "bind.recenter", "bind.fp", "bind.mouse_block", "bind.motion", "bind.dump", "bind.flat",
+                                        "bind.mus_play", "bind.mus_next", "bind.mus_prev", "bind.mus_source", "bind.mus_show"};
+static const char *trBindName(int a) { return (a >= 0 && a < kBindN) ? i18n::tr(kBindI18n[a], kBindName[a]) : ""; }
 static volatile bool g_dumpCtl = false;  // the bucket dump control is held / deflected (bind 5)
 static int g_keyMouseBlk = VK_F1;
 static int g_keyFlat = VK_F10;                                    // v0.9.98: VR / flat switch key (rebindable; was fixed F10)
@@ -722,6 +730,8 @@ static int g_keyMus[5] = {VK_MEDIA_PLAY_PAUSE, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PRE
 static bool g_keyMusState[5];
 static const char *kMusKeyIni[5] = {"music_play_key", "music_next_key", "music_prev_key", "music_source_key", "music_show_key"};
 static const char *kMusKeyName[5] = {"Music play / pause", "Music next", "Music previous", "Music source switch", "Music player show / hide"};
+static const char *kMusKeyI18n[5] = {"bind.mus_play", "bind.mus_next", "bind.mus_prev", "bind.mus_source", "bind.mus_show"};
+static const char *trMusKeyName(int m) { return (m >= 0 && m < 5) ? i18n::tr(kMusKeyI18n[m], kMusKeyName[m]) : ""; }
 static int g_musSource = 0, g_musVol = 60, g_musPopupS = 5, g_musLastFile = -1, g_musLastStation = 0;
 static bool g_musShuffle = false, g_musPopup = true, g_musAutoplay = false;
 static std::wstring g_musFolder;           // vrprobe.ini music_folder (the launcher sets it); empty = the Windows Music folder
@@ -825,11 +835,11 @@ static std::string vkToText(int vk) {
 }
 static std::string vkDisplay(int vk) {
     switch (vk) {
-        case 0: return "Not set";
-        case VK_MEDIA_PLAY_PAUSE: return "Media Play/Pause";
-        case VK_MEDIA_NEXT_TRACK: return "Media Next";
-        case VK_MEDIA_PREV_TRACK: return "Media Previous";
-        case VK_MEDIA_STOP: return "Media Stop";
+        case 0: return i18n::tr("vk.not_set", "Not set");
+        case VK_MEDIA_PLAY_PAUSE: return i18n::tr("vk.media_play", "Media Play/Pause");
+        case VK_MEDIA_NEXT_TRACK: return i18n::tr("vk.media_next", "Media Next");
+        case VK_MEDIA_PREV_TRACK: return i18n::tr("vk.media_prev", "Media Previous");
+        case VK_MEDIA_STOP: return i18n::tr("vk.media_stop", "Media Stop");
         default: break;
     }
     std::string t = vkToText(vk);
@@ -1070,6 +1080,14 @@ static void loadSimFfb() {  // v0.10.3: also on a change of vrprobe.ini while th
     g_simTiltMax = (int)clampf(iniF("simhub_tilt_max_deg", 60.0f), 10.0f, 90.0f);
 }
 static void loadSettings() {
+    {
+        char lang[32] = "";
+        GetPrivateProfileStringA("vr", "language", "en", lang, sizeof lang, iniPath().c_str());
+        wchar_t wd[MAX_PATH] = L"";
+        MultiByteToWideChar(CP_ACP, 0, g_dir, -1, wd, MAX_PATH);
+        i18n::load(lang, {wd});
+        logf("settings: language=%s (%s)", i18n::curCode().c_str(), i18n::wToU8(i18n::curName()).c_str());
+    }
     g_keyRecenter = iniKey("recenter_key", VK_F7);
     g_keyPanel = iniKey("panel_key", VK_F4);
     g_keyFp = iniKey("fp_key", VK_OEM_5);
@@ -3529,6 +3547,7 @@ static const int NTAB = 11;
 static int g_panelSelTab[NTAB] = {};
 static HFONT g_pfontS = nullptr, g_pfontBig = nullptr;
 static const char *TAB_NAMES[NTAB] = {"View", "1st pers.", "Comfort", "UI/input", "SimHub", "FFB", "FFB fx", "Bindings", "Buttons", "Foveated", "Music"};
+static const char *TAB_I18N[NTAB] = {"tab.view", "tab.fp", "tab.comfort", "tab.ui", "tab.simhub", "tab.ffb", "tab.ffb_fx", "tab.bindings", "tab.buttons", "tab.foveated", "tab.music"};
 static const int TAB_MAX = 24;  // v0.9.98: rows per tab (tabs with more rows than fit scroll)
 static int g_panelScroll[NTAB] = {};  // first row shown, per tab
 static int g_panelVis = 99;        // rows that fit on the current tab (set when the panel is drawn)
@@ -3599,237 +3618,242 @@ static int musCabSlot();
 static bool musCabOk();
 static void musicPlaceStart();
 static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
-    static const char *cur[] = {"Auto-hide", "Always", "Never"};
-    static const char *mir[] = {"Off", "Current eye", "Side by side"};
+    using i18n::tr;
+    const char *sOn = tr("val.on", "On"), *sOff = tr("val.off", "Off");
+    const char *cur[] = {tr("val.auto_hide", "Auto-hide"), tr("val.always", "Always"), tr("val.never", "Never")};
+    const char *mir[] = {sOff, tr("val.current_eye", "Current eye"), tr("val.side_by_side", "Side by side")};
     val[0] = 0;
     switch (i) {
-        case 1: snprintf(name, ns, "Pitch offset"); snprintf(val, vs, "%+.0f deg", g_pitchOff); break;
-        case 102: snprintf(name, ns, "Performance overlay"); snprintf(val, vs, "%s", g_perfHud ? "On" : "Off"); break;
-        case 103: snprintf(name, ns, "Face cab forward on entering"); snprintf(val, vs, "%s", g_vehRecenter ? "On" : "Off"); break;
-        case 104: snprintf(name, ns, "Steady game clock"); snprintf(val, vs, "%s", g_gameClock ? "On" : "Off"); break;
-        case 101: snprintf(name, ns, "Horizon roll"); snprintf(val, vs, "%+.1f deg", g_rollOff); break;
-        case 2: snprintf(name, ns, "Cockpit eye height: all vehicles"); snprintf(val, vs, "%+.0f cm", g_heightOff * 100.0f); break;
-        case 3: snprintf(name, ns, "First person on foot  [5 = toggle]"); snprintf(val, vs, "%s", g_fpOn ? "On" : "Off"); break;
-        case 4: snprintf(name, ns, "World scale"); snprintf(val, vs, "%.2f x", g_xrScale); break;
-        case 5: snprintf(name, ns, "UI panel width"); snprintf(val, vs, "%.1f m", g_uiWidth); break;
-        case 6: snprintf(name, ns, "UI panel distance"); snprintf(val, vs, "%.1f m", g_uiDist); break;
-        case 7: snprintf(name, ns, "Mouse cursor"); snprintf(val, vs, "%s", cur[g_cursorMode]); break;
-        case 8: snprintf(name, ns, "Cursor hide delay"); snprintf(val, vs, "%.1f s", g_cursorHide); break;
-        case 9: snprintf(name, ns, "Desktop mirror"); snprintf(val, vs, "%s", mir[g_mirror]); break;
-        case 10: snprintf(name, ns, "Recenter key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyRecenter) ? "press a key..." : vkDisplay(g_keyRecenter).c_str()); break;
-        case 11: snprintf(name, ns, "Recenter now  [5]"); break;
-        case 12: snprintf(name, ns, "First person key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyFp) ? "press a key..." : vkDisplay(g_keyFp).c_str()); break;
-        case 13: snprintf(name, ns, "Both eyes every frame  [5]"); snprintf(val, vs, "%s", g_dualSetting ? "On" : "Off (alternate)"); break;
-        case 14: snprintf(name, ns, "First person: eye height"); snprintf(val, vs, "%+.2f m", g_fpUp); break;
-        case 158: snprintf(name, ns, "Cockpit seat: all vehicles"); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
-        case 165: snprintf(name, ns, "Hide the game's crosshair with the marker  [5]"); snprintf(val, vs, "%s", g_aimHideCross ? "On" : "Off"); break;
-        case 164: snprintf(name, ns, "Spray can aim marker  [5]"); snprintf(val, vs, "%s", g_aimMode == 0 ? "Off" : (g_aimMode == 1 ? "Spray can" : "Always")); break;
-        case 162: snprintf(name, ns, "Hide your character in vehicles  [5]"); snprintf(val, vs, "%s", g_hideDriver ? "On" : "Off"); break;
+        case 1: snprintf(name, ns, "%s", tr("item.pitch_offset", "Pitch offset")); snprintf(val, vs, "%+.0f %s", g_pitchOff, tr("unit.deg", "deg")); break;
+        case 102: snprintf(name, ns, "%s", tr("item.perf_overlay", "Performance overlay")); snprintf(val, vs, "%s", g_perfHud ? sOn : sOff); break;
+        case 103: snprintf(name, ns, "%s", tr("item.face_cab_fwd", "Face cab forward on entering")); snprintf(val, vs, "%s", g_vehRecenter ? sOn : sOff); break;
+        case 104: snprintf(name, ns, "%s", tr("item.steady_clock", "Steady game clock")); snprintf(val, vs, "%s", g_gameClock ? sOn : sOff); break;
+        case 101: snprintf(name, ns, "%s", tr("item.horizon_roll", "Horizon roll")); snprintf(val, vs, "%+.1f %s", g_rollOff, tr("unit.deg", "deg")); break;
+        case 2: snprintf(name, ns, "%s", tr("item.cab_eye_all", "Cockpit eye height: all vehicles")); snprintf(val, vs, "%+.0f cm", g_heightOff * 100.0f); break;
+        case 3: snprintf(name, ns, "%s  [5 = toggle]", tr("item.fp_on_foot", "First person on foot")); snprintf(val, vs, "%s", g_fpOn ? sOn : sOff); break;
+        case 4: snprintf(name, ns, "%s", tr("item.world_scale", "World scale")); snprintf(val, vs, "%.2f x", g_xrScale); break;
+        case 5: snprintf(name, ns, "%s", tr("item.ui_width", "UI panel width")); snprintf(val, vs, "%.1f m", g_uiWidth); break;
+        case 6: snprintf(name, ns, "%s", tr("item.ui_dist", "UI panel distance")); snprintf(val, vs, "%.1f m", g_uiDist); break;
+        case 7: snprintf(name, ns, "%s", tr("item.mouse_cursor", "Mouse cursor")); snprintf(val, vs, "%s", cur[g_cursorMode]); break;
+        case 8: snprintf(name, ns, "%s", tr("item.cursor_delay", "Cursor hide delay")); snprintf(val, vs, "%.1f s", g_cursorHide); break;
+        case 9: snprintf(name, ns, "%s", tr("item.desktop_mirror", "Desktop mirror")); snprintf(val, vs, "%s", mir[g_mirror]); break;
+        case 10: snprintf(name, ns, "%s  [5 = rebind]", tr("item.recenter_key", "Recenter key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyRecenter) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyRecenter).c_str()); break;
+        case 11: snprintf(name, ns, "%s  [5]", tr("item.recenter_now", "Recenter now")); break;
+        case 12: snprintf(name, ns, "%s  [5 = rebind]", tr("item.fp_key", "First person key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyFp) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyFp).c_str()); break;
+        case 13: snprintf(name, ns, "%s  [5]", tr("item.both_eyes", "Both eyes every frame")); snprintf(val, vs, "%s", g_dualSetting ? sOn : tr("val.off_alt", "Off (alternate)")); break;
+        case 14: snprintf(name, ns, "%s", tr("item.fp_eye_height", "First person: eye height")); snprintf(val, vs, "%+.2f m", g_fpUp); break;
+        case 158: snprintf(name, ns, "%s", tr("item.cab_seat_all", "Cockpit seat: all vehicles")); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
+        case 165: snprintf(name, ns, "%s  [5]", tr("item.hide_crosshair", "Hide the game's crosshair with the marker")); snprintf(val, vs, "%s", g_aimHideCross ? sOn : sOff); break;
+        case 164: snprintf(name, ns, "%s  [5]", tr("item.aim_marker", "Spray can aim marker")); snprintf(val, vs, "%s", g_aimMode == 0 ? sOff : (g_aimMode == 1 ? tr("val.spray_can", "Spray can") : tr("val.always", "Always"))); break;
+        case 162: snprintf(name, ns, "%s  [5]", tr("item.hide_driver", "Hide your character in vehicles")); snprintf(val, vs, "%s", g_hideDriver ? sOn : sOff); break;
         case 163: {
             const int v = seatVehicle();
-            snprintf(name, ns, "Cockpit eye height: %s", v >= 0 ? kVehName[v] : "this vehicle");
+            snprintf(name, ns, "%s %s", tr("item.cab_eye_prefix", "Cockpit eye height:"), v >= 0 ? trVehName(v) : tr("val.this_vehicle", "this vehicle"));
             if (v >= 0) snprintf(val, vs, "%+.0f cm", g_cabUpVeh[v] * 100.0f);
-            else snprintf(val, vs, "%s", g_inVeh ? "Not recognised" : "Get in first");
+            else snprintf(val, vs, "%s", g_inVeh ? tr("val.not_recognised", "Not recognised") : tr("val.get_in_first", "Get in first"));
             break;
         }
         case 159: {
             const int v = seatVehicle();
-            snprintf(name, ns, "Cockpit seat: %s", v >= 0 ? kVehName[v] : "this vehicle");
+            snprintf(name, ns, "%s %s", tr("item.cab_seat_prefix", "Cockpit seat:"), v >= 0 ? trVehName(v) : tr("val.this_vehicle", "this vehicle"));
             if (v >= 0) snprintf(val, vs, "%+.0f cm", g_cabFwdVeh[v] * 100.0f);
-            else snprintf(val, vs, "%s", g_inVeh ? "Not recognised" : "Get in first");
+            else snprintf(val, vs, "%s", g_inVeh ? tr("val.not_recognised", "Not recognised") : tr("val.get_in_first", "Get in first"));
             break;
         }
-        case 15: snprintf(name, ns, "First person: eye forward"); snprintf(val, vs, "%+.2f m", g_fpFwd); break;
-        case 19: snprintf(name, ns, "Recalibrate mouse sensitivity  [5]"); snprintf(val, vs, "%s", g_cplCal >= 0 ? "calibrating..." : (g_kY != 0.0f ? "calibrated" : "pending")); break;
-        case 20: snprintf(name, ns, "Auto-recenter at start  [5]"); snprintf(val, vs, "%s", g_autoRecenter ? "On" : "Off"); break;
-        case 21: snprintf(name, ns, "Auto-recenter countdown"); snprintf(val, vs, "%.0f s", g_arSecs); break;
-        case 29: snprintf(name, ns, "VR panel key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyPanel) ? "press a key..." : vkDisplay(g_keyPanel).c_str()); break;
+        case 15: snprintf(name, ns, "%s", tr("item.fp_eye_fwd", "First person: eye forward")); snprintf(val, vs, "%+.2f m", g_fpFwd); break;
+        case 19: snprintf(name, ns, "%s  [5]", tr("item.recal_mouse", "Recalibrate mouse sensitivity")); snprintf(val, vs, "%s", g_cplCal >= 0 ? tr("val.calibrating", "calibrating...") : (g_kY != 0.0f ? tr("val.calibrated", "calibrated") : tr("val.pending", "pending"))); break;
+        case 20: snprintf(name, ns, "%s  [5]", tr("item.auto_recenter", "Auto-recenter at start")); snprintf(val, vs, "%s", g_autoRecenter ? sOn : sOff); break;
+        case 21: snprintf(name, ns, "%s", tr("item.auto_recenter_s", "Auto-recenter countdown")); snprintf(val, vs, "%.0f s", g_arSecs); break;
+        case 29: snprintf(name, ns, "%s  [5 = rebind]", tr("item.panel_key", "VR panel key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyPanel) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyPanel).c_str()); break;
         case 133: case 134: case 135: case 136: case 137: {
             const int m = i - 133;
-            snprintf(name, ns, "%s key  [5 = rebind, 4 = clear]", kMusKeyName[m]);
-            snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyMus[m]) ? "press a key..." : vkDisplay(g_keyMus[m]).c_str());
+            snprintf(name, ns, tr("item.mus_key_fmt", "%s key"), trMusKeyName(m));
+            strncat(name, "  [5 = rebind, 4 = clear]", ns - strlen(name) - 1);
+            snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyMus[m]) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyMus[m]).c_str());
             break;
         }
-        case 120: snprintf(name, ns, "Source"); snprintf(val, vs, "%s", g_musSource ? "Internet radio" : "Local music"); break;
+        case 120: snprintf(name, ns, "%s", tr("item.mus_source", "Source")); snprintf(val, vs, "%s", g_musSource ? tr("val.internet_radio", "Internet radio") : tr("val.local_music", "Local music")); break;
         case 121: case 127: case 128: {
             const music::Info mi = g_musStarted ? music::info() : music::Info();
             auto u8 = [](const std::wstring &w) { char b[200]; const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, b, sizeof b, nullptr, nullptr); if (n <= 0) b[0] = 0; b[sizeof b - 1] = 0; return std::string(b); };
             if (i == 121) {
-                snprintf(name, ns, "Play / pause  [5]");
-                static const char *st[] = {"Stopped", "Playing", "Paused", "Connecting...", "Error"};
+                snprintf(name, ns, "%s  [5]", tr("item.mus_play_pause", "Play / pause"));
+                const char *st[] = {tr("mus.st_stopped", "Stopped"), tr("mus.st_playing", "Playing"), tr("mus.st_paused", "Paused"), tr("mus.st_connecting", "Connecting..."), tr("mus.st_error", "Error")};
                 std::string what = mi.source == music::SRC_RADIO ? u8(mi.station) : u8(mi.title);
                 if (mi.source == music::SRC_RADIO && !mi.title.empty()) what = u8(mi.title);
-                if (!g_musStarted) what = "press 5 to start";
+                if (!g_musStarted) what = tr("val.press_5_start", "press 5 to start");
                 else if (mi.state == music::ST_ERROR) what = u8(mi.error);
                 if (what.size() > 34) { size_t k = 31; while (k > 0 && ((unsigned char)what[k] & 0xC0) == 0x80) k--; what = what.substr(0, k) + "..."; }
-                snprintf(val, vs, "%s%s%s", g_musStarted ? st[mi.state < 0 || mi.state > 4 ? 0 : mi.state] : "Off", what.empty() ? "" : ": ", what.c_str());
+                snprintf(val, vs, "%s%s%s", g_musStarted ? st[mi.state < 0 || mi.state > 4 ? 0 : mi.state] : sOff, what.empty() ? "" : ": ", what.c_str());
             } else if (i == 127) {
-                snprintf(name, ns, "Music folder  [5 = rescan]");
+                snprintf(name, ns, "%s  [5 = rescan]", tr("item.mus_folder", "Music folder"));
                 std::wstring f = musicFolder();
                 while (!f.empty() && (f.back() == L'\\' || f.back() == L'/')) f.pop_back();
                 const size_t sl = f.find_last_of(L"\\/");
                 std::string v = u8(sl == std::wstring::npos ? f : f.substr(sl + 1));
-                if (g_musStarted && mi.source == music::SRC_LOCAL) { char c[32]; snprintf(c, sizeof c, " (%d files)", mi.count); v += c; }
+                if (g_musStarted && mi.source == music::SRC_LOCAL) { char c[48]; snprintf(c, sizeof c, " (%d %s)", mi.count, tr("val.files", "files")); v += c; }
                 snprintf(val, vs, "%s", v.c_str());
             } else {
-                snprintf(name, ns, "Radio stations  [5 = reload]");
-                if (g_musStarted && mi.source == music::SRC_RADIO) snprintf(val, vs, "%d in radio.txt", mi.count); else snprintf(val, vs, "radio.txt");
+                snprintf(name, ns, "%s  [5 = reload]", tr("item.mus_stations", "Radio stations"));
+                if (g_musStarted && mi.source == music::SRC_RADIO) snprintf(val, vs, tr("val.in_radio_txt_fmt", "%d in radio.txt"), mi.count); else snprintf(val, vs, "radio.txt");
             }
             break;
         }
-        case 122: snprintf(name, ns, "Next track / station  [5]"); break;
-        case 143: { static const char *m[] = {"Off", "On changes", "Always"}; snprintf(name, ns, "Player in the cab"); snprintf(val, vs, "%s", m[g_musCab < 0 || g_musCab > 2 ? 0 : g_musCab]); break; }
+        case 122: snprintf(name, ns, "%s  [5]", tr("item.mus_next", "Next track / station")); break;
+        case 143: { const char *m[] = {sOff, tr("val.on_changes", "On changes"), tr("val.always", "Always")}; snprintf(name, ns, "%s", tr("item.mus_in_cab", "Player in the cab")); snprintf(val, vs, "%s", m[g_musCab < 0 || g_musCab > 2 ? 0 : g_musCab]); break; }
         case 132: {
-            snprintf(name, ns, "Place player in this cab  [5, 4 = clear]");
-            if (g_musPlaceSlot >= 0) snprintf(val, vs, "look at the spot...");
-            else if (!musCabOk()) snprintf(val, vs, "get in a vehicle first");
-            else if (g_musSpotCur >= 0) snprintf(val, vs, "cab %d of %d: placed", g_musSpotCur + 1, (int)g_musSpots.size());
-            else snprintf(val, vs, "not placed (%d cabs saved)", (int)g_musSpots.size());
+            snprintf(name, ns, "%s  [5, 4 = clear]", tr("item.mus_place_cab", "Place player in this cab"));
+            if (g_musPlaceSlot >= 0) snprintf(val, vs, "%s", tr("val.look_at_spot", "look at the spot..."));
+            else if (!musCabOk()) snprintf(val, vs, "%s", tr("val.get_in_veh_first", "get in a vehicle first"));
+            else if (g_musSpotCur >= 0) snprintf(val, vs, tr("val.cab_placed_fmt", "cab %d of %d: placed"), g_musSpotCur + 1, (int)g_musSpots.size());
+            else snprintf(val, vs, tr("val.cab_not_placed_fmt", "not placed (%d cabs saved)"), (int)g_musSpots.size());
             break;
         }
         case 144:
-            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) { snprintf(name, ns, "Cab player size (this cab)"); snprintf(val, vs, "%.1f cm", g_musSpots[g_musSpotCur].W * 100.0f); }
-            else { snprintf(name, ns, "Cab player size (new spots)"); snprintf(val, vs, "%.1f cm", g_musCabW * 100.0f); }
+            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) { snprintf(name, ns, "%s", tr("item.mus_size_this", "Cab player size (this cab)")); snprintf(val, vs, "%.1f cm", g_musSpots[g_musSpotCur].W * 100.0f); }
+            else { snprintf(name, ns, "%s", tr("item.mus_size_new", "Cab player size (new spots)")); snprintf(val, vs, "%.1f cm", g_musCabW * 100.0f); }
             break;
         case 153:  // v1.0.6: height on its own, so the card can be made wider / narrower and taller / lower
-            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) { snprintf(name, ns, "  Height (this cab)"); snprintf(val, vs, "%.1f cm", g_musSpots[g_musSpotCur].H * 100.0f); }
-            else { snprintf(name, ns, "  Height (new spots and popup)"); snprintf(val, vs, "%.1f %% of width", g_musAsp * 100.0f); }
+            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) { snprintf(name, ns, "  %s", tr("item.mus_height_this", "Height (this cab)")); snprintf(val, vs, "%.1f cm", g_musSpots[g_musSpotCur].H * 100.0f); }
+            else { snprintf(name, ns, "  %s", tr("item.mus_height_new", "Height (new spots and popup)")); snprintf(val, vs, tr("val.pct_of_width_fmt", "%.1f %% of width"), g_musAsp * 100.0f); }
             break;
         case 146: case 147: case 148: case 149: case 150: case 151: {  // v0.10.4: fine adjustment of this cab's spot, in the card's own axes
-            static const char *nm[] = {"Move left / right", "Move down / up", "Move away / nearer", "Turn left / right", "Tilt back / forward", "Roll left / right"};
-            snprintf(name, ns, "  %s", nm[i - 146]);
-            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) snprintf(val, vs, i <= 148 ? "0.5 cm, Shift 1 mm" : "1 deg, Shift 0.1 deg");
-            else snprintf(val, vs, "place it first");
+            static const char *nmDef[] = {"Move left / right", "Move down / up", "Move away / nearer", "Turn left / right", "Tilt back / forward", "Roll left / right"};
+            static const char *nmKey[] = {"item.mus_move_lr", "item.mus_move_du", "item.mus_move_fb", "item.mus_turn_lr", "item.mus_tilt_bf", "item.mus_roll_lr"};
+            snprintf(name, ns, "  %s", tr(nmKey[i - 146], nmDef[i - 146]));
+            if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) snprintf(val, vs, "%s", i <= 148 ? tr("val.step_cm", "0.5 cm, Shift 1 mm") : tr("val.step_deg", "1 deg, Shift 0.1 deg"));
+            else snprintf(val, vs, "%s", tr("val.place_first", "place it first"));
             break;
         }
-        case 145: snprintf(name, ns, "Placing distance"); snprintf(val, vs, "%.0f cm", g_musPlaceD * 100.0f); break;
-        case 123: snprintf(name, ns, "Previous track / station  [5]"); break;
-        case 125: snprintf(name, ns, "Volume"); snprintf(val, vs, "%d %%", g_musVol); break;
-        case 126: snprintf(name, ns, "Shuffle  [5]"); snprintf(val, vs, "%s", g_musShuffle ? "On" : "Off"); break;
-        case 152: snprintf(name, ns, "Player opacity"); snprintf(val, vs, "%d %%", g_musAlpha); break;
-        case 129: snprintf(name, ns, "Player popup on changes  [5]"); snprintf(val, vs, "%s", g_musPopup ? "On" : "Off"); break;
-        case 130: snprintf(name, ns, "Popup time"); snprintf(val, vs, "%d s", g_musPopupS); break;
-        case 131: snprintf(name, ns, "Play music when the game starts  [5]"); snprintf(val, vs, "%s", g_musAutoplay ? "On" : "Off"); break;
-        case 107: snprintf(name, ns, "VR / flat switch key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyFlat) ? "press a key..." : vkDisplay(g_keyFlat).c_str()); break;
-        case 78: snprintf(name, ns, "Screenshot key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyShot) ? "press a key..." : vkDisplay(g_keyShot).c_str()); break;
-        case 44: snprintf(name, ns, "Mouse block while driving key  [5 = rebind]"); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyMouseBlk) ? "press a key..." : vkDisplay(g_keyMouseBlk).c_str()); break;
+        case 145: snprintf(name, ns, "%s", tr("item.mus_place_dist", "Placing distance")); snprintf(val, vs, "%.0f cm", g_musPlaceD * 100.0f); break;
+        case 123: snprintf(name, ns, "%s  [5]", tr("item.mus_prev", "Previous track / station")); break;
+        case 125: snprintf(name, ns, "%s", tr("item.mus_volume", "Volume")); snprintf(val, vs, "%d %%", g_musVol); break;
+        case 126: snprintf(name, ns, "%s  [5]", tr("item.mus_shuffle", "Shuffle")); snprintf(val, vs, "%s", g_musShuffle ? sOn : sOff); break;
+        case 152: snprintf(name, ns, "%s", tr("item.mus_opacity", "Player opacity")); snprintf(val, vs, "%d %%", g_musAlpha); break;
+        case 129: snprintf(name, ns, "%s  [5]", tr("item.mus_popup", "Player popup on changes")); snprintf(val, vs, "%s", g_musPopup ? sOn : sOff); break;
+        case 130: snprintf(name, ns, "%s", tr("item.mus_popup_s", "Popup time")); snprintf(val, vs, "%d s", g_musPopupS); break;
+        case 131: snprintf(name, ns, "%s  [5]", tr("item.mus_autoplay", "Play music when the game starts")); snprintf(val, vs, "%s", g_musAutoplay ? sOn : sOff); break;
+        case 107: snprintf(name, ns, "%s  [5 = rebind]", tr("item.flat_key", "VR / flat switch key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyFlat) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyFlat).c_str()); break;
+        case 78: snprintf(name, ns, "%s  [5 = rebind]", tr("item.shot_key", "Screenshot key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyShot) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyShot).c_str()); break;
+        case 44: snprintf(name, ns, "%s  [5 = rebind]", tr("item.mouse_blk_key", "Mouse block while driving key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyMouseBlk) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyMouseBlk).c_str()); break;
         case 45: case 46: case 47: case 48: case 65: case 69: case 108: case 138: case 139: case 140: case 141: case 142: {
             const int a = btnRowBind(i);
-            snprintf(name, ns, "%s button  [5 = set, 4 = clear]", kBindName[a]);
-            if (g_padCap == a) snprintf(val, vs, a == 5 ? "press it / move the axis..." : "press a button...");
+            snprintf(name, ns, tr("item.btn_fmt", "%s button"), trBindName(a));
+            strncat(name, "  [5 = set, 4 = clear]", ns - strlen(name) - 1);
+            if (g_padCap == a) snprintf(val, vs, "%s", a == 5 ? tr("val.press_axis", "press it / move the axis...") : tr("val.press_btn", "press a button..."));
             else if (g_bind[a].ax > 0) {
                 char d[20];
                 snprintf(d, sizeof d, "%.17s", g_bind[a].dev);
-                snprintf(val, vs, "%s axis %d %c", d, g_bind[a].ax - 1, g_bind[a].axDir > 0 ? '+' : '-');
+                snprintf(val, vs, "%s %s %d %c", d, tr("val.axis", "axis"), g_bind[a].ax - 1, g_bind[a].axDir > 0 ? '+' : '-');
             } else if (g_bind[a].nb > 0) {
                 char b[48] = "";
                 for (int j = 0; j < g_bind[a].nb; j++) { char t[8]; snprintf(t, sizeof t, "%s%d", j ? "+" : "", g_bind[a].btn[j]); strncat(b, t, sizeof b - strlen(b) - 1); }
                 char d[20];
                 snprintf(d, sizeof d, "%.17s", g_bind[a].dev);
                 snprintf(val, vs, "%s #%s", d, b);
-            } else snprintf(val, vs, "%s", a == 0 ? "LB+RB (default)" : (a == 1 ? "LB (default)" : (a == 5 ? "None (guessed from the soil)" : "None")));
+            } else snprintf(val, vs, "%s", a == 0 ? tr("val.lbrb_def", "LB+RB (default)") : (a == 1 ? tr("val.lb_def", "LB (default)") : (a == 5 ? tr("val.none_soil", "None (guessed from the soil)") : tr("val.none", "None"))));
             break;
         }
         case 49: case 50: case 51: case 52: case 66: case 109: {
             const int a = holdRowBind(i);
-            snprintf(name, ns, "%s hold time", kBindName[a]);
-            if (g_bind[a].hold <= 0.0f) snprintf(val, vs, "Instant");
+            snprintf(name, ns, tr("item.hold_fmt", "%s hold time"), trBindName(a));
+            if (g_bind[a].hold <= 0.0f) snprintf(val, vs, "%s", tr("val.instant", "Instant"));
             else snprintf(val, vs, "%.1f s", g_bind[a].hold);
             break;
         }
         case 156: {
-            static const char *const st[4] = {"On (starting)", "On (looking for the renderer)", "On", "On (not found, see log)"};
-            snprintf(name, ns, "Camera Hook (Patrix)  [5]");
-            snprintf(val, vs, "%s", g_camHook ? st[gamecam::status() & 3] : "Off");
+            const char *st[4] = {tr("val.camhook_start", "On (starting)"), tr("val.camhook_look", "On (looking for the renderer)"), sOn, tr("val.camhook_notfound", "On (not found, see log)")};
+            snprintf(name, ns, "%s  [5]", tr("item.camera_hook", "Camera Hook (Patrix)"));
+            snprintf(val, vs, "%s", g_camHook ? st[gamecam::status() & 3] : sOff);
             break;
         }
-        case 166: snprintf(name, ns, "Field of view: horizontal  [5 = apply size]"); snprintf(val, vs, "%d %%%s", g_fovPctH, sizePending() ? " *" : ""); break;
-        case 167: snprintf(name, ns, "Field of view: vertical  [5 = apply size]"); snprintf(val, vs, "%d %%%s", g_fovPctV, sizePending() ? " *" : ""); break;
-        case 62: snprintf(name, ns, "Match headset projection  [5]"); snprintf(val, vs, "%s", g_matchFov ? "On" : "Off (symmetric)"); break;
-        case 54: snprintf(name, ns, "Foveated rendering  [5]"); snprintf(val, vs, "%s", g_fovMode == 0 ? "Off" : (g_fovMode == 1 ? "Fixed" : "Tracked (eyes)")); break;
-        case 55: snprintf(name, ns, "Sharp zone"); snprintf(val, vs, "%d %%", g_fovInner); break;
-        case 56: snprintf(name, ns, "Blend zone ends at"); snprintf(val, vs, "%d %%", g_fovOuter); break;
-        case 57: { static const char *st[] = {"Mild", "Balanced", "Aggressive"}; snprintf(name, ns, "Strength"); snprintf(val, vs, "%s", st[g_fovStrength]); break; }
-        case 63: snprintf(name, ns, "Show foveated zones (debug)  [5]"); snprintf(val, vs, "%s", g_fovDebug ? "On" : "Off"); break;
-        case 58: snprintf(name, ns, "Sharp zone centre X"); snprintf(val, vs, "%+d %%", g_fovX); break;
-        case 59: snprintf(name, ns, "Sharp zone centre Y"); snprintf(val, vs, "%+d %%", g_fovY); break;
+        case 166: snprintf(name, ns, "%s  [5 = apply size]", tr("item.fov_h", "Field of view: horizontal")); snprintf(val, vs, "%d %%%s", g_fovPctH, sizePending() ? " *" : ""); break;
+        case 167: snprintf(name, ns, "%s  [5 = apply size]", tr("item.fov_v", "Field of view: vertical")); snprintf(val, vs, "%d %%%s", g_fovPctV, sizePending() ? " *" : ""); break;
+        case 62: snprintf(name, ns, "%s  [5]", tr("item.match_fov", "Match headset projection")); snprintf(val, vs, "%s", g_matchFov ? sOn : tr("val.off_sym", "Off (symmetric)")); break;
+        case 54: snprintf(name, ns, "%s  [5]", tr("item.fov_render", "Foveated rendering")); snprintf(val, vs, "%s", g_fovMode == 0 ? sOff : (g_fovMode == 1 ? tr("val.fixed", "Fixed") : tr("val.tracked_eyes", "Tracked (eyes)"))); break;
+        case 55: snprintf(name, ns, "%s", tr("item.fov_sharp", "Sharp zone")); snprintf(val, vs, "%d %%", g_fovInner); break;
+        case 56: snprintf(name, ns, "%s", tr("item.fov_blend", "Blend zone ends at")); snprintf(val, vs, "%d %%", g_fovOuter); break;
+        case 57: { const char *st[] = {tr("val.mild", "Mild"), tr("val.balanced", "Balanced"), tr("val.aggressive", "Aggressive")}; snprintf(name, ns, "%s", tr("item.fov_strength", "Strength")); snprintf(val, vs, "%s", st[g_fovStrength]); break; }
+        case 63: snprintf(name, ns, "%s  [5]", tr("item.fov_debug", "Show foveated zones (debug)")); snprintf(val, vs, "%s", g_fovDebug ? sOn : sOff); break;
+        case 58: snprintf(name, ns, "%s", tr("item.fov_cx", "Sharp zone centre X")); snprintf(val, vs, "%+d %%", g_fovX); break;
+        case 59: snprintf(name, ns, "%s", tr("item.fov_cy", "Sharp zone centre Y")); snprintf(val, vs, "%+d %%", g_fovY); break;
         case 60:
-            snprintf(name, ns, "Foveated status");
-            if (!g_fovMode) snprintf(val, vs, "off");
-            else if (!g_xrOk) snprintf(val, vs, "waiting for the headset");
-            else if (!g_vrsSet) snprintf(val, vs, "SDL3_real.dll is old, rebuild");
-            else if (g_vrsTier >= 0 && g_vrsTier < 2) snprintf(val, vs, "GPU lacks VRS tier 2");
-            else if (g_vrsBuilt) snprintf(val, vs, "%s", g_fovMode == 2 ? (g_vrsTracking ? "following your eyes" : "no gaze data, fixed") : "active");
-            if (g_vrsBuilt && g_fovMode == 2 && g_vrsTracking) snprintf(val, vs, "eyes %+.0f / %+.0f deg", g_gazeHeadYaw, g_gazeHeadPitch);
-            else snprintf(val, vs, "starting...");
+            snprintf(name, ns, "%s", tr("item.fov_status", "Foveated status"));
+            if (!g_fovMode) snprintf(val, vs, "%s", tr("val.fov_off", "off"));
+            else if (!g_xrOk) snprintf(val, vs, "%s", tr("val.fov_wait_hmd", "waiting for the headset"));
+            else if (!g_vrsSet) snprintf(val, vs, "%s", tr("val.fov_old_sdl", "SDL3_real.dll is old, rebuild"));
+            else if (g_vrsTier >= 0 && g_vrsTier < 2) snprintf(val, vs, "%s", tr("val.fov_no_vrs2", "GPU lacks VRS tier 2"));
+            else if (g_vrsBuilt) snprintf(val, vs, "%s", g_fovMode == 2 ? (g_vrsTracking ? tr("val.fov_eyes", "following your eyes") : tr("val.fov_no_gaze", "no gaze data, fixed")) : tr("val.fov_active", "active"));
+            if (g_vrsBuilt && g_fovMode == 2 && g_vrsTracking) snprintf(val, vs, "%s %+.0f / %+.0f %s", tr("val.eyes", "eyes"), g_gazeHeadYaw, g_gazeHeadPitch, tr("unit.deg", "deg"));
+            else if (!val[0]) snprintf(val, vs, "%s", tr("val.starting", "starting..."));
             break;
         case 61: {
-            snprintf(name, ns, "Eye tracking");
+            snprintf(name, ns, "%s", tr("item.eye_tracking", "Eye tracking"));
             const int gs = vrxr::gazeStatus();
-            if (gs == 2) snprintf(val, vs, "live %+.0f / %+.0f deg", g_gazeHeadYaw, g_gazeHeadPitch);
-            else snprintf(val, vs, "%s", gs == 0 ? "not offered" : "no data");
+            if (gs == 2) snprintf(val, vs, "%s %+.0f / %+.0f %s", tr("val.live", "live"), g_gazeHeadYaw, g_gazeHeadPitch, tr("unit.deg", "deg"));
+            else snprintf(val, vs, "%s", gs == 0 ? tr("val.not_offered", "not offered") : tr("val.no_data", "no data"));
             break;
         }
-        case 40: snprintf(name, ns, "Render scale  [5 = apply now]"); snprintf(val, vs, "%d %%%s", g_renderScale, sizePending() ? " *" : ""); break;
+        case 40: snprintf(name, ns, "%s  [5 = apply now]", tr("item.render_scale", "Render scale")); snprintf(val, vs, "%d %%%s", g_renderScale, sizePending() ? " *" : ""); break;
         case 157: {
             Uint32 w = 0, h = 0;
-            snprintf(name, ns, "Resolution from  [5]");
-            if (!g_hmdRes) snprintf(val, vs, "Monitor (%u x %u)", (unsigned)g_eyeW, (unsigned)g_eyeH);
-            else if (wantFix(w, h)) snprintf(val, vs, "Headset (%u x %u)", (unsigned)w, (unsigned)h);
-            else snprintf(val, vs, "Headset");
+            snprintf(name, ns, "%s  [5]", tr("item.res_from", "Resolution from"));
+            if (!g_hmdRes) snprintf(val, vs, "%s (%u x %u)", tr("val.monitor", "Monitor"), (unsigned)g_eyeW, (unsigned)g_eyeH);
+            else if (wantFix(w, h)) snprintf(val, vs, "%s (%u x %u)", tr("val.headset", "Headset"), (unsigned)w, (unsigned)h);
+            else snprintf(val, vs, "%s", tr("val.headset", "Headset"));
             break;
         }
-        case 160: snprintf(name, ns, "Game HUD shape  [5]"); snprintf(val, vs, "%s", !g_hudW ? "Same as the 3D view (fixed)" : g_hudOwn ? "Monitor" : "Same as the 3D view"); break;
-        case 161: snprintf(name, ns, "Mirrors follow your head  [5]"); snprintf(val, vs, "%s", g_mirHead ? "On" : "Off"); break;
+        case 160: snprintf(name, ns, "%s  [5]", tr("item.hud_shape", "Game HUD shape")); snprintf(val, vs, "%s", !g_hudW ? tr("val.same_3d_fixed", "Same as the 3D view (fixed)") : g_hudOwn ? tr("val.monitor", "Monitor") : tr("val.same_3d", "Same as the 3D view")); break;
+        case 161: snprintf(name, ns, "%s  [5]", tr("item.mirrors_head", "Mirrors follow your head")); snprintf(val, vs, "%s", g_mirHead ? sOn : sOff); break;
         case 70: {
-            static const char *vm[] = {"Off", "Dynamic", "Always"};
-            snprintf(name, ns, "Comfort vignette");
+            const char *vm[] = {sOff, tr("val.dynamic", "Dynamic"), tr("val.always", "Always")};
+            snprintf(name, ns, "%s", tr("item.vignette", "Comfort vignette"));
             snprintf(val, vs, "%s", vm[g_vigMode]);
             break;
         }
-        case 79: snprintf(name, ns, "Mouse smoothing"); if (g_msSmoothMs) snprintf(val, vs, "%d ms", g_msSmoothMs); else snprintf(val, vs, "Off"); break;
-        case 71: snprintf(name, ns, "Vignette strength"); snprintf(val, vs, "%d %%", g_vigPct); break;
-        case 105: snprintf(name, ns, "Vignette turn threshold (dynamic)"); snprintf(val, vs, "%d deg/s", g_vigDeg); break;
-        case 74: snprintf(name, ns, "Motion strength"); snprintf(val, vs, "%d %%", g_simStrength); break;
-        case 76: snprintf(name, ns, "Tilt limit"); snprintf(val, vs, "%d deg", g_simTiltMax); break;
+        case 79: snprintf(name, ns, "%s", tr("item.mouse_smooth", "Mouse smoothing")); if (g_msSmoothMs) snprintf(val, vs, "%d ms", g_msSmoothMs); else snprintf(val, vs, "%s", sOff); break;
+        case 71: snprintf(name, ns, "%s", tr("item.vig_strength", "Vignette strength")); snprintf(val, vs, "%d %%", g_vigPct); break;
+        case 105: snprintf(name, ns, "%s", tr("item.vig_turn", "Vignette turn threshold (dynamic)")); snprintf(val, vs, "%d %s", g_vigDeg, tr("unit.deg_s", "deg/s")); break;
+        case 74: snprintf(name, ns, "%s", tr("item.sim_strength", "Motion strength")); snprintf(val, vs, "%d %%", g_simStrength); break;
+        case 76: snprintf(name, ns, "%s", tr("item.sim_tilt", "Tilt limit")); snprintf(val, vs, "%d %s", g_simTiltMax, tr("unit.deg", "deg")); break;
         case 77:
-            snprintf(name, ns, g_simTestMs ? "Rig test: RUNNING (5 = stop)" : "Rig test sweep, 12 s  [5]");
+            snprintf(name, ns, "%s", g_simTestMs ? tr("item.sim_test_run", "Rig test: RUNNING (5 = stop)") : tr("item.sim_test", "Rig test sweep, 12 s  [5]"));
             break;
-        case 27: snprintf(name, ns, "Head coupling axes  [5]"); snprintf(val, vs, "%s", g_cplAxes ? "Horizontal only" : "Both"); break;
-        case 41: snprintf(name, ns, "Cockpit position lock (sway)"); snprintf(val, vs, "%d %%", g_posLock); break;
-        case 80: snprintf(name, ns, "Cockpit rotation lock  [5]"); snprintf(val, vs, "%s", g_rotLock ? (g_rotLockOn ? "On (active)" : "On") : "Off"); break;
-        case 106: snprintf(name, ns, "Play flat on the monitor  [5]"); snprintf(val, vs, "%s = back to VR", vkDisplay(g_keyFlat).c_str()); break;
-        case 26: snprintf(name, ns, "Loading screen  [5]"); snprintf(val, vs, "%s", g_loadScr ? "On" : "Off"); break;
+        case 27: snprintf(name, ns, "%s  [5]", tr("item.couple_axes", "Head coupling axes")); snprintf(val, vs, "%s", g_cplAxes ? tr("val.horiz_only", "Horizontal only") : tr("val.both", "Both")); break;
+        case 41: snprintf(name, ns, "%s", tr("item.cab_pos_lock", "Cockpit position lock (sway)")); snprintf(val, vs, "%d %%", g_posLock); break;
+        case 80: snprintf(name, ns, "%s  [5]", tr("item.cab_rot_lock", "Cockpit rotation lock")); snprintf(val, vs, "%s", g_rotLock ? (g_rotLockOn ? tr("val.on_active", "On (active)") : sOn) : sOff); break;
+        case 106: snprintf(name, ns, "%s  [5]", tr("item.play_flat", "Play flat on the monitor")); snprintf(val, vs, tr("val.back_to_vr_fmt", "%s = back to VR"), vkDisplay(g_keyFlat).c_str()); break;
+        case 26: snprintf(name, ns, "%s  [5]", tr("item.loading_scr", "Loading screen")); snprintf(val, vs, "%s", g_loadScr ? sOn : sOff); break;
         case 90: case 91: case 92: case 93: case 94: case 95: case 96: case 97: case 98: case 99:
-            snprintf(name, ns, "%s", kFxName[i - 90]); snprintf(val, vs, "%d %%", g_fx[g_fxDev][i - 90]); break;
-        case 100: snprintf(name, ns, "Adjusting  [5 = switch]"); snprintf(val, vs, "%s", g_fxDev ? "Joystick" : "Wheel"); break;
-        case 68: snprintf(name, ns, "Force feedback in third person  [5]"); snprintf(val, vs, "%s", g_ffbTp ? "On (tool effects)" : "Off (light centring)"); break;
-        case 67: { static const char *dm[] = {"Off", "Wheel", "Joystick", "Both"}; snprintf(name, ns, "Debug overlay"); snprintf(val, vs, "%s", dm[g_ffbDbgMode & 3]); break; }
-        case 64: snprintf(name, ns, "Lock mouse look in the cockpit  [5]"); snprintf(val, vs, "%s", g_mouseBlock ? "On" : "Off"); break;
-        case 81: snprintf(name, ns, "Force feedback  [5]"); snprintf(val, vs, "%s", g_ffbOn ? "On" : "Off"); break;
-        case 82: snprintf(name, ns, "Wheel strength"); snprintf(val, vs, "%d %%", g_ffbGain); break;
-        case 89: snprintf(name, ns, "Joystick strength"); snprintf(val, vs, "%d %%", g_ffbStickPct); break;
-        case 85: snprintf(name, ns, "Centring spring / damper"); snprintf(val, vs, "%d %%", g_ffbSpring); break;
-        case 86: snprintf(name, ns, "Effects (slope, jolts, rumble)"); snprintf(val, vs, "%d %%", g_ffbFx); break;
-        case 83: snprintf(name, ns, "Wheel"); snprintf(val, vs, "%.40s", !g_ffbWheel[0] ? "Auto" : (!strcmp(g_ffbWheel, "none") ? "None" : g_ffbWheel)); break;
-        case 84: snprintf(name, ns, "Joystick (2 axes)"); snprintf(val, vs, "%.40s", !g_ffbStick[0] ? "Auto" : (!strcmp(g_ffbStick, "none") ? "None" : g_ffbStick)); break;
-        case 87: snprintf(name, ns, g_ffbTestMs ? "Test: RUNNING (5 = stop)" : "Test: push right, left, rumble  [5]"); break;
-        case 88: snprintf(name, ns, "Status"); snprintf(val, vs, "%.60s", g_ffbStatus); break;
-        case 22: snprintf(name, ns, "SimHub motion output  [5]"); snprintf(val, vs, "%s", g_simOn ? "On" : "Off"); break;
-        case 23: snprintf(name, ns, "SimHub UDP port"); snprintf(val, vs, "%d", g_simPort); break;
+            snprintf(name, ns, "%s", trFxName(i - 90)); snprintf(val, vs, "%d %%", g_fx[g_fxDev][i - 90]); break;
+        case 100: snprintf(name, ns, "%s  [5 = switch]", tr("item.ffb_adjusting", "Adjusting")); snprintf(val, vs, "%s", g_fxDev ? tr("val.joystick", "Joystick") : tr("val.wheel", "Wheel")); break;
+        case 68: snprintf(name, ns, "%s  [5]", tr("item.ffb_tp", "Force feedback in third person")); snprintf(val, vs, "%s", g_ffbTp ? tr("val.on_tool_fx", "On (tool effects)") : tr("val.off_light_ctr", "Off (light centring)")); break;
+        case 67: { const char *dm[] = {sOff, tr("val.wheel", "Wheel"), tr("val.joystick", "Joystick"), tr("val.both", "Both")}; snprintf(name, ns, "%s", tr("item.ffb_debug", "Debug overlay")); snprintf(val, vs, "%s", dm[g_ffbDbgMode & 3]); break; }
+        case 64: snprintf(name, ns, "%s  [5]", tr("item.cab_mouse_lock", "Lock mouse look in the cockpit")); snprintf(val, vs, "%s", g_mouseBlock ? sOn : sOff); break;
+        case 81: snprintf(name, ns, "%s  [5]", tr("item.ffb_on", "Force feedback")); snprintf(val, vs, "%s", g_ffbOn ? sOn : sOff); break;
+        case 82: snprintf(name, ns, "%s", tr("item.ffb_wheel_str", "Wheel strength")); snprintf(val, vs, "%d %%", g_ffbGain); break;
+        case 89: snprintf(name, ns, "%s", tr("item.ffb_stick_str", "Joystick strength")); snprintf(val, vs, "%d %%", g_ffbStickPct); break;
+        case 85: snprintf(name, ns, "%s", tr("item.ffb_spring", "Centring spring / damper")); snprintf(val, vs, "%d %%", g_ffbSpring); break;
+        case 86: snprintf(name, ns, "%s", tr("item.ffb_effects", "Effects (slope, jolts, rumble)")); snprintf(val, vs, "%d %%", g_ffbFx); break;
+        case 83: snprintf(name, ns, "%s", tr("val.wheel", "Wheel")); snprintf(val, vs, "%.40s", !g_ffbWheel[0] ? tr("val.auto", "Auto") : (!strcmp(g_ffbWheel, "none") ? tr("val.none", "None") : g_ffbWheel)); break;
+        case 84: snprintf(name, ns, "%s", tr("item.ffb_stick_2ax", "Joystick (2 axes)")); snprintf(val, vs, "%.40s", !g_ffbStick[0] ? tr("val.auto", "Auto") : (!strcmp(g_ffbStick, "none") ? tr("val.none", "None") : g_ffbStick)); break;
+        case 87: snprintf(name, ns, "%s", g_ffbTestMs ? tr("item.ffb_test_run", "Test: RUNNING (5 = stop)") : tr("item.ffb_test", "Test: push right, left, rumble  [5]")); break;
+        case 88: snprintf(name, ns, "%s", tr("item.status", "Status")); snprintf(val, vs, "%.60s", !strcmp(g_ffbStatus, "Off") ? sOff : g_ffbStatus); break;
+        case 22: snprintf(name, ns, "%s  [5]", tr("item.sim_on", "SimHub motion output")); snprintf(val, vs, "%s", g_simOn ? sOn : sOff); break;
+        case 23: snprintf(name, ns, "%s", tr("item.sim_port", "SimHub UDP port")); snprintf(val, vs, "%d", g_simPort); break;
         case 43: {
-            snprintf(name, ns, "Vehicle for SimHub profile");
-            if (g_vehSel > 0) snprintf(val, vs, "%s", kVehName[g_vehSel - 1]);
-            else if (g_vehDet >= 0) snprintf(val, vs, "Auto: %s", kVehName[g_vehDet]);
-            else snprintf(val, vs, "Auto");
+            snprintf(name, ns, "%s", tr("item.sim_vehicle", "Vehicle for SimHub profile"));
+            if (g_vehSel > 0) snprintf(val, vs, "%s", trVehName(g_vehSel - 1));
+            else if (g_vehDet >= 0) snprintf(val, vs, "%s: %s", tr("val.auto", "Auto"), trVehName(g_vehDet));
+            else snprintf(val, vs, "%s", tr("val.auto", "Auto"));
             break;
         }
-        case 53: snprintf(name, ns, "Third person motion (experimental)  [5]"); snprintf(val, vs, "%s", g_tpTrack ? "On" : "Off (held)"); break;
-        case 42: snprintf(name, ns, "View switch smoothing"); snprintf(val, vs, "%.1f s", g_simRampS); break;
-        case 24: snprintf(name, ns, "Motion smoothing"); snprintf(val, vs, "%.0f ms", g_simSmoothMs); break;
-        case 25: snprintf(name, ns, "Status"); snprintf(val, vs, "%s", g_simStatus == 0 ? "Disabled" : (g_simStatus == 1 ? "Idle, not in a vehicle" : "Sending motion")); break;
-        case 17: snprintf(name, ns, "Head-coupled camera (culling)  [5]"); snprintf(val, vs, "%s", g_couple ? (gamecam::directControl() ? "On (not needed: camera hook)" : "On") : "Off"); break;
-        default: snprintf(name, ns, "First person: pitch"); snprintf(val, vs, "%+.0f deg", g_fpPitch); break;
+        case 53: snprintf(name, ns, "%s  [5]", tr("item.sim_tp", "Third person motion (experimental)")); snprintf(val, vs, "%s", g_tpTrack ? sOn : tr("val.off_held", "Off (held)")); break;
+        case 42: snprintf(name, ns, "%s", tr("item.sim_ramp", "View switch smoothing")); snprintf(val, vs, "%.1f s", g_simRampS); break;
+        case 24: snprintf(name, ns, "%s", tr("item.sim_smooth", "Motion smoothing")); snprintf(val, vs, "%.0f ms", g_simSmoothMs); break;
+        case 25: snprintf(name, ns, "%s", tr("item.status", "Status")); snprintf(val, vs, "%s", g_simStatus == 0 ? tr("val.disabled", "Disabled") : (g_simStatus == 1 ? tr("val.sim_idle", "Idle, not in a vehicle") : tr("val.sim_sending", "Sending motion"))); break;
+        case 17: snprintf(name, ns, "%s  [5]", tr("item.couple_head", "Head-coupled camera (culling)")); snprintf(val, vs, "%s", g_couple ? (gamecam::directControl() ? tr("val.on_not_needed", "On (not needed: camera hook)") : sOn) : sOff); break;
+        default: snprintf(name, ns, "%s", tr("item.fp_pitch", "First person: pitch")); snprintf(val, vs, "%+.0f %s", g_fpPitch, tr("unit.deg", "deg")); break;
     }
 }
 static bool g_adjFine = false;  // v1.0.7: Shift held (or Shift + numpad 4 / 6, which Windows turns into the arrow keys): finer music-card steps
@@ -4130,29 +4154,35 @@ static void loadingRender(double t, uint8_t *rgba, uint32_t W, uint32_t H) {
         const float a0 = (float)std::fmod(t * 240.0, 360.0);
         g.DrawArc(&arc, cx - R, cy - R, 2 * R, 2 * R, a0 - 90.0f, 100.0f);
         if (g_flat) {  // v0.9.97: flat mode panel instead of the loading text
-            g.DrawString(L"FLAT MODE", -1, &fBig, PointF(206.0f, 116.0f), &nf, &bInk);
-            Font fTip(&fam, 19.0f, FontStyleBold, UnitPixel);
+            const std::wstring ft = i18n::trWS("ov.flat_mode", L"FLAT MODE");
+            Font fFlatBig(&fam, ft.size() > 9 ? 54.0f : 68.0f, FontStyleBold, UnitPixel);
+            g.DrawString(ft.c_str(), -1, &fFlatBig, PointF(206.0f, ft.size() > 9 ? 122.0f : 116.0f), &nf, &bInk);
+            Font fTip(&fam, 18.5f, FontStyleBold, UnitPixel);
             StringFormat wf;
             const std::string k8 = vkDisplay(g_keyFlat);
-            const std::wstring msg = L"Playing on the monitor. Press " + std::wstring(k8.begin(), k8.end()) + L" to return to VR. The VR menu key shows the SimHub / FFB menu on the monitor.";
+            const std::wstring msg = i18n::trFmtW("ov.flat_mode_msg", L"Playing on the monitor. Press {0} to return to VR. The VR menu key shows the SimHub / FFB menu on the monitor.", {wide(k8.c_str())});
             g.DrawString(msg.c_str(), -1, &fTip,
-                         RectF(206.0f, 208.0f, 372.0f, 64.0f), &wf, &bGrey);
+                         RectF(206.0f, 204.0f, 372.0f, 68.0f), &wf, &bGrey);
             goto done;
         }
         {
         const int dots = (int)(t * 2.5) % 4;
-        std::wstring lt = L"LOADING";
+        std::wstring lt = i18n::trWS("ov.loading", L"LOADING");
+        const size_t baseLen = lt.size();
         for (int i = 0; i < dots; i++) lt += L".";
-        g.DrawString(lt.c_str(), -1, &fBig, PointF(206.0f, 116.0f), &nf, &bInk);
+        Font fLoadBig(&fam, baseLen > 7 ? 48.0f : 68.0f, FontStyleBold, UnitPixel);
+        g.DrawString(lt.c_str(), -1, &fLoadBig, PointF(206.0f, baseLen > 7 ? 128.0f : 116.0f), &nf, &bInk);
         static double lastT = 1e9;
         static int tipBase = -1;
         const int nTips = (int)(sizeof kLoadTips / sizeof kLoadTips[0]);
         if (t < lastT || tipBase < 0) tipBase = (tipBase < 0 ? (int)(GetTickCount64() / 7 % (unsigned)nTips) : tipBase + 1 + (int)(t * 1000.0) % 3);  // a new loading started: begin on a different phrase
         lastT = t;
         const int tip = (tipBase + (int)(t / 5.0)) % nTips;  // then a new phrase every 5 s
+        char tk[24];
+        snprintf(tk, sizeof tk, "tip.%d", tip + 1);
         Font fTip(&fam, 19.0f, FontStyleBold, UnitPixel);
         StringFormat wf;
-        g.DrawString(kLoadTips[tip], -1, &fTip, RectF(206.0f, 208.0f, 372.0f, 64.0f), &wf, &bGrey);
+        g.DrawString(i18n::trW(tk, kLoadTips[tip]), -1, &fTip, RectF(206.0f, 208.0f, 372.0f, 64.0f), &wf, &bGrey);
         }
     done:;
     }
@@ -4278,17 +4308,17 @@ static void drawPanel() {
                 SolidBrush numInk(cInk);
                 g.FillPath(&numInk, &np);
             }
-            stamp(560, 214, 230, 46, -5.0f, L"RECENTERING", 24);
-            Font &fTxt = F(true, 17, true);
-            text(L"SIT IN YOUR DRIVING POSITION, LOOK STRAIGHT AHEAD.", fTxt, cInk, 80, 548, 620, StringAlignmentCenter);
-            text(L"PRESS THE RECENTER KEY TO SKIP THE WAIT.", fTxt, cGrey, 80, 578, 620, StringAlignmentCenter);
+            stamp(560, 214, 230, 46, -5.0f, i18n::trWS("ov.recentering", L"RECENTERING"), 24);
+            Font &fTxt = F(true, 16, true);
+            text(i18n::trWS("ov.recenter_sit", L"SIT IN YOUR DRIVING POSITION, LOOK STRAIGHT AHEAD."), fTxt, cInk, 70, 548, 640, StringAlignmentCenter);
+            text(i18n::trWS("ov.recenter_skip", L"PRESS THE RECENTER KEY TO SKIP THE WAIT."), fTxt, cGrey, 70, 578, 640, StringAlignmentCenter);
             g.ResetTransform();
         } else if (!g_panelOpen && ffbOverlayOn()) {  // force feedback debug overlay (v0.9.70): live output per device
             SolidBrush bg(Color(235, 24, 26, 22));
             g.FillRectangle(&bg, 0.0f, 0.0f, (float)PANEL_W, (float)PANEL_H);
             Font &fH = F(false, 26, true), &fL = F(false, 19, false), &fV = F(true, 17, true), &fS = F(true, 15, false);
             const Color cTxt(255, 232, 226, 208), cDim(255, 150, 146, 132), cBar(255, 214, 160, 60), cTool(255, 120, 190, 120), cNeg(255, 110, 170, 230);
-            text(L"FORCE FEEDBACK  DEBUG", fH, cTxt, 20, 10, 740, StringAlignmentNear);
+            text(i18n::trWS("ov.ffb_debug_title", L"FORCE FEEDBACK  DEBUG"), fH, cTxt, 20, 10, 740, StringAlignmentNear);
             int shown[2], ns = 0;
             if (g_ffbDbgMode & 1) shown[ns++] = 0;
             if (g_ffbDbgMode & 2) shown[ns++] = 1;
@@ -4297,10 +4327,10 @@ static void drawPanel() {
                 const int r = shown[c];
                 const FfbDbg d = g_ffbDbg[r];
                 const float x0 = 20.0f + c * colW, bx = x0 + 150.0f, bw = colW - 175.0f;
-                std::wstring title = r ? L"JOYSTICK" : L"WHEEL";
+                std::wstring title = r ? i18n::trWS("ov.ffb_joystick", L"JOYSTICK") : i18n::trWS("ov.ffb_wheel", L"WHEEL");
                 text(title, fH, r ? cTool : cBar, x0, 52, colW - 10, StringAlignmentNear);
-                text(d.on ? wide(d.name) : std::wstring(L"(no device)"), fS, cDim, x0, 86, colW - 10, StringAlignmentNear);
-                text(d.test ? L"TEST" : (d.tp ? (g_ffbTp ? L"THIRD PERSON (tool effects)" : L"THIRD PERSON (off, light centring)") : (d.live ? L"DRIVING" : L"IDLE (light centring)")), fS, d.test ? cRed : cDim, x0, 106, colW - 10, StringAlignmentNear);
+                text(d.on ? wide(d.name) : i18n::trWS("ov.ffb_no_dev", L"(no device)"), fS, cDim, x0, 86, colW - 10, StringAlignmentNear);
+                text(d.test ? i18n::trWS("ov.ffb_st_test", L"TEST") : (d.tp ? (g_ffbTp ? i18n::trWS("ov.ffb_st_tp_on", L"THIRD PERSON (tool effects)") : i18n::trWS("ov.ffb_st_tp_off", L"THIRD PERSON (off, light centring)")) : (d.live ? i18n::trWS("ov.ffb_st_driving", L"DRIVING") : i18n::trWS("ov.ffb_st_idle", L"IDLE (light centring)"))), fS, d.test ? cRed : cDim, x0, 106, colW - 10, StringAlignmentNear);
                 float y = 138.0f;
                 auto bar = [&](const wchar_t *lab, float v, bool sgn, const Color &col, const wchar_t *extra) {
                     text(lab, fL, cTxt, x0, y, 150, StringAlignmentNear);
@@ -4318,26 +4348,26 @@ static void drawPanel() {
                     y += 34.0f;
                 };
                 if (!d.on) continue;
-                bar(L"Centring", d.spring, false, cBar, nullptr);
-                bar(L"Damper", d.damper, false, cBar, nullptr);
-                bar(r ? L"Push X" : L"Push", d.x, true, cBar, nullptr);
-                if (r) bar(L"Push Y", d.y, true, cBar, nullptr);
+                bar(i18n::trW("ov.ffb_bar_centring", L"Centring"), d.spring, false, cBar, nullptr);
+                bar(i18n::trW("ov.ffb_bar_damper", L"Damper"), d.damper, false, cBar, nullptr);
+                bar(r ? i18n::trW("ov.ffb_bar_push_x", L"Push X") : i18n::trW("ov.ffb_bar_push", L"Push"), d.x, true, cBar, nullptr);
+                if (r) bar(i18n::trW("ov.ffb_bar_push_y", L"Push Y"), d.y, true, cBar, nullptr);
                 wchar_t hz[16];
                 swprintf(hz, 16, L"%.0f Hz", d.hz);
-                bar(L"Rumble", d.rumble, false, cBar, hz);
-                bar(L"  slope", d.slope, false, cDim, nullptr);
-                bar(L"  load", d.load, false, cDim, nullptr);
-                bar(L"  jolt", d.jolt, false, cDim, nullptr);
+                bar(i18n::trW("ov.ffb_bar_rumble", L"Rumble"), d.rumble, false, cBar, hz);
+                bar(i18n::trW("ov.ffb_bar_slope", L"  slope"), d.slope, false, cDim, nullptr);
+                bar(i18n::trW("ov.ffb_bar_load", L"  load"), d.load, false, cDim, nullptr);
+                bar(i18n::trW("ov.ffb_bar_jolt", L"  jolt"), d.jolt, false, cDim, nullptr);
                 if (r) {
                     wchar_t en[24];
                     swprintf(en, 24, L"%.0f ent.", d.entries);
-                    bar(L"Tool", d.tool, false, cTool, en);
-                    bar(L"  grinding", d.grind, false, cTool, nullptr);
-                    bar(L"  thud", d.thud, false, cTool, nullptr);
-                    bar(L"  emptying", d.dump, false, cTool, nullptr);
+                    bar(i18n::trW("ov.ffb_bar_tool", L"Tool"), d.tool, false, cTool, en);
+                    bar(i18n::trW("ov.ffb_bar_grind", L"  grinding"), d.grind, false, cTool, nullptr);
+                    bar(i18n::trW("ov.ffb_bar_thud", L"  thud"), d.thud, false, cTool, nullptr);
+                    bar(i18n::trW("ov.ffb_bar_empty", L"  emptying"), d.dump, false, cTool, nullptr);
                 }
             }
-            text(L"VR menu > FFB > Debug overlay to switch off", fS, cDim, 20, (float)PANEL_H - 30.0f, 740, StringAlignmentNear);
+            text(i18n::trWS("ov.ffb_debug_off_hint", L"VR menu > FFB > Debug overlay to switch off"), fS, cDim, 20, (float)PANEL_H - 30.0f, 740, StringAlignmentNear);
         } else {
             SolidBrush sh(Color(90, 0, 0, 0)), paper(cPaper), ink(cInk);
             g.FillRectangle(&sh, 24.0f, 38.0f, 736.0f, 650.0f);
@@ -4352,9 +4382,9 @@ static void drawPanel() {
                 g.FillRectangle(&slot, 340.0f, 24.0f, 88.0f, 9.0f);
             }
             Font &fTitle = F(false, 40, true), &fSmall = F(false, 16, true), &fTab = F(false, NTAB > 10 ? 11 : 12, true);
-            text(flatMenu() ? L"SIMHUB / FFB" : L"VR OPTIONS", fTitle, cInk, 48, 58, 420, StringAlignmentNear);
+            text(flatMenu() ? i18n::trWS("panel.title_flat", L"SIMHUB / FFB") : i18n::trWS("panel.title_vr", L"VR OPTIONS"), fTitle, cInk, 48, 58, 420, StringAlignmentNear);
             text(L"DIRT TOWN", fSmall, cGrey, 500, 84, 232, StringAlignmentFar);
-            if (!flatMenu()) text(g_menuDrag ? L"MOVING..." : L"DRAG TITLE: MOVE   RIGHT CLICK: CENTRE", F(false, 11, true), g_menuDrag ? cRed : cGrey, 300, 62, 432, StringAlignmentFar);
+            if (!flatMenu()) text(g_menuDrag ? i18n::trWS("panel.moving", L"MOVING...") : i18n::trWS("panel.drag_hint", L"DRAG TITLE: MOVE   RIGHT CLICK: CENTRE"), F(false, 11, true), g_menuDrag ? cRed : cGrey, 260, 62, 472, StringAlignmentFar);
             g.FillRectangle(&ink, 48.0f, 116.0f, 684.0f, 4.0f);
             g_panelHits.clear();
             auto mcIn = [&](float x0, float y0, float x1, float y1) { return g_mcx >= x0 && g_mcx <= x1 && g_mcy >= y0 && g_mcy <= y1; };
@@ -4362,12 +4392,12 @@ static void drawPanel() {
             for (int t = 0; t < NTAB; t++) nShown += tabShown(t) ? 1 : 0;
             for (int t = 0, k = 0; t < NTAB; t++) {
                 if (!tabShown(t)) continue;
-                std::string up = TAB_NAMES[t];
-                for (char &ch : up) ch = (char)toupper((unsigned char)ch);
+                std::wstring up = wide(i18n::tr(TAB_I18N[t], TAB_NAMES[t]));
+                for (wchar_t &ch : up) ch = (wchar_t)towupper(ch);
                 const float w = 684.0f / (float)nShown, x0 = 48.0f + (k++) * w;
                 g_panelHits.push_back({x0, 134.0f, x0 + w, 182.0f, 0, t});
-                if (t == g_panelTab) stamp(x0 + w / 2, 156, w - 4, 40, -2.0f, wide(up.c_str()), NTAB > 10 ? 12 : 13);
-                else text(wide(up.c_str()), fTab, cGrey, x0, 144, w, StringAlignmentCenter);
+                if (t == g_panelTab) stamp(x0 + w / 2, 156, w - 4, 40, -2.0f, up, NTAB > 10 ? 11.5f : 13.0f);
+                else text(up, fTab, cGrey, x0, 144, w, StringAlignmentCenter);
             }
             Font &fLab = F(false, 24, false), &fLabSel = F(false, 24, true), &fVal = F(true, 22, true), &fHint = F(true, 14, true);
             const int n = tabCount(g_panelTab);
@@ -4387,8 +4417,10 @@ static void drawPanel() {
             if (scr > n - vis) scr = n - vis;
             if (scr < 0) scr = 0;
             if (n > vis) {
-                wchar_t sr[96];
-                swprintf(sr, 96, L"%ls ROWS %d-%d OF %d %ls  \x00B7  MOUSE WHEEL SCROLLS", scr > 0 ? L"\x25B2" : L"", scr + 1, scr + vis, n, scr + vis < n ? L"\x25BC" : L"");
+                const std::wstring sr = (scr > 0 ? std::wstring(L"\x25B2 ") : std::wstring()) +
+                    i18n::trFmtW("panel.scroll_rows", L"ROWS {0}-{1} OF {2}", {std::to_wstring(scr + 1), std::to_wstring(scr + vis), std::to_wstring(n)}) +
+                    (scr + vis < n ? std::wstring(L" \x25BC") : std::wstring()) + L"  \x00B7  " +
+                    i18n::trWS("panel.scroll_wheel", L"MOUSE WHEEL SCROLLS");
                 text(sr, fHint, cRed, 48, 184, 684, StringAlignmentFar);
             }
             for (int row = scr; row < n && row < scr + vis; row++) {
@@ -4406,9 +4438,10 @@ static void drawPanel() {
                 const float labEnd = 72 + textW(lab, fl);
                 float valStart = 724;
                 const std::string v = val;
-                const bool isToggle = id != 9 && id != 54 && id != 70 && (v == "On" || v.rfind("Off", 0) == 0);
+                const char *sOn = i18n::tr("val.on", "On"), *sOff = i18n::tr("val.off", "Off");
+                const bool isToggle = id != 9 && id != 54 && id != 70 && (v == sOn || v.rfind(sOff, 0) == 0);
                 if (isToggle) {
-                    const bool on = v == "On";
+                    const bool on = v == sOn;
                     Pen box(cInk, 2.5f);
                     g.DrawRectangle(&box, 702.0f, y + 1.0f, 26.0f, 26.0f);
                     if (on) {
@@ -4421,7 +4454,7 @@ static void drawPanel() {
                     g_panelHits.push_back({694.0f, y - 3.0f, 738.0f, y + 31.0f, 5, row});
                     valStart = 694;
                     if (id == 3 && g_fpOn && g_inVeh) {
-                        const std::wstring w = L"PAUSED IN VEHICLE";
+                        const std::wstring w = i18n::trWS("panel.paused_in_veh", L"PAUSED IN VEHICLE");
                         text(w, fHint, cRed, 694 - 240, y + 6, 240, StringAlignmentFar);
                         valStart = 694 - textW(w, fHint) - 6;
                     }
@@ -4430,7 +4463,7 @@ static void drawPanel() {
                     rrect(bp, 620, y - 1, 108, 30, 4);
                     SolidBrush dark(cInk);
                     g.FillPath(&dark, &bp);
-                    text(L"PRESS 5", fHint, cPaper, 620, y + 6, 108, StringAlignmentCenter);
+                    text(i18n::trWS("panel.press_5", L"PRESS 5"), fHint, cPaper, 620, y + 6, 108, StringAlignmentCenter);
                     g_panelHits.push_back({620.0f, y - 1.0f, 728.0f, y + 29.0f, 4, row});
                     valStart = 610;
                 } else if (keyRowPtr(id)) {  // key cap
@@ -4513,22 +4546,23 @@ static void drawPanel() {
             dots.SetDashStyle(DashStyleDot);
             g.DrawLine(&dots, 48.0f, 590.0f, 732.0f, 590.0f);
             if (g_panelTab == 4) {
-                text(g_simStatus == 0 ? L"STATUS:  DISABLED" : (g_simStatus == 1 ? L"STATUS:  IDLE, NOT IN A VEHICLE" : L"STATUS:  SENDING MOTION"), fHint, cInk, 48, 524, 684, StringAlignmentNear);
-                text(L"EXPERIMENTAL: data may be jumpy. Keep the rig safe to stop.", fHint, cRed, 48, 544, 684, StringAlignmentNear);
+                text(g_simStatus == 0 ? i18n::trWS("panel.sim_st_disabled", L"STATUS:  DISABLED") : (g_simStatus == 1 ? i18n::trWS("panel.sim_st_idle", L"STATUS:  IDLE, NOT IN A VEHICLE") : i18n::trWS("panel.sim_st_sending", L"STATUS:  SENDING MOTION")), fHint, cInk, 48, 524, 684, StringAlignmentNear);
+                text(i18n::trWS("panel.sim_exp_warn", L"EXPERIMENTAL: data may be jumpy. Keep the rig safe to stop."), fHint, cRed, 48, 544, 684, StringAlignmentNear);
                 {
-                    char lv[120];
-                    snprintf(lv, sizeof lv, "LIVE   PITCH %+.1f   ROLL %+.1f   SPEED %.0f KM/H", g_livePitch, g_liveRoll, g_liveSpeed);
+                    char lv[160];
+                    snprintf(lv, sizeof lv, i18n::tr("panel.sim_live_fmt", "LIVE   PITCH %+.1f   ROLL %+.1f   SPEED %.0f KM/H"), g_livePitch, g_liveRoll, g_liveSpeed);
                     text(wide(lv), fHint, cInk, 48, 564, 684, StringAlignmentNear);
                 }
             }
             char st[200];
-            if (flatMenu()) snprintf(st, sizeof st, "%.0f GAME FPS", g_fps);
-            else snprintf(st, sizeof st, "%.0f GAME FPS  |  HEADSET WAIT %.1f MS", g_fps, g_waitAvg);
-            for (char *q = st; *q; ++q) *q = (char)toupper((unsigned char)*q);
-            text(wide(st), fHint, Color(255, 70, 110, 70), 48, 598, 690, StringAlignmentNear);
-            text(L"NUMPAD  7 / 9  TAB   \x00B7   8 / 2  SELECT   \x00B7   4 / 6  CHANGE   \x00B7   5  ACTION", fHint, cGrey, 48, 626, 690, StringAlignmentNear);
-            text(L"DIRT TOWN VR " VR_VERSION_W L"  \x00B7  MOD BY LAFFER", fHint, cGrey, 48, 598, 684, StringAlignmentFar);
-            text(L"F4  CLOSE + SAVE   \x00B7   MOUSE: CLICK / ARROWS / WHEEL   \x00B7   NUMLOCK ON", fHint, cGrey, 48, 648, 690, StringAlignmentNear);
+            if (flatMenu()) snprintf(st, sizeof st, i18n::tr("panel.fps_flat_fmt", "%.0f GAME FPS"), g_fps);
+            else snprintf(st, sizeof st, i18n::tr("panel.fps_vr_fmt", "%.0f GAME FPS  |  HEADSET WAIT %.1f MS"), g_fps, g_waitAvg);
+            std::wstring wst = wide(st);
+            for (wchar_t &ch : wst) ch = (wchar_t)towupper(ch);
+            text(wst, fHint, Color(255, 70, 110, 70), 48, 598, 690, StringAlignmentNear);
+            text(i18n::trWS("panel.footer_numpad", L"NUMPAD  7 / 9  TAB   \x00B7   8 / 2  SELECT   \x00B7   4 / 6  CHANGE   \x00B7   5  ACTION"), fHint, cGrey, 48, 626, 690, StringAlignmentNear);
+            text(L"DIRT TOWN VR " VR_VERSION_W L"  \x00B7  " + i18n::trWS("panel.mod_by_laffer", L"MOD BY LAFFER"), fHint, cGrey, 48, 598, 684, StringAlignmentFar);
+            text(i18n::trWS("panel.footer_close", L"F4  CLOSE + SAVE   \x00B7   MOUSE: CLICK / ARROWS / WHEEL   \x00B7   NUMLOCK ON"), fHint, cGrey, 48, 648, 690, StringAlignmentNear);
             {   // mouse cursor
                 PointF cp[7] = {PointF(g_mcx, g_mcy), PointF(g_mcx, g_mcy + 24.0f), PointF(g_mcx + 6.0f, g_mcy + 18.5f), PointF(g_mcx + 11.0f, g_mcy + 29.0f),
                                 PointF(g_mcx + 15.0f, g_mcy + 27.0f), PointF(g_mcx + 10.5f, g_mcy + 17.0f), PointF(g_mcx + 18.0f, g_mcy + 17.0f)};
@@ -4727,10 +4761,9 @@ static void drawHud(double P, std::vector<unsigned char> &out) {
         text(s, fMid, cTxt, 140, 14, 220, StringAlignmentNear);
         swprintf(s, 96, L"%.1f ms", k ? sum / k : 0.0);
         text(s, fSm, cDim, 140, 38, 220, StringAlignmentNear);
-        swprintf(s, 96, L"missed %d / %u", miss, have);
-        text(s, fMid, miss ? cBad : cGood, 300, 14, 206, StringAlignmentFar);
-        swprintf(s, 96, L"%s", g_dual ? L"both eyes each frame" : L"eyes alternate");
-        text(s, fSm, cDim, 300, 38, 206, StringAlignmentFar);
+        const std::wstring ms = i18n::trFmtW("hud.missed_fmt", L"missed {0} / {1}", {std::to_wstring(miss), std::to_wstring(have)});
+        text(ms, fMid, miss ? cBad : cGood, 300, 14, 206, StringAlignmentFar);
+        text(g_dual ? i18n::trWS("hud.both_eyes", L"both eyes each frame") : i18n::trWS("hud.alt_eyes", L"eyes alternate"), fSm, cDim, 300, 38, 206, StringAlignmentFar);
         // load bars
         auto bar = [&](float y, const wchar_t *lab, float pct, const wchar_t *val) {
             text(lab, fMid, cTxt, 16, y - 2, 60, StringAlignmentNear);
@@ -4744,7 +4777,7 @@ static void drawHud(double P, std::vector<unsigned char> &out) {
             text(val, fNum, cTxt, 252, y, 254, StringAlignmentNear);
         };
         const float lc = g_loadCpu.load(), lk = g_loadCore.load(), lg = g_loadGpu.load();
-        if (lc >= 0.0f) swprintf(s, 96, L"%3.0f%%  core %3.0f%%  %4.1f ms", lc, lk, g_hudCpuMs); else swprintf(s, 96, L" --   %4.1f ms", g_hudCpuMs);
+        if (lc >= 0.0f) swprintf(s, 96, L"%3.0f%%  %ls %3.0f%%  %4.1f ms", lc, i18n::trW("hud.core", L"core"), lk, g_hudCpuMs); else swprintf(s, 96, L" --   %4.1f ms", g_hudCpuMs);
         bar(70, L"CPU", lc, s);
         if (lg >= 0.0f) swprintf(s, 96, L"%3.0f%%  %4.1f ms", lg, g_hudGpuMs); else swprintf(s, 96, L" --   %4.1f ms", g_hudGpuMs);
         bar(98, L"GPU", lg, s);
@@ -4856,16 +4889,16 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out, in
         const bool radio = mi.source == music::SRC_RADIO;
         wchar_t s[160];
         // line 1: source, position in the list / station, state
-        if (radio) swprintf(s, 160, L"INTERNET RADIO  \x00B7  %d / %d", mi.index + 1, mi.count);
-        else if (mi.count > 0) swprintf(s, 160, L"LOCAL MUSIC  \x00B7  %d / %d%ls", mi.index + 1, mi.count, mi.shuffle ? L"  \x00B7  SHUFFLE" : L"");
-        else swprintf(s, 160, L"LOCAL MUSIC");
+        if (radio) swprintf(s, 160, L"%ls  \x00B7  %d / %d", i18n::trW("mus.card_radio", L"INTERNET RADIO"), mi.index + 1, mi.count);
+        else if (mi.count > 0) swprintf(s, 160, L"%ls  \x00B7  %d / %d%ls%ls", i18n::trW("mus.card_local", L"LOCAL MUSIC"), mi.index + 1, mi.count, mi.shuffle ? L"  \x00B7  " : L"", mi.shuffle ? i18n::trW("mus.card_shuffle", L"SHUFFLE") : L"");
+        else swprintf(s, 160, L"%ls", i18n::trW("mus.card_local", L"LOCAL MUSIC"));
         text(s, fSm, cDim, 26, 14, 420, StringAlignmentNear);
-        static const wchar_t *stName[] = {L"STOPPED", L"\x25B6  PLAYING", L"\x275A\x275A  PAUSED", L"CONNECTING...", L"ERROR"};
+        const wchar_t *stName[] = {i18n::trW("mus.card_stopped", L"STOPPED"), i18n::trW("mus.card_playing", L"\x25B6  PLAYING"), i18n::trW("mus.card_paused", L"\x275A\x275A  PAUSED"), i18n::trW("mus.card_connecting", L"CONNECTING..."), i18n::trW("mus.card_error", L"ERROR")};
         const int st = mi.state < 0 || mi.state > 4 ? 0 : mi.state;
         const Color stCol[] = {cDim, cGood, cWarn, cWarn, cBad};
         if (const int ps = g_musPlaceSec.load()) {  // v0.10.0: placing in the cab
-            swprintf(s, 160, L"PLACING IN THE CAB  %d", ps);
-            text(s, fSm, cWarn, MUS_W - 330.0f, 14, 306, StringAlignmentFar);
+            const std::wstring pl = i18n::trFmtW("mus.card_placing_fmt", L"PLACING IN THE CAB  {0}", {std::to_wstring(ps)});
+            text(pl, fSm, cWarn, MUS_W - 330.0f, 14, 306, StringAlignmentFar);
         } else text(stName[st], fSm, stCol[st], MUS_W - 230.0f, 14, 206, StringAlignmentFar);
         // lines 2-3: title and artist / album, or for radio the song ("Artist - Title" in the stream) and the station
         std::wstring title = mi.title, sub;
@@ -4880,7 +4913,7 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out, in
             sub = mi.artist;
             if (!mi.album.empty()) sub += (sub.empty() ? L"" : L"  \x00B7  ") + mi.album;
         }
-        if (title.empty()) title = radio ? L"No station" : L"No track";
+        if (title.empty()) title = radio ? i18n::trWS("mus.card_no_station", L"No station") : i18n::trWS("mus.card_no_track", L"No track");
         text(title, fTitle, cTxt, 24, 38, MUS_W - 48.0f, StringAlignmentNear);
         if (st == music::ST_ERROR && !mi.error.empty()) text(mi.error, fSub, cBad, 26, 86, MUS_W - 52.0f, StringAlignmentNear);
         else text(sub, fSub, cDim, 26, 86, MUS_W - 52.0f, StringAlignmentNear);
@@ -4888,12 +4921,13 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out, in
         const float bx = 26.0f, by = 134.0f, bw = 440.0f + (float)(MUS_W - 640);
         SolidBrush back(Color(255, 58, 58, 52)), fill(cAcc);
         if (radio && st != music::ST_ERROR) {
+            const std::wstring lvTxt = i18n::trWS("mus.card_live", L"LIVE");
             GraphicsPath lp;
-            const float lx = bx, lw = 58.0f;
+            const float lx = bx, lw = lvTxt.size() > 4 ? 72.0f : 58.0f;
             lp.AddRectangle(RectF(lx, by - 9.0f, lw, 24.0f));
             SolidBrush live(st == music::ST_PLAYING ? cAcc : Color(255, 90, 88, 80));
             g.FillPath(&live, &lp);
-            text(L"LIVE", fSm, cTxt, lx, by - 7.0f, lw, StringAlignmentCenter);
+            text(lvTxt, fSm, cTxt, lx, by - 7.0f, lw, StringAlignmentCenter);
             if (st == music::ST_PLAYING) text(musTime(mi.pos), fSm, cDim, lx + lw + 12.0f, by - 7.0f, 200, StringAlignmentNear);
         } else if (!radio) {
             g.FillRectangle(&back, bx, by, bw, 8.0f);
@@ -4903,7 +4937,7 @@ static void drawMusic(const music::Info &mi, std::vector<unsigned char> &out, in
             text(tt, fSm, cDim, bx + bw + 8.0f, by - 7.0f, MUS_W - (bx + bw + 8.0f) - 24.0f, StringAlignmentFar);
         }
         // line 5: volume
-        text(L"VOLUME", fSm, cDim, 26, 160, 90, StringAlignmentNear);
+        text(i18n::trWS("mus.card_volume", L"VOLUME"), fSm, cDim, 26, 160, 90, StringAlignmentNear);
         g.FillRectangle(&back, 108.0f, 167.0f, 180.0f, 6.0f);
         SolidBrush vf(cTxt);
         g.FillRectangle(&vf, 108.0f, 167.0f, 1.8f * (float)mi.volume, 6.0f);
@@ -6066,7 +6100,7 @@ static DWORD WINAPI ffbThread(LPVOID) {
         if (tm) WaitForSingleObject(tm, 100); else Sleep(10);
         if (!g_ffbOn || !g_ffbHapReady) {
             if (wasOn) { ffbClose(dev[0]); ffbClose(dev[1]); wasOn = false; logf("ffb: off"); }
-            snprintf(g_ffbStatus, sizeof g_ffbStatus, "%s", g_ffbOn ? "starting..." : "Off");
+            snprintf(g_ffbStatus, sizeof g_ffbStatus, "%s", g_ffbOn ? i18n::tr("val.starting", "starting...") : "Off");
             tScan = -10.0;
             continue;
         }
@@ -6114,8 +6148,8 @@ static DWORD WINAPI ffbThread(LPVOID) {
                 ffbOpen(dev[r], found[pick].first, found[pick].second, r + 1);
             }
             std::string st;
-            for (int r = 0; r < 2; r++) if (dev[r].h) { if (!st.empty()) st += ", "; st += (r ? "stick: " : "wheel: ") + dev[r].name; }
-            snprintf(g_ffbStatus, sizeof g_ffbStatus, "%s", st.empty() ? (found.empty() ? "no force feedback device" : "no device chosen") : st.c_str());
+            for (int r = 0; r < 2; r++) if (dev[r].h) { if (!st.empty()) st += ", "; st += std::string(r ? i18n::tr("ffb.st_stick_prefix", "stick: ") : i18n::tr("ffb.st_wheel_prefix", "wheel: ")) + dev[r].name; }
+            snprintf(g_ffbStatus, sizeof g_ffbStatus, "%s", st.empty() ? (found.empty() ? i18n::tr("ffb.st_no_ffb_dev", "no force feedback device") : i18n::tr("ffb.st_no_dev_chosen", "no device chosen")) : st.c_str());
         }
         double dt = now - tPrev;
         tPrev = now;

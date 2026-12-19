@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdarg>
 #include <cmath>
+#include "i18n.h"
 #include "music.h"
 
 namespace music {
@@ -331,21 +332,21 @@ static void radioThread(RadioStream *rs, std::wstring url) {
     HINTERNET c = nullptr, r = nullptr;
     std::string err;
     for (;;) {
-        if (!crack(url, u) || !session()) { err = "bad station address"; break; }
+        if (!crack(url, u) || !session()) { err = i18n::tr("mus.err_bad_addr", "bad station address"); break; }
         c = WinHttpConnect(session(), u.host.c_str(), u.port, 0);
-        if (!c) { err = "cannot connect"; break; }
+        if (!c) { err = i18n::tr("mus.err_connect", "cannot connect"); break; }
         r = WinHttpOpenRequest(c, L"GET", u.path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, u.https ? WINHTTP_FLAG_SECURE : 0);
-        if (!r) { err = "cannot open the request"; break; }
+        if (!r) { err = i18n::tr("mus.err_request", "cannot open the request"); break; }
         rs->setReq(r);
         WinHttpAddRequestHeaders(r, L"Icy-MetaData: 1\r\n", (DWORD)-1L, WINHTTP_ADDREQ_FLAG_ADD);
         if (rs->isAborted()) break;
         if (!WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !WinHttpReceiveResponse(r, nullptr)) {
-            err = "no answer from the station (error " + std::to_string(GetLastError()) + ")";
+            err = std::string(i18n::tr("mus.err_no_answer", "no answer from the station")) + " (" + std::to_string(GetLastError()) + ")";
             break;
         }
         DWORD code = 0, sz = sizeof code;
         WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz, WINHTTP_NO_HEADER_INDEX);
-        if (code != 200) { err = "the station answered HTTP " + std::to_string(code); break; }
+        if (code != 200) { err = std::string(i18n::tr("mus.err_http", "the station answered HTTP ")) + std::to_string(code); break; }
         sz = 0;
         WinHttpQueryHeaders(r, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, nullptr, &sz, WINHTTP_NO_HEADER_INDEX);
         std::wstring raw(sz / sizeof(wchar_t) + 1, L'\0');
@@ -380,8 +381,8 @@ static void radioThread(RadioStream *rs, std::wstring url) {
         std::string meta;
         for (;;) {
             DWORD n = 0;
-            if (!WinHttpReadData(r, buf.data(), (DWORD)buf.size(), &n)) { if (!rs->isAborted()) err = "connection lost"; break; }
-            if (n == 0) { err = "the station closed the stream"; break; }
+            if (!WinHttpReadData(r, buf.data(), (DWORD)buf.size(), &n)) { if (!rs->isAborted()) err = i18n::tr("mus.err_conn_lost", "connection lost"); break; }
+            if (n == 0) { err = i18n::tr("mus.err_closed", "the station closed the stream"); break; }
             audio.clear();
             for (DWORD i = 0; i < n;) {
                 if (metaint <= 0) { audio.insert(audio.end(), buf.begin() + i, buf.begin() + n); break; }
@@ -687,21 +688,21 @@ struct Player {
     }
     bool setupReader(std::wstring &err) {
         rd->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
-        if (FAILED(rd->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE))) { err = L"no audio in it"; return false; }
+        if (FAILED(rd->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE))) { err = i18n::trWS("mus.err_no_audio", L"no audio in it"); return false; }
         IMFMediaType *t = nullptr;
         MFCreateMediaType(&t);
         t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
         t->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
         HRESULT hr = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, nullptr, t);
         t->Release();
-        if (FAILED(hr)) { err = L"Windows has no decoder for this format"; return false; }
+        if (FAILED(hr)) { err = i18n::trWS("mus.err_no_decoder", L"Windows has no decoder for this format"); return false; }
         IMFMediaType *cur = nullptr;
-        if (FAILED(rd->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, &cur))) { err = L"no audio format"; return false; }
+        if (FAILED(rd->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, &cur))) { err = i18n::trWS("mus.err_no_format", L"no audio format"); return false; }
         if (wfx) { CoTaskMemFree(wfx); wfx = nullptr; }
         hr = MFCreateWaveFormatExFromMFMediaType(cur, &wfx, &wfxSize);
         cur->Release();
-        if (FAILED(hr) || !wfx) { err = L"no audio format"; return false; }
-        if (!voiceFor(wfx)) { err = L"cannot open the audio output"; return false; }
+        if (FAILED(hr) || !wfx) { err = i18n::trWS("mus.err_no_format", L"no audio format"); return false; }
+        if (!voiceFor(wfx)) { err = i18n::trWS("mus.err_no_output", L"cannot open the audio output"); return false; }
         flushOut();
         return true;
     }
@@ -735,7 +736,7 @@ struct Player {
     bool openLocal() {
         if (files.empty()) {
             setInfo([&](Info &i) { i.source = SRC_LOCAL; i.index = -1; i.count = 0; i.title.clear(); i.artist.clear(); i.album.clear(); i.dur = 0; i.pos = 0; }, true);
-            setState(ST_ERROR, L"No music files in " + folder);
+            setState(ST_ERROR, i18n::trFmtW("mus.err_no_files", L"No music files in {0}", {folder}));
             wantPlay = false;
             return false;
         }
@@ -761,7 +762,7 @@ struct Player {
             if (rd) { rd->Release(); rd = nullptr; }
             orderPos = (orderPos + 1) % (int)order.size();
         }
-        setState(ST_ERROR, L"None of the music files could be played");
+        setState(ST_ERROR, i18n::trWS("mus.err_none_playable", L"None of the music files could be played"));
         wantPlay = false;
         return false;
     }
@@ -769,7 +770,7 @@ struct Player {
     bool openRadio() {
         if (stations.empty()) {
             setInfo([&](Info &i) { i.source = SRC_RADIO; i.index = -1; i.count = 0; i.station.clear(); i.title.clear(); }, true);
-            setState(ST_ERROR, L"No stations in " + stationsPath);
+            setState(ST_ERROR, i18n::trFmtW("mus.err_no_stations", L"No stations in {0}", {stationsPath}));
             wantPlay = false;
             return false;
         }
@@ -784,11 +785,11 @@ struct Player {
         rs->AddRef();  // the download thread's reference
         std::thread(radioThread, rs, url).detach();
         std::wstring err;
-        if (!rs->waitHeaders(20000)) { err = fromBytes(rs->error.empty() ? std::string("no answer from the station") : rs->error); }
+        if (!rs->waitHeaders(20000)) { err = fromBytes(rs->error.empty() ? std::string(i18n::tr("mus.err_no_answer", "no answer from the station")) : rs->error); }
         else {
             const std::string ct = rs->contentType;
             radioAac = ct.find("aac") != std::string::npos || ct.find("mp4") != std::string::npos;
-            if (ct.find("ogg") != std::string::npos || ct.find("opus") != std::string::npos || ct.find("flac") != std::string::npos) err = L"Ogg / Opus / FLAC radio streams are not supported, use an MP3 or AAC stream of the station";
+            if (ct.find("ogg") != std::string::npos || ct.find("opus") != std::string::npos || ct.find("flac") != std::string::npos) err = i18n::trWS("mus.err_unsupported_stream", L"Ogg / Opus / FLAC radio streams are not supported, use an MP3 or AAC stream of the station");
             else if (!radioAac && ct.find("mpeg") == std::string::npos && ct.find("mp3") == std::string::npos && !ct.empty())
                 logf("music: unusual content type '%s', trying it as MP3", ct.c_str());
             if (err.empty()) {
@@ -802,7 +803,7 @@ struct Player {
                     at = findFrame(acc, 0, radioAac, f);
                     if (at >= 0 && (size_t)at + f.len + 7 > acc.size()) at = -1;  // wait until the second header is here too
                 }
-                if (at < 0) err = L"no " + std::wstring(radioAac ? L"AAC" : L"MP3") + L" audio found in the stream";
+                if (at < 0) err = i18n::trFmtW("mus.err_no_stream_audio", L"no {0} audio found in the stream", {radioAac ? L"AAC" : L"MP3"});
                 else {
                     acc.erase(acc.begin(), acc.begin() + at);
                     if (!makeDecoder(f, err)) {}
@@ -1195,7 +1196,7 @@ void start(const std::wstring &folder, const std::wstring &stations, int source,
         std::lock_guard<std::mutex> l(g_mx);
         g_info.started = true;
         g_info.state = ST_ERROR;
-        g_info.error = L"Windows Media Feature Pack is not installed";
+        g_info.error = i18n::trWS("mus.err_no_mfp", L"Windows Media Feature Pack is not installed");
         g_info.change++;
         return;
     }
