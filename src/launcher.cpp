@@ -20,7 +20,7 @@
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v1.1.1"
+#define LAUNCHER_VERSION L"v1.1.2"
 // v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same mod files,
 // started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback and the effects
 // (the game reloads vrprobe.ini while it runs).
@@ -357,7 +357,7 @@ static XrRt xrRuntime() {
     else if (!r.system.empty()) { r.name = r.system; r.proc = proc; }
     return r;
 }
-static std::wstring upper(std::wstring s) { for (auto &c : s) c = (wchar_t)towupper(c); return s; }
+static std::wstring upper(std::wstring s) { return i18n::upperW(s); }
 
 static void refresh() {
     g_useOvr = GetPrivateProfileIntW(L"vr", L"backend_openvr", 0, ((g_modDir.empty() ? g_pkgDir : g_modDir) + L"vrprobe.ini").c_str()) != 0;
@@ -1209,6 +1209,13 @@ static void roundRect(GraphicsPath &p, float x, float y, float w, float h, float
     p.CloseFigure();
 }
 
+// The largest size up to px at which s fits into w (translated button texts can be longer than the English ones).
+static float fitPx(Graphics &g, const std::wstring &s, float px, float w) {
+    Font f(g_fam, px, FontStyleBold, UnitPixel);
+    RectF box;
+    g.MeasureString(s.c_str(), -1, &f, PointF(0, 0), &box);
+    return box.Width > w ? (std::max)(9.0f, px * w / box.Width) : px;
+}
 static void stampButton(Graphics &g, int id, const wchar_t *label, float x, float y, float w, float h, bool filled) {
     g_btns.push_back({id, RectF(x, y, w, h)});
     const bool hot = g_hover == id;
@@ -1219,7 +1226,8 @@ static void stampButton(Graphics &g, int id, const wchar_t *label, float x, floa
     Pen pen(cRed, filled ? 3.0f : 2.4f);
     g.DrawPath(&pen, &p);
     if (!filled) { GraphicsPath p2; roundRect(p2, x + 4, y + 4, w - 8, h - 8, 3); Pen p3(cRed, 1.0f); g.DrawPath(&p3, &p2); }
-    text(g, label, g_fam, filled ? 20.0f : 15.0f, FontStyleBold, solid ? cPaper : cRed, x, y + (h - (filled ? 20.0f : 15.0f) * 1.25f) / 2, w, StringAlignmentCenter);
+    const float px = fitPx(g, label, filled ? 20.0f : 15.0f, w);
+    text(g, label, g_fam, px, FontStyleBold, solid ? cPaper : cRed, x, y + (h - px * 1.25f) / 2, w, StringAlignmentCenter);
 }
 
 static void label(Graphics &g, const wchar_t *s, float x, float y) { text(g, s, g_fam, 13.0f, FontStyleBold, cRed, x, y, 300); }
@@ -1491,7 +1499,8 @@ static void paint(HDC hdc) {
 #else
         roundRect(p, -62, -22, 124, 44, 5);
         g.DrawPath(&sp, &p);
-        text(g, i18n::trWS("lc.stamp_vr", L"VR READY"), g_fam, 22.0f, FontStyleBold, cRed, -62, -15, 124, StringAlignmentCenter);
+        const std::wstring vrStamp = i18n::trWS("lc.stamp_vr", L"VR READY");
+        text(g, vrStamp, g_fam, fitPx(g, vrStamp, 22.0f, 120), FontStyleBold, cRed, -62, -15, 124, StringAlignmentCenter);
 #endif
         g.Restore(st);
     }
@@ -1499,10 +1508,14 @@ static void paint(HDC hdc) {
     g.DrawLine(&rule1, 52.0f, 142.0f, W - 52.0f, 142.0f);
     g.DrawLine(&rule2, 52.0f, 147.0f, W - 52.0f, 147.0f);
 
-    // language selector (top left of the paper sheet) + update log / update buttons (top right)
+    // language selector (right of the title) + update log / update buttons (top right)
     {
-        const std::wstring langBtn = i18n::trWS("lc.btn_lang_prefix", L"LANG: ") + upper(i18n::curName());
-        stampButton(g, B_LANG, langBtn.c_str(), 52, 44, 174, 22, false);
+        const std::wstring langBtn = i18n::trWS("lc.btn_lang_prefix", L"LANG: ") + i18n::upperW(i18n::curName());
+#ifdef DT_FLAT
+        stampButton(g, B_LANG, langBtn.c_str(), 316, 80, 174, 22, false);
+#else
+        stampButton(g, B_LANG, langBtn.c_str(), 356, 80, 174, 22, false);
+#endif
     }
 
     // game folder
@@ -1605,7 +1618,7 @@ static void paint(HDC hdc) {
         stampButton(g, B_MUSDIR, i18n::trW("lc.btn_folder", L"FOLDER"), 52, oy7, 70, 28, false);
         text(g, i18n::trWS("lc.opt_music", L"MUSIC PLAYER"), g_fam, 15.0f, FontStyleBold, cInk, 136, oy7 + 1, 300);
         stampButton(g, B_RADIO, i18n::trW("lc.btn_radio_stations", L"RADIO STATIONS"), W - 52 - 154, oy7, 154, 28, false);
-        hint(g, (g_musFolder.empty() ? i18n::trWS("lc.opt_music_win_dir", L"Music: your Windows Music folder") : i18n::trFmtW("lc.opt_music_dir_fmt", L"Music: {0}", {g_musFolder})) + L". " + i18n::trWS("lc.opt_music_h", L"Media keys play / skip; more in the VR menu, Music tab."), cGrey, 136, oy7 + 20, W - 136 - 52);
+        hint(g, (g_musFolder.empty() ? i18n::trWS("lc.opt_music_win_dir", L"Music: your Windows Music folder") : i18n::trFmtW("lc.opt_music_dir_fmt", L"Music: {0}", {g_musFolder})) + L". " + i18n::trWS("lc.opt_music_h", L"Media keys play / skip; more in the VR menu, Music tab."), cGrey, 136, oy7 + 20, W - 136 - 52 - 154 - 8);
         const float oy8 = oy7 + 50.0f;  // v1.0.31: VR menu tabs you do not use
         stampButton(g, B_HIDESIM, g_hideSim ? bOn : bOff, 52, oy8, 70, 28, g_hideSim);
         text(g, i18n::trWS("lc.opt_hide_sim", L"HIDE SIMHUB TAB"), g_fam, 15.0f, FontStyleBold, cInk, 136, oy8 + 1, 460);

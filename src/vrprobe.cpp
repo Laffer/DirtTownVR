@@ -77,7 +77,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.1"
+#define VR_VERSION "v1.1.2"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -3667,7 +3667,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 29: snprintf(name, ns, "%s  [5 = rebind]", tr("item.panel_key", "VR panel key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyPanel) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyPanel).c_str()); break;
         case 133: case 134: case 135: case 136: case 137: {
             const int m = i - 133;
-            snprintf(name, ns, tr("item.mus_key_fmt", "%s key"), trMusKeyName(m));
+            snprintf(name, ns, i18n::trFmt("item.mus_key_fmt", "%s key"), trMusKeyName(m));
             strncat(name, "  [5 = rebind, 4 = clear]", ns - strlen(name) - 1);
             snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyMus[m]) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyMus[m]).c_str());
             break;
@@ -3695,7 +3695,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
                 snprintf(val, vs, "%s", v.c_str());
             } else {
                 snprintf(name, ns, "%s  [5 = reload]", tr("item.mus_stations", "Radio stations"));
-                if (g_musStarted && mi.source == music::SRC_RADIO) snprintf(val, vs, tr("val.in_radio_txt_fmt", "%d in radio.txt"), mi.count); else snprintf(val, vs, "radio.txt");
+                if (g_musStarted && mi.source == music::SRC_RADIO) snprintf(val, vs, i18n::trFmt("val.in_radio_txt_fmt", "%d in radio.txt"), mi.count); else snprintf(val, vs, "radio.txt");
             }
             break;
         }
@@ -3705,8 +3705,8 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             snprintf(name, ns, "%s  [5, 4 = clear]", tr("item.mus_place_cab", "Place player in this cab"));
             if (g_musPlaceSlot >= 0) snprintf(val, vs, "%s", tr("val.look_at_spot", "look at the spot..."));
             else if (!musCabOk()) snprintf(val, vs, "%s", tr("val.get_in_veh_first", "get in a vehicle first"));
-            else if (g_musSpotCur >= 0) snprintf(val, vs, tr("val.cab_placed_fmt", "cab %d of %d: placed"), g_musSpotCur + 1, (int)g_musSpots.size());
-            else snprintf(val, vs, tr("val.cab_not_placed_fmt", "not placed (%d cabs saved)"), (int)g_musSpots.size());
+            else if (g_musSpotCur >= 0) snprintf(val, vs, i18n::trFmt("val.cab_placed_fmt", "cab %d of %d: placed"), g_musSpotCur + 1, (int)g_musSpots.size());
+            else snprintf(val, vs, i18n::trFmt("val.cab_not_placed_fmt", "not placed (%d cabs saved)"), (int)g_musSpots.size());
             break;
         }
         case 144:
@@ -3715,7 +3715,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             break;
         case 153:  // v1.0.6: height on its own, so the card can be made wider / narrower and taller / lower
             if (g_musSpotCur >= 0 && g_musSpotCur < (int)g_musSpots.size()) { snprintf(name, ns, "  %s", tr("item.mus_height_this", "Height (this cab)")); snprintf(val, vs, "%.1f cm", g_musSpots[g_musSpotCur].H * 100.0f); }
-            else { snprintf(name, ns, "  %s", tr("item.mus_height_new", "Height (new spots and popup)")); snprintf(val, vs, tr("val.pct_of_width_fmt", "%.1f %% of width"), g_musAsp * 100.0f); }
+            else { snprintf(name, ns, "  %s", tr("item.mus_height_new", "Height (new spots and popup)")); snprintf(val, vs, i18n::trFmt("val.pct_of_width_fmt", "%.1f %% of width"), g_musAsp * 100.0f); }
             break;
         case 146: case 147: case 148: case 149: case 150: case 151: {  // v0.10.4: fine adjustment of this cab's spot, in the card's own axes
             static const char *nmDef[] = {"Move left / right", "Move down / up", "Move away / nearer", "Turn left / right", "Tilt back / forward", "Roll left / right"};
@@ -3738,7 +3738,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 44: snprintf(name, ns, "%s  [5 = rebind]", tr("item.mouse_blk_key", "Mouse block while driving key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyMouseBlk) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyMouseBlk).c_str()); break;
         case 45: case 46: case 47: case 48: case 65: case 69: case 108: case 138: case 139: case 140: case 141: case 142: {
             const int a = btnRowBind(i);
-            snprintf(name, ns, tr("item.btn_fmt", "%s button"), trBindName(a));
+            snprintf(name, ns, i18n::trFmt("item.btn_fmt", "%s button"), trBindName(a));
             strncat(name, "  [5 = set, 4 = clear]", ns - strlen(name) - 1);
             if (g_padCap == a) snprintf(val, vs, "%s", a == 5 ? tr("val.press_axis", "press it / move the axis...") : tr("val.press_btn", "press a button..."));
             else if (g_bind[a].ax > 0) {
@@ -3756,7 +3756,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         }
         case 49: case 50: case 51: case 52: case 66: case 109: {
             const int a = holdRowBind(i);
-            snprintf(name, ns, tr("item.hold_fmt", "%s hold time"), trBindName(a));
+            snprintf(name, ns, i18n::trFmt("item.hold_fmt", "%s hold time"), trBindName(a));
             if (g_bind[a].hold <= 0.0f) snprintf(val, vs, "%s", tr("val.instant", "Instant"));
             else snprintf(val, vs, "%.1f s", g_bind[a].hold);
             break;
@@ -3822,7 +3822,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 27: snprintf(name, ns, "%s  [5]", tr("item.couple_axes", "Head coupling axes")); snprintf(val, vs, "%s", g_cplAxes ? tr("val.horiz_only", "Horizontal only") : tr("val.both", "Both")); break;
         case 41: snprintf(name, ns, "%s", tr("item.cab_pos_lock", "Cockpit position lock (sway)")); snprintf(val, vs, "%d %%", g_posLock); break;
         case 80: snprintf(name, ns, "%s  [5]", tr("item.cab_rot_lock", "Cockpit rotation lock")); snprintf(val, vs, "%s", g_rotLock ? (g_rotLockOn ? tr("val.on_active", "On (active)") : sOn) : sOff); break;
-        case 106: snprintf(name, ns, "%s  [5]", tr("item.play_flat", "Play flat on the monitor")); snprintf(val, vs, tr("val.back_to_vr_fmt", "%s = back to VR"), vkDisplay(g_keyFlat).c_str()); break;
+        case 106: snprintf(name, ns, "%s  [5]", tr("item.play_flat", "Play flat on the monitor")); snprintf(val, vs, i18n::trFmt("val.back_to_vr_fmt", "%s = back to VR"), vkDisplay(g_keyFlat).c_str()); break;
         case 26: snprintf(name, ns, "%s  [5]", tr("item.loading_scr", "Loading screen")); snprintf(val, vs, "%s", g_loadScr ? sOn : sOff); break;
         case 90: case 91: case 92: case 93: case 94: case 95: case 96: case 97: case 98: case 99:
             snprintf(name, ns, "%s", trFxName(i - 90)); snprintf(val, vs, "%d %%", g_fx[g_fxDev][i - 90]); break;
@@ -4393,7 +4393,7 @@ static void drawPanel() {
             for (int t = 0, k = 0; t < NTAB; t++) {
                 if (!tabShown(t)) continue;
                 std::wstring up = wide(i18n::tr(TAB_I18N[t], TAB_NAMES[t]));
-                for (wchar_t &ch : up) ch = (wchar_t)towupper(ch);
+                up = i18n::upperW(up);
                 const float w = 684.0f / (float)nShown, x0 = 48.0f + (k++) * w;
                 g_panelHits.push_back({x0, 134.0f, x0 + w, 182.0f, 0, t});
                 if (t == g_panelTab) stamp(x0 + w / 2, 156, w - 4, 40, -2.0f, up, NTAB > 10 ? 11.5f : 13.0f);
@@ -4439,7 +4439,7 @@ static void drawPanel() {
                 float valStart = 724;
                 const std::string v = val;
                 const char *sOn = i18n::tr("val.on", "On"), *sOff = i18n::tr("val.off", "Off");
-                const bool isToggle = id != 9 && id != 54 && id != 70 && (v == sOn || v.rfind(sOff, 0) == 0);
+                const bool isToggle = id != 9 && id != 54 && id != 70 && (v == sOn || v == sOff || v.rfind(std::string(sOff) + " (", 0) == 0);  // "Off", "Off (held)"; not "Non reconnu"
                 if (isToggle) {
                     const bool on = v == sOn;
                     Pen box(cInk, 2.5f);
@@ -4550,15 +4550,15 @@ static void drawPanel() {
                 text(i18n::trWS("panel.sim_exp_warn", L"EXPERIMENTAL: data may be jumpy. Keep the rig safe to stop."), fHint, cRed, 48, 544, 684, StringAlignmentNear);
                 {
                     char lv[160];
-                    snprintf(lv, sizeof lv, i18n::tr("panel.sim_live_fmt", "LIVE   PITCH %+.1f   ROLL %+.1f   SPEED %.0f KM/H"), g_livePitch, g_liveRoll, g_liveSpeed);
+                    snprintf(lv, sizeof lv, i18n::trFmt("panel.sim_live_fmt", "LIVE   PITCH %+.1f   ROLL %+.1f   SPEED %.0f KM/H"), g_livePitch, g_liveRoll, g_liveSpeed);
                     text(wide(lv), fHint, cInk, 48, 564, 684, StringAlignmentNear);
                 }
             }
             char st[200];
-            if (flatMenu()) snprintf(st, sizeof st, i18n::tr("panel.fps_flat_fmt", "%.0f GAME FPS"), g_fps);
-            else snprintf(st, sizeof st, i18n::tr("panel.fps_vr_fmt", "%.0f GAME FPS  |  HEADSET WAIT %.1f MS"), g_fps, g_waitAvg);
+            if (flatMenu()) snprintf(st, sizeof st, i18n::trFmt("panel.fps_flat_fmt", "%.0f GAME FPS"), g_fps);
+            else snprintf(st, sizeof st, i18n::trFmt("panel.fps_vr_fmt", "%.0f GAME FPS  |  HEADSET WAIT %.1f MS"), g_fps, g_waitAvg);
             std::wstring wst = wide(st);
-            for (wchar_t &ch : wst) ch = (wchar_t)towupper(ch);
+            wst = i18n::upperW(wst);
             text(wst, fHint, Color(255, 70, 110, 70), 48, 598, 690, StringAlignmentNear);
             text(i18n::trWS("panel.footer_numpad", L"NUMPAD  7 / 9  TAB   \x00B7   8 / 2  SELECT   \x00B7   4 / 6  CHANGE   \x00B7   5  ACTION"), fHint, cGrey, 48, 626, 690, StringAlignmentNear);
             text(L"DIRT TOWN VR " VR_VERSION_W L"  \x00B7  " + i18n::trWS("panel.mod_by_laffer", L"MOD BY LAFFER"), fHint, cGrey, 48, 598, 684, StringAlignmentFar);

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdarg>
+#include <cstring>
 #include <cwctype>
 
 namespace i18n {
@@ -56,6 +57,12 @@ inline std::string wToU8(const std::wstring &w) {
     std::string s((size_t)(n > 0 ? n : 0), '\0');
     if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr);
     return s;
+}
+
+// Capitals for accented letters too (towupper in the C locale leaves them small).
+inline std::wstring upperW(std::wstring w) {
+    if (!w.empty()) CharUpperBuffW(&w[0], (DWORD)w.size());
+    return w;
 }
 
 inline std::string trimA(const std::string &s) {
@@ -110,7 +117,8 @@ inline bool parseFile(const std::wstring &path, std::unordered_map<std::string, 
         if (eq == std::string::npos) continue;
         const std::string key = trimA(t.substr(0, eq));
         if (key.empty()) continue;
-        const std::string val = unescape(trimA(t.substr(eq + 1)));
+        std::string val = unescape(trimA(t.substr(eq + 1)));
+        if (!val.empty() && ln.back() == ' ') val += ' ';  // "WHEEL: ": a prefix keeps one space before what follows it
         if (langNameOnly) {
             if (key == "lang_name") { *langNameOnly = u8toW(val); return true; }
             continue;
@@ -189,6 +197,26 @@ inline bool load(const std::string &codeIn, const std::vector<std::wstring> &bas
 inline const char *tr(const char *key, const char *def) {
     auto it = mapA().find(key);
     return (it != mapA().end() && !it->second.empty()) ? it->second.c_str() : def;
+}
+
+// The printf conversions of a format ("%+.1f" -> 'f', "%%" skipped), in order. Width / precision may differ, '*' is never accepted.
+inline std::string fmtSig(const char *s) {
+    std::string o;
+    for (; *s; s++) {
+        if (*s != '%') continue;
+        if (*++s == '%') continue;
+        while (*s && strchr("-+ #0123456789.", *s)) s++;
+        while (*s && strchr("hlzjtL", *s)) o.push_back(*s++);
+        if (!*s) { o.push_back('?'); break; }  // a lone % at the end
+        o.push_back(*s);
+    }
+    return o;
+}
+// Lookup for text used as a printf format: language files are edited by hand, and a wrong or missing %s / %d would crash the game.
+// A translation whose conversions differ from the built-in English text is not used.
+inline const char *trFmt(const char *key, const char *def) {
+    const char *t = tr(key, def);
+    return t == def || fmtSig(t) == fmtSig(def) ? t : def;
 }
 
 inline const std::string &trS(const char *key, const std::string &def) {

@@ -1,9 +1,5 @@
 # Dirt Town VR
 
-
-> **AI-generated fork notice:** this fork (multi-language support) adds an external translation system (`src/i18n.h`, `lang/*.ini`) and AI-generated translations for **French (`fr.ini`), German (`de.ini`), Spanish (`es.ini`), and Italian (`it.ini`)**. **The code changes and the translations in this fork were generated with AI assistance (Google Antigravity) and are not reviewed by the original author.** Original mod by [Laffer](https://github.com/Laffer/DirtTownVR). Translations may contain mistakes: feel free to correct them.
->
-> **Languages:** the launcher has a **LANG** button (top left) that cycles through every `lang/<code>.ini` file found next to the launcher; the choice is saved as `language=<code>` in `vrprobe.ini` and applies to the launcher *and* the in-game VR menu / overlays. To add a language, copy `lang/en.ini` to `lang/<code>.ini` (e.g. `it.ini`), set `lang_name` and translate the values (UTF-8, no recompilation needed). Missing keys fall back to English.
 A VR mod for **Dirt Town (Early Access)** (`dirttown.exe`, SDL3 / Direct3D 12). It gives you real stereo 3D, head tracking, a floating menu/HUD panel and motion-rig output (SimHub) through **OpenXR / SteamVR**. Made by Laffer.
 
 Nothing is injected and the game files are not changed. The game uses SDL3 with SDL's "dynamic API" enabled, so a DLL can be named in an environment variable and supplies the SDL functions instead. The mod (`vrprobe.dll`) wraps the real SDL (`SDL3_real.dll`), reads the camera and draw data and renders the scene for both eyes.
@@ -15,6 +11,8 @@ Tested headsets:
 - Pico 4 with Virtual Desktop (VDXR, Virtual Desktop's own OpenXR runtime)
 
 Other OpenXR headsets and runtimes should work but are untested. With VDXR, set FORCE in the launcher to OFF so the game uses VDXR instead of SteamVR.
+
+**Languages:** English, French, German, Spanish and Italian, for the launcher and the in-game VR menu. Click **LANG** next to the title in the launcher to switch. The translations were made with AI by [bret17](https://github.com/bret17) and may contain mistakes; corrections are welcome. To add a language, copy `mod\lang\en.ini` to `mod\lang\<code>.ini`, set `lang_name` and translate the values (UTF-8, keep `%s`, `%d` and `{0}`). Anything missing is shown in English.
 
 **No headset?** The Flat Earth Edition (`DirtTown SimHub FFB.exe`) runs the game on the monitor with only the SimHub motion output and
 force feedback. See "Flat Earth Edition" below.
@@ -217,6 +215,7 @@ tabs out of the VR menu from the next game start (the monitor menu in flat mode 
 | `recenter_key`, `panel_key`, `fp_key`, `mouse_block_key`, `screenshot_key`, `flat_key` | F7, F4, 0xDC, F1, 0x2C (Print Screen), F10 | keys (`F1`..`F24`, letters, digits, `Num0`..`Num9`, or a hex virtual-key code like `0x24`) |
 | `aim_marker_mode` | 1 | spray can aim marker: 0 off, 1 while the spray can is in hand, 2 always in play on foot (UI & input tab) |
 | `aim_hide_crosshair` | 1 | hide the game's own crosshair (middle of the HUD) while the aim marker is up |
+| `language` | en | language of the launcher and the VR menu: a file name from the `lang` folder (launcher, LANG button) |
 | `menu_hide_simhub` | 0 | leave the SimHub tab out of the VR menu (launcher option; the flat monitor menu keeps it) |
 | `menu_hide_ffb` | 0 | leave the FFB and FFB fx tabs out of the VR menu (launcher option; the flat monitor menu keeps them) |
 | `world_scale` | 1.0 | world scale |
@@ -299,6 +298,7 @@ Report problems in the [Discord channel](https://discord.com/channels/7479671028
 | `vrprobe.ini` | your settings (created at first run) |
 | `vrprobe.log`, `vrprobe_couple_trace.csv`, `vrprobe_perf.csv` | logs, rewritten every run (`vrprobe_perf.csv`: CPU and GPU time of every frame; the log's `timing:` lines summarise it) |
 | `simhub\Dirt Town.simdef`, `simhub\icon.jpg` | SimHub definition and icon |
+| `lang\*.ini` | the languages of the launcher and the VR menu |
 | `radio.txt` | internet radio stations for the music player (`Name \| address` per line) |
 | `CHANGELOG.md` | history of every version and what changed |
 
@@ -315,5 +315,6 @@ The first run downloads SDL 3.4.0, the OpenXR loader and OpenVR, and patches SDL
 
 - **Laffer**: author of the mod.
 - **[patrix87](https://github.com/patrix87)** (Patrick Veilleux): [fork](https://github.com/patrix87/DirtTownVR) with a large code clean-up (split source folders, unit tests, Windows CI build, linting and formatting) and work on direct game-camera control, seat and cockpit defaults, render-scale downsampling and an OpenXR runtime check in the launcher. Several of those ideas are in the mod.
+- **[bret17](https://github.com/bret17)**: multi-language support for the launcher and the VR menu, with French, German, Spanish and Italian translations (from [this fork](https://github.com/bret17/DirtTownVR), AI-assisted).
 
 All forks: https://github.com/Laffer/DirtTownVR/forks

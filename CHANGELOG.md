@@ -1546,3 +1546,11 @@ Performance work from a user's report (fast turns while digging miss frames; tha
     updates are checked.
   - Developers: `tools/dtsign.cpp` (CMake target `dtsign`, not shipped) makes the key and signs releases; the check is in
     `src/relsig.h`.
+
+## v1.1.2
+- Languages: French, German, Spanish and Italian next to English, in the launcher and the in-game VR menu. Click LANG next to the title
+  in the launcher; the game uses the new language from its next start. Made by bret17 (github.com/bret17/DirtTownVR); the
+  translations are AI-made, so corrections are welcome.
+  - The texts are plain files in the `lang` folder: new languages can be added without a new build, and missing texts stay English.
+  - Changes made while merging: a translated text with a wrong %s / %d is replaced by the English one instead of crashing the game,
+    and values such as "Non reconnu", "No reconocido" or "Ausgewogen" are no longer drawn as an unticked checkbox in the VR menu.
