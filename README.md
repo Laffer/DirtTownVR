@@ -54,7 +54,7 @@ A small program in the look of the game's menus:
 - **Match headset projection:** a switch under the keybinds. Turn it on if you have double vision in-game (it is the same setting as in the VR menu, View tab). It takes effect the next time the game starts.
 - **Installed version:** the MOD FILES line shows which version is in the game folder. If it differs from the version in this package, the line turns to a warning and tells you to press INSTALL AND UPDATE.
 - **Launch / Show log:** LAUNCH starts `dirttown.exe` with the mod (it warns if SteamVR is not running). SHOW LOG opens `vrprobe.log`.
-- **Collect logs:** COLLECT LOGS zips `vrprobe.log`, `vrprobe_couple_trace.csv`, `vrprobe.ini`, SteamVR's `vrcompositor.txt` and `vrserver.txt`, and an `info.txt` into `DirtTownVR-logs-<date>-<time>.zip` on your desktop. Send that zip when reporting a problem.
+- **Collect logs:** COLLECT LOGS zips `vrprobe.log`, `vrprobe_couple_trace.csv`, `vrprobe.ini`, SteamVR's `vrcompositor.txt` and `vrserver.txt`, and an `info.txt` into `DirtTownVR-logs-<date>-<time>.zip` on your desktop. Send that zip when reporting a problem. Device serial numbers and your Windows user name in folder paths are replaced with `<serial 1>`... and `<user>`; hardware models and drivers stay in.
 
 ## 4. Launch
 

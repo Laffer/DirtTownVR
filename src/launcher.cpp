@@ -10,6 +10,7 @@
 #include <winhttp.h>
 #include "relsig.h"  // v1.1.1: release signature check
 #include "i18n.h"    // external language files (lang/<code>.ini)
+#include "redact.h"  // v1.1.6: the log report hides serial numbers and the user name
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1082,6 +1083,30 @@ static void doCollect() {
         const std::string u = narrow(t);
         FILE *f = _wfopen((dir + L"info.txt").c_str(), L"wb");
         if (f) { fwrite(u.data(), 1, u.size(), f); fclose(f); names.push_back(L"info.txt"); }
+    }
+    {   // v1.1.6: no serial numbers or Windows user name in the report (src/redact.h); image dumps are left as they are
+        std::vector<std::string> users;
+        wchar_t prof[MAX_PATH] = L"", un[256] = L"";
+        if (GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH)) {
+            std::wstring p = prof;
+            while (!p.empty() && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
+            const size_t s = p.find_last_of(L"\\/");
+            users.push_back(narrow(s == std::wstring::npos ? p : p.substr(s + 1)));
+        }
+        if (GetEnvironmentVariableW(L"USERNAME", un, 256)) users.push_back(narrow(un));
+        for (auto &n : names) {
+            if (n.compare(0, 13, L"vrprobe_dump_") == 0) continue;
+            FILE *f = _wfopen((dir + n).c_str(), L"rb");
+            if (!f) continue;
+            std::string s;
+            char b[65536];
+            for (size_t r; (r = fread(b, 1, sizeof b, f)) > 0;) s.append(b, r);
+            fclose(f);
+            const std::string c = redact::clean(s, users);
+            if (c == s) continue;
+            f = _wfopen((dir + n).c_str(), L"wb");
+            if (f) { fwrite(c.data(), 1, c.size(), f); fclose(f); }
+        }
     }
     SYSTEMTIME st;
     GetLocalTime(&st);

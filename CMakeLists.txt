@@ -141,7 +141,7 @@ target_include_directories(dtvr_gamedata PUBLIC "${VR_SRC_DIR}/gamedata")
 target_link_libraries(dtvr_gamedata PRIVATE minhook)
 set_target_properties(dtvr_gamecam dtvr_gamedata minhook PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 # its tests: cmake --build build --config Release --target gamecam_tests, then build\tests\Release\gamecam_tests.exe
-add_executable(gamecam_tests EXCLUDE_FROM_ALL tests/test_main.cpp tests/gamecam_test.cpp tests/gamecam_hook_test.cpp tests/gamedata_test.cpp tests/vrmath_test.cpp tests/i18n_test.cpp tests/cab_motion_test.cpp tests/outline_test.cpp)
+add_executable(gamecam_tests EXCLUDE_FROM_ALL tests/test_main.cpp tests/gamecam_test.cpp tests/gamecam_hook_test.cpp tests/gamedata_test.cpp tests/vrmath_test.cpp tests/i18n_test.cpp tests/cab_motion_test.cpp tests/outline_test.cpp tests/redact_test.cpp)
 target_compile_definitions(gamecam_tests PRIVATE LANG_DIR=L"${CMAKE_CURRENT_SOURCE_DIR}/lang")
 target_include_directories(gamecam_tests PRIVATE "${VR_SRC_DIR}")
 target_link_libraries(gamecam_tests PRIVATE dtvr_gamecam minhook)
