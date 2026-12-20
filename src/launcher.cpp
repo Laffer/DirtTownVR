@@ -1094,15 +1094,25 @@ static void doCollect() {
             users.push_back(narrow(s == std::wstring::npos ? p : p.substr(s + 1)));
         }
         if (GetEnvironmentVariableW(L"USERNAME", un, 256)) users.push_back(narrow(un));
-        for (auto &n : names) {
-            if (n.compare(0, 13, L"vrprobe_dump_") == 0) continue;
+        auto readAll = [&](const std::wstring &n, std::string &s) {
             FILE *f = _wfopen((dir + n).c_str(), L"rb");
-            if (!f) continue;
-            std::string s;
+            if (!f) return false;
             char b[65536];
             for (size_t r; (r = fread(b, 1, sizeof b, f)) > 0;) s.append(b, r);
             fclose(f);
-            const std::string c = redact::clean(s, users);
+            return true;
+        };
+        std::vector<std::string> known;  // every file's serials first: one numbering across the report
+        for (auto &n : names) {
+            std::string s;
+            if (n.compare(0, 13, L"vrprobe_dump_") != 0 && readAll(n, s)) redact::serials(s, known);
+        }
+        for (auto &n : names) {
+            if (n.compare(0, 13, L"vrprobe_dump_") == 0) continue;
+            std::string s;
+            if (!readAll(n, s)) continue;
+            const std::string c = redact::clean(s, users, known);
+            FILE *f;
             if (c == s) continue;
             f = _wfopen((dir + n).c_str(), L"wb");
             if (f) { fwrite(c.data(), 1, c.size(), f); fclose(f); }

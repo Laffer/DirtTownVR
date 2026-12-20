@@ -1583,6 +1583,6 @@ Performance work from a user's report (fast turns while digging miss frames; tha
   they came out too wide for a thin stick. They are now scaled to the headset's view.
 - All of the game's black outlines are therefore thinner in VR. New setting **Outline width** (View tab, 50-300 %): 100 % is as on a
   monitor; raise it for thicker lines, up to the game's own width (the old look). ini `outline_width_pct`. Log: "outlines: ... px".
-- The log report (COLLECT LOGS in the launcher) no longer holds device serial numbers (headset, base stations, controllers) or your
+- The log report (COLLECT LOGS in the launcher) no longer holds device serial numbers (headset, base stations, controllers, radios) or your
   Windows user name in folder paths: they are replaced with `<serial 1>`, `<serial 2>`... and `<user>`. Hardware models, drivers
   and settings stay in, as they are needed to find problems.

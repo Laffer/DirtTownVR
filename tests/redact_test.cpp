@@ -26,3 +26,22 @@ TEST(redact_hides_serials_and_user) {
     CHECK(out.find("RTX 5090, driver 32.0.16.1742, SteamAppId 5275590") != std::string::npos);  // hardware stays
     CHECK(redact::clean("serial number 'none' tracked", {}) == "serial number 'none' tracked");  // no digits: not a serial
 }
+
+TEST(redact_lighthouse_radio_and_known_serials) {
+    const std::string in =
+        "lighthouse:     28DE, 2102: s/n 030F1AB2C3-RYB: Valve VR Radio\n"
+        "lighthouse: 030F1AB2C3-RYB: Firmware Version 1693638519\n"
+        "lighthouse:     28DE, 2300: s/n LHR-AA1B2C3D: Controller\n"
+        "lighthouse: RootSerial 0123456789AB\n"
+        "Firmware Version 1693638519, 2026-09-02, VID_28DE&PID_2102\n";
+    const std::string out = redact::clean(in, {});
+    CHECK(out.find("030F1AB2C3") == std::string::npos);
+    CHECK(out.find("AA1B2C3D") == std::string::npos);
+    CHECK(out.find("0123456789AB") == std::string::npos);
+    CHECK(out.find("Firmware Version 1693638519, 2026-09-02, VID_28DE&PID_2102") != std::string::npos);
+    // a serial named only in another file is still hidden, under the same number
+    std::vector<std::string> known;
+    redact::serials("tracked device with serial number 'LHB-11AA22BB'", known);
+    redact::serials("serial number 'LHR-33CC44DD'", known);
+    CHECK(redact::clean("LHR-33CC44DD tracked, then LHB-11AA22BB", {}, known) == "<serial 2> tracked, then <serial 1>");
+}

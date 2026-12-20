@@ -19,12 +19,13 @@ inline void addOnce(std::vector<std::string> &v, const std::string &s) {
     v.push_back(s);
 }
 
-// Serial numbers: what follows "serial number", "serial:", "serial=" or "headset id:", and lighthouse ids such as LHR-1234ABCD.
-inline std::vector<std::string> serials(const std::string &t) {
-    std::vector<std::string> out;
+// Serial numbers: what follows "serial number", "serial:", "RootSerial", "s/n" or "headset id:", and two shapes SteamVR's
+// lighthouse driver uses: LHR-1234ABCD (headset, controllers, base stations) and 1234ABCDEF-XYZ (radios, dongles).
+inline void serials(const std::string &t, std::vector<std::string> &out) {
     for (size_t i = 0; i < t.size(); i++) {
         size_t p = std::string::npos;
-        if (eqi(t, i, "serial")) {
+        if (eqi(t, i, "s/n") && (i == 0 || !word(t[i - 1]))) p = i + 3;
+        else if (eqi(t, i, "serial")) {
             p = i + 6;
             if (eqi(t, p, "number")) p += 6;
             else if (eqi(t, p, "_number")) p += 7;
@@ -45,7 +46,18 @@ inline std::vector<std::string> serials(const std::string &t) {
             for (size_t k = i + 4; k < i + 12; k++) ok &= hex(t[k]);
             if (ok && (i + 12 == t.size() || !word(t[i + 12]))) addOnce(out, t.substr(i, 12));
         }
+        // ten hex digits, a dash and three capitals
+        if (i + 14 <= t.size() && (i == 0 || !word(t[i - 1])) && t[i + 10] == '-') {
+            bool ok = true;
+            for (size_t k = i; k < i + 10; k++) ok &= hex(t[k]);
+            for (size_t k = i + 11; k < i + 14; k++) ok &= std::isupper((unsigned char)t[k]) != 0;
+            if (ok && (i + 14 == t.size() || !word(t[i + 14]))) addOnce(out, t.substr(i, 14));
+        }
     }
+}
+inline std::vector<std::string> serials(const std::string &t) {
+    std::vector<std::string> out;
+    serials(t, out);
     return out;
 }
 
@@ -54,9 +66,18 @@ inline void replaceAll(std::string &t, const std::string &from, const std::strin
 }
 
 // users: the Windows user names to hide (profile folder name, login name). They are replaced in "Users\<name>" and "Users/<name>".
-inline std::string clean(std::string t, const std::vector<std::string> &users) {
-    const std::vector<std::string> sn = serials(t);
-    for (size_t i = 0; i < sn.size(); i++) replaceAll(t, sn[i], "<serial " + std::to_string(i + 1) + ">");
+// known: serials found in the report's other files, so a device that only one file names as a serial is hidden in all of them,
+// with the same placeholder everywhere (find them with serials(text, list) over every file first).
+inline std::string clean(std::string t, const std::vector<std::string> &users, std::vector<std::string> known = {}) {
+    serials(t, known);
+    std::vector<std::string> sn = known;
+    for (size_t i = 1; i < sn.size(); i++)  // longest first, so a serial inside a longer one does not split it
+        for (size_t j = i; j > 0 && sn[j].size() > sn[j - 1].size(); j--) sn[j].swap(sn[j - 1]);
+    for (const std::string &s : sn) {
+        size_t n = 0;
+        while (known[n] != s) n++;
+        replaceAll(t, s, "<serial " + std::to_string(n + 1) + ">");
+    }
     for (const std::string &u : users) {
         if (u.empty()) continue;
         for (size_t i = 0; i + 6 + u.size() <= t.size(); i++) {
