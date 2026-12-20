@@ -1576,3 +1576,10 @@ Performance work from a user's report (fast turns while digging miss frames; tha
 - Fixed the pitch sent to SimHub in the cockpit view: it held the downward tilt of the game's cockpit camera (9 degrees in the
   hauler), so a motion rig leaned forward all the time. Pitch and roll now come from the cab itself. The same pitch feeds the slope
   pull of the force feedback. If you evened this out in SimHub, take that offset out again. Log: "simhub: vehicle frame from the cab".
+
+## v1.1.6
+- Grade sticks (and other thin highlighted objects) no longer get a broken black outline: double lines up close, loose specks further
+  away. The game draws its outlines a fixed share of the picture height wide; a headset shows a much taller view than a monitor, so
+  they came out too wide for a thin stick. They are now scaled to the headset's view.
+- All of the game's black outlines are therefore thinner in VR. New setting **Outline width** (View tab, 50-300 %): 100 % is as on a
+  monitor; raise it for thicker lines, up to the game's own width (the old look). ini `outline_width_pct`. Log: "outlines: ... px".

@@ -33,6 +33,7 @@
 #include "mirror_math.h"
 #include "cab_motion.h"
 #include "aim_math.h"
+#include "outline_math.h"
 #include "aim_depth_dxil.h"
 #include "core/SDL_core_unsupported.h"
 #include "video/SDL_video_unsupported.h"
@@ -78,7 +79,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.5"
+#define VR_VERSION "v1.1.6"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -450,6 +451,7 @@ static int g_vigPct = 50;                                 // vignette strength (
 static int g_vigDeg = 8;                                  // dynamic vignette: camera turning rate (deg/s, 0..360) where it starts; full 52 deg/s above that
 static int effScale() { if (g_flat || g_flatOnly) return 100; return g_renderScale; }
 // The reported size the current settings ask for; false = monitor size x render scale.
+static int g_outlinePct = 100;  // v1.1.6: the game's black outlines, 100 = as wide against the objects as on a monitor (outline_math.h); ini outline_width_pct
 static int g_fovPctH = 100, g_fovPctV = 100;  // v1.0.34: field of view in % of the headset's (View tab); ini fov_horizontal_pct / fov_vertical_pct
 static bool wantFix(Uint32 &w, Uint32 &h) {
     w = h = 0;
@@ -1017,6 +1019,7 @@ static void saveRest() {
     iniPutI("match_headset_fov", g_matchFov ? 1 : 0);
     iniPutI("fov_horizontal_pct", g_fovPctH);
     iniPutI("fov_vertical_pct", g_fovPctV);
+    iniPutI("outline_width_pct", g_outlinePct);
     iniPutI("fov_mode", g_fovMode);
     iniPutI("fov_inner_pct", g_fovInner);
     iniPutI("fov_outer_pct", g_fovOuter);
@@ -1237,6 +1240,7 @@ static void loadSettings() {
     g_fovPctH = (int)clampf(iniF("fov_horizontal_pct", 100.0f), 50.0f, 100.0f);
     g_fovPctV = (int)clampf(iniF("fov_vertical_pct", 100.0f), 50.0f, 100.0f);
     vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f);
+    g_outlinePct = (int)clampf(iniF("outline_width_pct", 100.0f), 50.0f, 300.0f);
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
     g_seatStill = iniF("seat_still", 1.0f) > 0.5f;
     g_hudOwn = iniF("hud_own_shape", 1.0f) > 0.5f;
@@ -2263,6 +2267,19 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
     if (eye == 0) followGameCamera(f);
     restoreGameRotation(f);
     const XrEyeData &xe = g_xe[eye];
+    if (patchCamPos) {  // a pass without depth: the outline pass is one of them (the ground shaders read the width too, they keep it)
+        float a, c, sx, sy;
+        frustumParams(eye, a, c, sx, sy);
+        const float own = f[outline::kFloat];
+        f[outline::kFloat] = outline::width(own, c, g_outlinePct);
+        static int loggedPct = -1;
+        static float loggedOwn = 0.0f;
+        if (eye == 0 && g_xrOk && !observeOnly() && (loggedPct != g_outlinePct || std::fabs(loggedOwn - own) > 0.05f)) {
+            static int n = 0;
+            if (n++ < 20) logf("outlines: %.2f px instead of the game's %.2f (setting %d %%, view scale %.3f)", f[outline::kFloat], own, g_outlinePct, c);
+            loggedPct = g_outlinePct; loggedOwn = own;
+        }
+    }
     g_obsF5 = std::sqrt(f[1] * f[1] + f[5] * f[5] + f[9] * f[9]); g_obsF0 = std::sqrt(f[0] * f[0] + f[4] * f[4] + f[8] * f[8]); g_obsStamp = g_frame;  // the FOV the game rendered with this frame (f[0..15] is the view-projection: the row lengths are the projection scale)
     if (eye == 0) {  // diagnostics: every camera block of the frame (the trace shows whether they all agree)
         if (g_blkFrame != g_frame) { g_blkFrame = g_frame; memcpy(g_blkPrev, g_blkRec, sizeof g_blkRec); g_blkNPrev = g_cbN; g_cbN = 0; }
@@ -3614,7 +3631,7 @@ static int g_panelScroll[NTAB] = {};  // first row shown, per tab
 static int g_panelVis = 99;        // rows that fit on the current tab (set when the panel is drawn)
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
-    {1, 4, 9, 26, 157, 160, 40, 62, 166, 167, 106, -1},  // pitch offset, world scale, desktop mirror, loading screen, render scale, headset projection
+    {1, 4, 9, 26, 157, 160, 40, 62, 166, 167, 170, 106, -1},  // pitch offset, world scale, desktop mirror, loading screen, render scale, headset projection
     {3, 14, 15, 16, 158, 159, 2, 163, 162, 80, 168, 169, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cab rotation lock, body sway, stay level, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, 164, 165, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
@@ -3865,6 +3882,14 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             else snprintf(val, vs, "%s", tr("val.headset", "Headset"));
             break;
         }
+        case 170: {
+            float a, c, sx, sy;
+            frustumParams(0, a, c, sx, sy);
+            snprintf(name, ns, "%s", tr("item.outline_width", "Outline width (100 = as on a monitor)"));
+            if (outline::factor(c, g_outlinePct) >= 1.0f) snprintf(val, vs, "%s", tr("val.games_own", "The game's own"));
+            else snprintf(val, vs, "%d %%", g_outlinePct);
+            break;
+        }
         case 160: snprintf(name, ns, "%s  [5]", tr("item.hud_shape", "Game HUD shape")); snprintf(val, vs, "%s", !g_hudW ? tr("val.same_3d_fixed", "Same as the 3D view (fixed)") : g_hudOwn ? tr("val.monitor", "Monitor") : tr("val.same_3d", "Same as the 3D view")); break;
         case 70: {
             const char *vm[] = {sOff, tr("val.dynamic", "Dynamic"), tr("val.always", "Always")};
@@ -4035,6 +4060,7 @@ static void panelAdjust(int i, int d) {
         case 169: g_cabHorizon = (int)clampf((float)(g_cabHorizon + 10 * d), 0.0f, 100.0f); break;
         case 166: g_fovPctH = (int)clampf((float)(g_fovPctH + 5 * d), 50.0f, 100.0f); vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f); break;
         case 167: g_fovPctV = (int)clampf((float)(g_fovPctV + 5 * d), 50.0f, 100.0f); vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f); break;
+        case 170: g_outlinePct = (int)clampf((float)(g_outlinePct + 10 * d), 50.0f, 300.0f); break;
         case 62: g_matchFov = !g_matchFov; break;
         case 160: g_hudOwn = !g_hudOwn; break;
         case 157: g_hmdRes = !g_hmdRes; applyRenderScale(); break;
