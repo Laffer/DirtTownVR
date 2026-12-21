@@ -81,7 +81,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test6"
+#define VR_VERSION "v1.1.6-test7"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -788,6 +788,7 @@ static int g_rcCabCur = -1;          // the saved cab you sit in (-1 = none: g_r
 static bool g_rcCabNeed = true;      // recognise the cab again
 static ULONGLONG g_rcPlaceUntil = 0;  // placing: the screen follows your view until then
 static bool g_rcPlacing = false;
+static std::vector<rearcam::RearFrame> g_rcFrames;  // ini rear_frame_N: the rear frame part of each articulated vehicle
 static RcSet &rcS() { return g_rcCabCur >= 0 && g_rcCabCur < (int)g_rcCabs.size() ? g_rcCabs[g_rcCabCur].s : g_rcDef; }
 static float clampf(float v, float lo, float hi);
 static void rcClamp(RcSet &r) {
@@ -1087,6 +1088,15 @@ static void saveRest() {
         for (size_t j = 0; j < q.spot.pts.size(); j++) { snprintf(b, sizeof b, "%s%.3f", j % 3 ? "," : ";", q.spot.pts[j]); v += b; }
         iniPut(k, v.c_str());
     }
+    for (int i = 0; i < 16; i++) {  // the articulated vehicles' rear frames, found by the mod
+        char k[32], b[160];
+        snprintf(k, sizeof k, "rear_frame_%d", i + 1);
+        const auto &fr = g_rcFrames;
+        if (i >= (int)fr.size()) { iniPut(k, nullptr); continue; }
+        const rearcam::RearFrame &f = fr[i];
+        snprintf(b, sizeof b, "%d,%d,%d,%d,%d,%d,%d,%.4f,%.4f,%.4f", f.model, f.count, f.index, f.run, f.map[0], f.map[1], f.map[2], f.ref[0], f.ref[1], f.ref[2]);
+        iniPut(k, b);
+    }
     iniPutI("rear_cam_resolution", g_rcRes);
     iniPutI("rear_cam_water", g_rcWaterOn ? 1 : 0);
     iniPutI("rear_cam_frame", g_rcFrameOn ? 1 : 0);
@@ -1325,6 +1335,14 @@ static void loadSettings() {
         if (oldFlip) g_rcDef.flip = 1;
         rcClamp(g_rcDef);
         g_rcPlaceD = clampf(iniF("rear_cam_place_cm", 60.0f), 25.0f, 150.0f) / 100.0f;
+        g_rcFrames.clear();
+        for (int i = 0; i < 16; i++) {
+            char k[32], b[160];
+            snprintf(k, sizeof k, "rear_frame_%d", i + 1);
+            GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
+            rearcam::RearFrame f;
+            if (sscanf(b, "%d,%d,%d,%d,%d,%d,%d,%f,%f,%f", &f.model, &f.count, &f.index, &f.run, &f.map[0], &f.map[1], &f.map[2], &f.ref[0], &f.ref[1], &f.ref[2]) == 10 && f.usable()) g_rcFrames.push_back(f);
+        }
         g_rcCabs.clear();
         g_rcCabCur = -1;
         g_rcCabNeed = true;
@@ -3368,6 +3386,8 @@ static rearcam::Reverse g_rcRev;
 static int g_rcSlot = -1;              // our entry in this frame's mirror list, -1: none (then the first mirror's objects are replayed)
 static int g_rcDepthSeen = 0;          // mirror passes begun this frame
 static float g_rcInjVp[16];            // the view-projection the game got for it
+static int g_rcFrameCur = -1;          // the player's vehicle's, with its pose now; -1: g_rcRear's estimate serves
+static float g_rcFrameO[3], g_rcFrameF[3][3];
 static rearcam::RearBody g_rcRear;     // the vehicle's rear section (articulated vehicles)
 static std::vector<rearcam::RearPart> g_rcParts;
 static bool g_rcReversing = false;
@@ -3466,14 +3486,19 @@ static bool rcMake(float fov, rearcam::Cam &out, float G[3], float bk[3]) {
     musCab(R, G);
     m3mul(R, g_simC, Rv);  // world <- vehicle: columns right, up, back
     const RcSet &r = rcS();
-    float p[3] = {r.side, r.up, r.back}, right[3], back[3];
-    g_rcRear.apply(p, right, back);
+    float p[3] = {r.side, r.up, r.back}, right[3], back[3], upA[3] = {0.0f, 1.0f, 0.0f};
+    if (g_rcFrameCur >= 0 && g_rcFrameCur < (int)g_rcFrames.size()) {  // fixed to the rear frame: place, heading, tilt and roll
+        g_rcFrames[g_rcFrameCur].carry(g_rcFrameO, g_rcFrameF, p);
+        memcpy(right, g_rcFrameF[0], sizeof right);
+        memcpy(upA, g_rcFrameF[1], sizeof upA);
+        memcpy(back, g_rcFrameF[2], sizeof back);
+    } else g_rcRear.apply(p, right, back);
     rearcam::turn(right, back, r.yaw);
     float rt[3], up[3], pos[3];
     for (int i = 0; i < 3; i++) {
-        rt[i] = Rv[i * 3] * right[0] + Rv[i * 3 + 2] * right[2];
-        up[i] = Rv[i * 3 + 1];
-        bk[i] = Rv[i * 3] * back[0] + Rv[i * 3 + 2] * back[2];
+        rt[i] = Rv[i * 3] * right[0] + Rv[i * 3 + 1] * right[1] + Rv[i * 3 + 2] * right[2];
+        up[i] = Rv[i * 3] * upA[0] + Rv[i * 3 + 1] * upA[1] + Rv[i * 3 + 2] * upA[2];
+        bk[i] = Rv[i * 3] * back[0] + Rv[i * 3 + 1] * back[1] + Rv[i * 3 + 2] * back[2];
         pos[i] = G[i] + Rv[i * 3] * p[0] + Rv[i * 3 + 1] * p[1] + Rv[i * 3 + 2] * p[2];
     }
     const float side = std::fmax(r.W, r.H);
@@ -3485,8 +3510,10 @@ static void rcRearSection(const gamedata::MirrorScene &sc) {
     static unsigned owner = 0;
     static Uint64 lastF = 0;
     static int nLog = 0, nDump = 0;
-    static bool wasBent = false, dumped = false;
-    if (sc.owner != owner || g_frame - lastF > 90) { g_rcRear.reset(); owner = sc.owner; dumped = false; wasBent = false; }
+    static bool wasBent = false, dumped = false, said = false;
+    static rearcam::RearFrameFinder finder;
+    g_rcFrameCur = -1;
+    if (sc.owner != owner || g_frame - lastF > 90) { g_rcRear.reset(); finder.reset(); owner = sc.owner; dumped = false; wasBent = false; said = false; }
     lastF = g_frame;
     if (!sc.owner || !g_lockInit || !musCabOk() || vehEffective() == 4) { g_rcRear.reset(); return; }  // an excavator turns on its tracks
     float R[9], G[3], Rv[9];
@@ -3524,6 +3551,27 @@ static void rcRearSection(const gamedata::MirrorScene &sc) {
         raw.push_back({ty, mo, q[gamedata::kPartKind]});
     }
     const bool known = g_rcRear.update(g_rcParts);
+    if (!raw.empty()) {
+        const int model = raw[0].model;
+        int at = -1;
+        for (size_t i = 0; i < g_rcFrames.size(); i++) if (g_rcFrames[i].model == model && g_rcFrames[i].count == (int)g_rcParts.size()) at = (int)i;
+        if (at < 0 && known && g_rcFrames.size() < 16) {
+            rearcam::RearFrame f;
+            f.model = model;
+            if (finder.update(g_rcParts, g_rcRear.angle, f)) {
+                at = (int)g_rcFrames.size();
+                g_rcFrames.push_back(f);
+                saveSettings();
+                logf("reverse camera: found the rear frame of vehicle model %d: parts %d to %d of %d, origin %.2f right, %.2f up, %.2f back of the cab part", model, f.index, f.index + f.run - 1, f.count, f.ref[0], f.ref[1], f.ref[2]);
+            }
+        }
+        const bool good = at >= 0 && g_rcFrames[at].pose(g_rcParts, g_rcFrameO, g_rcFrameF);
+        if (good) g_rcFrameCur = at;
+        if (at >= 0 && !said) {
+            said = true;
+            logf("reverse camera: %s (vehicle model %d, origin now %.2f right, %.2f up, %.2f back)", good ? "fixed to the rear frame" : "the rear frame is NOT where expected, the estimate serves", model, g_rcFrameO[0], g_rcFrameO[1], g_rcFrameO[2]);
+        }
+    }
     const bool bent = known && std::fabs(g_rcRear.angle) > (wasBent ? 0.05f : 0.12f);
     if (bent != wasBent && known && nLog++ < 40)
         logf("reverse camera: the rear section %s (%.0f deg to the cab, joint %.1f m behind the cab part%s, %d of %d parts)", bent ? "turns" : "is straight again",

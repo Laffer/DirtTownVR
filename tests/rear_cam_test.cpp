@@ -131,6 +131,73 @@ TEST(rear_body_follows_the_bend) {
     }
 }
 
+namespace {
+// The same hauler with its frames as bodies of several parts, both with their origin at the joint, the rear one tilted and rolled
+// on rough ground.
+std::vector<rearcam::RearPart> haulerBodies(float bend, float tilt, float roll, float spin, float tip) {
+    std::vector<rearcam::RearPart> v = hauler(bend, 0.0f, spin, tip);
+    const auto body = [&](float yaw, float t, float r, int n, float px, float pz, int order) {
+        const float c = std::cos(yaw), s = std::sin(yaw), ct = std::cos(t), st = std::sin(t), cr = std::cos(r), sr = std::sin(r);
+        const float right[3] = {c, 0, s}, up[3] = {-s * st, ct, c * st}, back[3] = {-s * ct, -st, c * ct};
+        rearcam::RearPart q;
+        for (int k = 0; k < 3; k++) {
+            q.axis[order][k] = right[k] * cr + up[k] * sr;
+            q.axis[(order + 1) % 3][k] = up[k] * cr - right[k] * sr;
+            q.axis[(order + 2) % 3][k] = -back[k];
+        }
+        q.p[0] = px; q.p[1] = -1.5f; q.p[2] = pz;
+        for (int i = 0; i < n; i++) v.push_back(q);
+    };
+    body(0.0f, 0.0f, 0.0f, 5, 0.0f, 2.5f, 0);
+    body(bend, tilt, roll, 4, 0.0f, 2.5f, 1);
+    body(bend, tilt + tip, roll, 6, -4.0f * std::sin(bend), 2.5f + 4.0f * std::cos(bend), 0);  // the bed
+    return v;
+}
+}  // namespace
+
+TEST(rear_frame_found_and_followed) {
+    rearcam::RearBody b;
+    rearcam::RearFrameFinder find;
+    rearcam::RearFrame f;
+    f.model = 6;
+    bool got = false;
+    const auto run = [&](float bend, float tilt, float roll, int n) {
+        for (int i = 0; i < n && !got; i++) {
+            const auto v = haulerBodies(bend, tilt, roll, 0.1f * i, 0.3f);
+            if (b.update(v)) got = find.update(v, b.angle, f);
+        }
+    };
+    run(0.0f, 0.0f, 0.0f, 50);
+    CHECK(!got);  // straight: nothing tells the two frames apart
+    run(0.3f, 0.03f, 0.0f, 20);
+    CHECK(!got);
+    run(0.3f, 0.03f, 0.0f, 40);
+    CHECK(got && f.usable() && f.run == 4 && f.model == 6);
+    CHECK(std::fabs(f.ref[0]) < 1e-3f && std::fabs(f.ref[1] + 1.5f) < 1e-3f && std::fabs(f.ref[2] - 2.5f) < 1e-3f);
+    float o[3], x[3][3], p[3] = {0.2f, 1.5f, 9.0f};
+    CHECK(f.pose(haulerBodies(0.0f, 0.0f, 0.0f, 1.0f, 0.0f), o, x));
+    f.carry(o, x, p);
+    CHECK(std::fabs(p[0] - 0.2f) < 1e-3f && std::fabs(p[1] - 1.5f) < 1e-3f && std::fabs(p[2] - 9.0f) < 1e-3f);  // straight: as set
+    // any bend, tilt and roll: always the same place and direction as seen from the rear frame, whatever the bed does
+    for (float bend : {-0.75f, -0.2f, 0.5f})
+        for (float tilt : {-0.2f, 0.15f}) {
+            const float roll = 0.2f;
+            CHECK(f.pose(haulerBodies(bend, tilt, roll, 2.0f, 0.9f), o, x));
+            float q[3] = {0.2f, 1.5f, 9.0f};
+            f.carry(o, x, q);
+            const float c = std::cos(bend), s = std::sin(bend), ct = std::cos(tilt), st = std::sin(tilt), cr = std::cos(roll), sr = std::sin(roll);
+            const float r0[3] = {c, 0, s}, u0[3] = {-s * st, ct, c * st}, back[3] = {-s * ct, -st, c * ct};
+            for (int k = 0; k < 3; k++) {
+                const float right = r0[k] * cr + u0[k] * sr, up = u0[k] * cr - r0[k] * sr, joint = k == 1 ? -1.5f : (k == 2 ? 2.5f : 0.0f);
+                CHECK(std::fabs(q[k] - (joint + right * 0.2f + up * 3.0f + back[k] * 6.5f)) < 1e-3f);
+                CHECK(std::fabs(x[0][k] - right) < 1e-3f && std::fabs(x[1][k] - up) < 1e-3f && std::fabs(x[2][k] - back[k]) < 1e-3f);
+            }
+        }
+    auto fewer = haulerBodies(0.2f, 0.0f, 0.0f, 1.0f, 0.0f);
+    fewer.pop_back();
+    CHECK(!f.pose(fewer, o, x));  // another vehicle
+}
+
 TEST(rear_body_straight_vehicle_keeps_the_camera) {
     rearcam::RearBody b;
     CHECK(b.update(hauler(0.0f, 0.0f, 0.4f, 0.0f)));

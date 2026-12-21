@@ -270,6 +270,90 @@ struct RearBody {
     }
 };
 
+// The rear section's own frame part (v1.1.6-test7), so the camera sits on it with its real place, heading, tilt and roll. The game
+// lists a vehicle's parts in a fixed order; a body is several parts (one per material) with one origin and one attitude. Which of
+// them is the rear frame shows once the vehicle bends: the body nearest to the cab that has turned with the rear section (the
+// frame's origin is at the joint; the bed and the wheels are further back). RearBody serves until then.
+struct RearFrame {
+    int model = -1, count = 0;           // the vehicle: its model and its number of parts
+    int index = -1, run = 0;             // the frame's first part and how many belong to it
+    int map[3] = {0, 0, 0};              // which of the part's axes point right, up, back: +-1 .. +-3
+    float ref[3] = {0.0f, 0.0f, 0.0f};   // its origin in the cab's frame when straight; camera places are kept against this
+
+    static int runAt(const std::vector<RearPart> &v, size_t i) {
+        size_t j = i + 1;
+        for (; j < v.size(); j++) {
+            for (int k = 0; k < 3; k++) if (std::fabs(v[j].p[k] - v[i].p[k]) > 0.01f) return (int)(j - i);
+            for (int a = 0; a < 3; a++) for (int k = 0; k < 3; k++) if (std::fabs(v[j].axis[a][k] - v[i].axis[a][k]) > 0.003f) return (int)(j - i);
+        }
+        return (int)(j - i);
+    }
+    bool usable() const {
+        if (index < 0 || run < 3 || index + run > count) return false;
+        int seen = 0;
+        for (int m : map) { if (m == 0 || m < -3 || m > 3) return false; seen |= 1 << (m < 0 ? -m : m); }
+        return seen == 14;
+    }
+    // The frame now: origin and right, up, back in the cab's frame. False: the parts are not as expected.
+    bool pose(const std::vector<RearPart> &v, float o[3], float f[3][3]) const {
+        if (!usable() || (int)v.size() != count || runAt(v, (size_t)index) < run) return false;
+        const RearPart &q = v[(size_t)index];
+        for (int d = 0; d < 3; d++) {
+            const int a = (map[d] < 0 ? -map[d] : map[d]) - 1;
+            for (int k = 0; k < 3; k++) f[d][k] = map[d] < 0 ? -q.axis[a][k] : q.axis[a][k];
+        }
+        for (int k = 0; k < 3; k++) o[k] = q.p[k];
+        return f[1][1] > 0.5f;
+    }
+    // A camera place given against the cab, carried by the frame.
+    void carry(const float o[3], const float f[3][3], float p[3]) const {
+        const float d[3] = {p[0] - ref[0], p[1] - ref[1], p[2] - ref[2]};
+        for (int k = 0; k < 3; k++) p[k] = o[k] + f[0][k] * d[0] + f[1][k] * d[1] + f[2][k] * d[2];
+    }
+};
+struct RearFrameFinder {
+    std::vector<RearPart> straight;
+    int last = -1, times = 0;
+    void reset() { straight.clear(); last = -1; times = 0; }
+    // One frame's parts and the rear section's heading (RearBody). True once: `out` is the frame.
+    bool update(const std::vector<RearPart> &v, float angle, RearFrame &out) {
+        if (straight.size() != v.size()) reset();
+        if (std::fabs(angle) < 0.02f) { straight = v; last = -1; times = 0; return false; }
+        if (straight.empty() || std::fabs(angle) < 0.10f || std::fabs(angle) > 0.70f) return false;
+        int best = -1, bestRun = 0;
+        float closest = 1e9f;
+        for (size_t i = 0; i < v.size();) {
+            const int n = RearFrame::runAt(v, i);
+            float a, was;
+            if (n >= 3 && partHeading(v[i], a) && std::fabs(a - angle) < 0.02f && partHeading(straight[i], was) && std::fabs(was) < 0.05f) {
+                const float d = std::sqrt(v[i].p[0] * v[i].p[0] + v[i].p[2] * v[i].p[2]);
+                if (d < closest) { closest = d; best = (int)i; bestRun = n; }
+            }
+            i += (size_t)n;
+        }
+        if (best < 0) { last = -1; times = 0; return false; }
+        times = best == last ? times + 1 : 1;
+        last = best;
+        if (times < 30) return false;
+        const RearPart &q = v[(size_t)best];
+        const float c = std::cos(angle), s = std::sin(angle), want[3][3] = {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
+        RearFrame r;
+        r.model = out.model; r.count = (int)v.size(); r.index = best; r.run = bestRun;
+        for (int d = 0; d < 3; d++) {
+            float top = 0.85f;
+            for (int a = 0; a < 3; a++) {
+                const float t = q.axis[a][0] * want[d][0] + q.axis[a][1] * want[d][1] + q.axis[a][2] * want[d][2];
+                if (std::fabs(t) > top) { top = std::fabs(t); r.map[d] = t < 0.0f ? -(a + 1) : a + 1; }
+            }
+            r.ref[d] = straight[(size_t)best].p[d];
+        }
+        times = 0;
+        if (!r.usable()) return false;
+        out = r;
+        return true;
+    }
+};
+
 // Turns the camera's level axes about the up axis; + = towards the vehicle's left (to the right in the picture as built).
 inline void turn(float right[3], float back[3], float yawDeg) {
     const float a = yawDeg * 0.0174532925f, c = std::cos(a), s = std::sin(a);
