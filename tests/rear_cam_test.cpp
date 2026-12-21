@@ -70,3 +70,52 @@ TEST(rear_cam_reverse_detection) {
     for (int i = 0; i < 40; i++, t += 0.1) r.on(t, 0.0f);
     CHECK(!r.on(t, 0.0f));
 }
+
+namespace {
+// A made-up hauler: cab at the origin, joint 2.5 m behind it, rear frame with a tipped bed and spinning wheels on both sides,
+// front wheels steered, a ram between the halves.
+std::vector<rearcam::RearPart> hauler(float bend, float jointX, float spin, float tip) {
+    std::vector<rearcam::RearPart> v;
+    const auto add = [&](float x, float y, float z, float yaw, float pitch, bool rear, int order) {
+        rearcam::RearPart q;
+        const float t = yaw + (rear ? bend : 0.0f), c = std::cos(t), s = std::sin(t), cp = std::cos(pitch), sp = std::sin(pitch);
+        const float ax[3][3] = {{c, 0, s}, {-s * sp, cp, c * sp}, {-s * cp, -sp, c * cp}};
+        for (int a = 0; a < 3; a++) for (int k = 0; k < 3; k++) q.axis[(a + order) % 3][k] = (a + order) % 2 ? -ax[a][k] : ax[a][k];
+        const float cb = std::cos(rear ? bend : 0.0f), sb = std::sin(rear ? bend : 0.0f), dx = x - jointX, dz = z - 2.5f;
+        q.p[0] = jointX + dx * cb - dz * sb; q.p[1] = y; q.p[2] = 2.5f + dx * sb + dz * cb;
+        v.push_back(q);
+    };
+    add(0, 0, 0, 0, 0, false, 0);
+    add(-1.4f, -1, -0.5f, 0.3f, spin, false, 1);
+    add(1.4f, -1, -0.5f, 0.3f, spin, false, 0);
+    add(0.5f, -1, 2.0f, 0.5f * bend, 0.2f, false, 2);
+    add(jointX, -1, 5, 0, 0, true, 0);
+    add(jointX, 0, 6, 0, tip, true, 2);
+    for (float z : {5.0f, 7.0f}) for (float side : {-1.4f, 1.4f}) add(jointX + side, -1, z, 0, spin + z, true, 1);
+    return v;
+}
+}  // namespace
+
+TEST(rear_body_follows_the_bend) {
+    rearcam::RearBody b;
+    for (int i = 0; i < 50; i++) CHECK(b.update(hauler(0.0f, 0.2f, 0.1f * i, 0.0f)));
+    CHECK(std::fabs(b.angle) < 1e-3f && std::fabs(b.pivotX - 0.2f) < 1e-2f);
+    for (float bend : {0.3f, -0.6f, 0.7f}) {
+        for (int i = 0; i < 200; i++) CHECK(b.update(hauler(bend, 0.2f, 0.1f * i, 0.8f)));
+        CHECK(std::fabs(b.angle - bend) < 1e-3f);
+        CHECK(std::fabs(b.pivotZ - 2.5f) < 0.02f);
+        float p[3] = {0.2f, 1.5f, 9.0f}, r[3], k[3];
+        b.apply(p, r, k);
+        CHECK(std::fabs(p[0] - (0.2f - 6.5f * std::sin(bend))) < 0.02f && std::fabs(p[2] - (2.5f + 6.5f * std::cos(bend))) < 0.02f);
+        CHECK(std::fabs(k[0] + std::sin(bend)) < 1e-3f && std::fabs(r[0] - std::cos(bend)) < 1e-3f);
+    }
+}
+
+TEST(rear_body_straight_vehicle_keeps_the_camera) {
+    rearcam::RearBody b;
+    CHECK(b.update(hauler(0.0f, 0.0f, 0.4f, 0.0f)));
+    float p[3] = {0.0f, 1.5f, 3.0f}, r[3], k[3];
+    b.apply(p, r, k);
+    CHECK(std::fabs(p[0]) < 1e-4f && std::fabs(p[2] - 3.0f) < 1e-4f && k[2] > 0.9999f);
+    CHECK(!b.update({}));  // no parts: nothing changes
+}

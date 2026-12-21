@@ -8,6 +8,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include "gamedata.h"
+#include "gamedata_internal.h"
 #include "settings_reader.h"
 
 namespace gamedata {
@@ -32,6 +33,8 @@ State &state() {
     return instance;
 }
 
+}  // namespace
+
 void logLine(const char *format, ...) {
     char line[kLineChars] = {};
     va_list args = nullptr;
@@ -43,6 +46,8 @@ void logLine(const char *format, ...) {
         sink(line);
     }
 }
+
+namespace {
 
 // The game thread (or its loader threads), for every value of every machine: only seat_travel changes.
 float readTable(void *table, const char *name, float fallback) {
@@ -59,6 +64,8 @@ float readTable(void *table, const char *name, float fallback) {
     }
     return 0.0f;
 }
+
+}  // namespace
 
 // The sections of the game's executable as loaded.
 std::vector<Section> imageSections(const unsigned char *image) {
@@ -77,6 +84,8 @@ std::vector<Section> imageSections(const unsigned char *image) {
     }
     return sections;
 }
+
+namespace {
 
 std::size_t imageSize(const unsigned char *image) {
     IMAGE_DOS_HEADER dos{};

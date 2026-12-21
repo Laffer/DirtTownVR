@@ -2,8 +2,10 @@
 // is drawn a second time with its matrices replaced by this camera's. Matrices are column-major like the game's blocks:
 // element (row r, column c) = m[c * 4 + r], points are column vectors (clip = VP * p).
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 namespace rearcam {
 
@@ -131,6 +133,93 @@ struct Reverse {
         speed = 0.8f * speed + 0.2f * vBack;
         if (speed > 0.4f) lastOn = t;
         return t - lastOn < holdS;
+    }
+};
+
+// The rear section of an articulated vehicle (hauler): how far it has turned against the cab, and about which point. Everything
+// is in the cab's frame: x right, y up, z back. Told from the vehicle's parts: the frame, the tipping bed and the turning wheels
+// of the rear all keep one axis across the vehicle, so each part's axis nearest to the cab's right gives the heading of the
+// section it sits on, whatever the wheels and the bed do. The parts furthest back are the rear section.
+struct RearPart {
+    float axis[3][3];  // the part's three axes (unit), in the cab's frame
+    float p[3];        // its origin
+};
+inline bool partHeading(const RearPart &part, float &angle) {  // false: none of its axes lies across the vehicle
+    float bx = 0.0f, bz = 0.0f, best = 0.0f;
+    for (int a = 0; a < 3; a++) {
+        const float x = part.axis[a][0], z = part.axis[a][2], h = std::sqrt(x * x + z * z);
+        if (h < 0.85f || std::fabs(x) <= best) continue;  // close to level
+        best = std::fabs(x);
+        const float s = x < 0.0f ? -1.0f : 1.0f;
+        bx = s * x; bz = s * z;
+    }
+    if (best < 0.7f * std::sqrt(bx * bx + bz * bz) || best == 0.0f) return false;
+    angle = std::atan2(bz, bx);
+    return true;
+}
+struct RearBody {
+    float angle = 0.0f;          // rad; the rear's right axis is (cos, sin) in x, z
+    float pivotX = 0.0f, pivotZ = 0.0f;
+    int parts = 0;               // rear parts that agree on it
+    bool pivotKnown = false;
+    float restX = 0.0f;          // the rear's middle line when straight
+    bool restKnown = false;
+
+    void reset() { *this = RearBody(); }
+    // One frame's parts of the player's vehicle. Returns false when they say nothing (the last angle stays).
+    bool update(const std::vector<RearPart> &all) {
+        struct H { float a; const RearPart *p; };
+        std::vector<float> zs;
+        for (const RearPart &q : all) if (q.p[2] > 0.0f) zs.push_back(q.p[2]);
+        if (zs.size() < 3) return false;
+        const size_t k = zs.size() * 9 / 10 < zs.size() ? zs.size() * 9 / 10 : zs.size() - 1;
+        std::nth_element(zs.begin(), zs.begin() + k, zs.end());
+        const float reach = zs[k];
+        if (reach < 1.0f) return false;
+        std::vector<H> h;
+        for (const RearPart &q : all) {
+            float a;
+            if (q.p[2] > 0.5f * reach && partHeading(q, a)) h.push_back({a, &q});
+        }
+        if (h.size() < 3) return false;
+        std::nth_element(h.begin(), h.begin() + h.size() / 2, h.end(), [](const H &x, const H &y) { return x.a < y.a; });
+        const float med = h[h.size() / 2].a, c = std::cos(med), s = std::sin(med);
+        int n = 0;
+        float sum = 0.0f, lo = 1e9f, hi = -1e9f, zl = 0.0f;
+        for (const H &q : h) {
+            if (std::fabs(q.a - med) > 0.05f) continue;
+            const float across = q.p->p[0] * c + q.p->p[2] * s, along = -q.p->p[0] * s + q.p->p[2] * c;
+            sum += q.a; n++;
+            lo = std::fmin(lo, across); hi = std::fmax(hi, across);
+            zl += along;
+        }
+        parts = n;
+        if (n < 3 || n * 2 < (int)h.size()) return false;
+        angle = sum / (float)n;
+        const float mid = 0.5f * (lo + hi);  // the middle between the outermost parts: wheels sit on both sides
+        zl /= (float)n;
+        if (std::fabs(med) < 0.03f) {
+            restX = restKnown ? 0.95f * restX + 0.05f * mid : mid;
+            restKnown = true;
+        } else if (std::fabs(med) > 0.10f) {  // where the rear's middle line crosses the straight one
+            const float x = mid * c - zl * s, z = mid * s + zl * c;
+            const float back = (x - (restKnown ? restX : 0.0f)) / s, pz = z + back * c;
+            if (pz > -reach && pz < reach) {
+                pivotZ = pivotKnown ? 0.95f * pivotZ + 0.05f * pz : pz;
+                pivotKnown = true;
+            }
+        }
+        if (!pivotKnown) pivotZ = 0.4f * reach;
+        pivotX = restKnown ? restX : 0.0f;
+        return true;
+    }
+    // A point and the axes behind the straight vehicle, carried along with the rear section.
+    void apply(float p[3], float right[3], float back[3]) const {
+        const float c = std::cos(angle), s = std::sin(angle), x = p[0] - pivotX, z = p[2] - pivotZ;
+        p[0] = pivotX + x * c - z * s;
+        p[2] = pivotZ + x * s + z * c;
+        right[0] = c; right[1] = 0.0f; right[2] = s;
+        back[0] = -s; back[1] = 0.0f; back[2] = c;
     }
 };
 
