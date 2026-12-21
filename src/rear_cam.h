@@ -159,15 +159,27 @@ inline Cam build(const float pos[3], const float right[3], const float up[3], co
     return c;
 }
 
-// Reversing: speed along the vehicle's back axis (m/s, from positions dt seconds apart), with hold time so the picture does not
-// flicker when stopping for a moment.
+// Reversing: speed along the vehicle's back axis (m/s). Once on, the picture stays for holdS seconds after the vehicle starts to
+// move forward; standing still keeps it on, for half a minute (or holdS if that is longer).
 struct Reverse {
     float speed = 0.0f;   // smoothed, + = backwards
-    double lastOn = -1e9;
+    double lastBack = -1e9, forward = -1.0;  // last moment going backwards; when it began to move forward after that (-1: not yet)
+    bool active = false;
     bool on(double t, float vBack, float holdS = 3.0f) {
         speed = 0.8f * speed + 0.2f * vBack;
-        if (speed > 0.4f) lastOn = t;
-        return t - lastOn < holdS;
+        if (speed > 0.4f) { active = true; lastBack = t; forward = -1.0; }
+        else if (speed < -0.4f && forward < 0.0) forward = t;
+        if (active && ((forward >= 0.0 && t - forward >= holdS) || t - lastBack >= (std::max)(30.0f, holdS))) active = false;
+        return active;
+    }
+};
+// How strongly the picture shows: 1 while wanted, then down to 0 over fadeS seconds (0 = gone at once).
+struct Fade {
+    double lastOn = -1e9;
+    float level(double t, bool wanted, float fadeS) {
+        if (wanted) { lastOn = t; return 1.0f; }
+        const double past = t - lastOn;
+        return fadeS > 0.0f && past < fadeS ? (float)(1.0 - past / fadeS) : 0.0f;
     }
 };
 

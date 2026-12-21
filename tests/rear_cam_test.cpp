@@ -70,9 +70,25 @@ TEST(rear_cam_reverse_detection) {
     bool seen = false;
     for (int i = 0; i < 30; i++, t += 0.1) seen = r.on(t, 1.5f) || seen;
     CHECK(seen);
-    for (int i = 0; i < 10; i++, t += 0.1) CHECK(r.on(t, 0.0f));  // held for a moment after stopping
-    for (int i = 0; i < 40; i++, t += 0.1) r.on(t, 0.0f);
-    CHECK(!r.on(t, 0.0f));
+    for (int i = 0; i < 100; i++, t += 0.1) CHECK(r.on(t, 0.0f));  // standing still keeps it on
+    double left = 0.0;
+    for (int i = 0; i < 100; i++, t += 0.1) if (r.on(t, -1.5f, 5.0f)) left += 0.1;  // forward: the set time, then off
+    CHECK(left > 4.9 && left < 5.4);
+    for (int i = 0; i < 30; i++, t += 0.1) r.on(t, 1.5f, 5.0f);
+    CHECK(r.on(t, 1.5f, 5.0f));  // backwards again
+    for (int i = 0; i < 10; i++, t += 0.1) r.on(t, -1.5f, 0.0f);
+    CHECK(!r.on(t, -1.5f, 0.0f));  // no time: off as soon as it moves forward
+    for (int i = 0; i < 30; i++, t += 0.1) r.on(t, 1.5f);
+    for (int i = 0; i < 320; i++, t += 0.1) r.on(t, 0.0f);
+    CHECK(!r.on(t, 0.0f));  // parked: off after half a minute
+}
+
+TEST(rear_cam_fade_out) {
+    rearcam::Fade f;
+    CHECK(f.level(5.0, false, 2.0f) == 0.0f);
+    CHECK(f.level(10.0, true, 2.0f) == 1.0f);
+    CHECK(std::fabs(f.level(11.0, false, 2.0f) - 0.5f) < 1e-4f && f.level(12.1, false, 2.0f) == 0.0f);
+    CHECK(f.level(13.0, true, 0.0f) == 1.0f && f.level(13.01, false, 0.0f) == 0.0f);  // fading switched off
 }
 
 namespace {

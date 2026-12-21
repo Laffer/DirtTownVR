@@ -81,7 +81,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test5"
+#define VR_VERSION "v1.1.6-test6"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -469,6 +469,9 @@ static rearcam::Tone g_rcTone;    // the game's exposure and colour grade, from 
 static int g_rcRes = 512;     // picture size (square), ini rear_cam_resolution (read at start)
 static float g_rcPz[4] = {0, 0, 0, 0}, g_rcPw[4] = {0, 0, 0, 0};  // depth rows of the scene's projection
 static bool g_rcHaveP = false;
+static float g_rcStayS = 3.0f;  // ini rear_cam_stay_s: how long the picture stays after moving forward again
+static float g_rcFadeS = 1.0f;  // ini rear_cam_fade_s: then it fades out over this time (0 = off)
+static float g_rcShow = 1.0f;   // how strongly it shows now
 static bool g_rcFrameOn = true;  // ini rear_cam_frame: frame with rounded corners around the picture
 static bool g_rcWaterOn = true;  // ini rear_cam_water: water in the picture
 static int g_outlinePct = 100;  // v1.1.6: the game's black outlines, 100 = as wide against the objects as on a monitor (outline_math.h); ini outline_width_pct
@@ -1087,6 +1090,8 @@ static void saveRest() {
     iniPutI("rear_cam_resolution", g_rcRes);
     iniPutI("rear_cam_water", g_rcWaterOn ? 1 : 0);
     iniPutI("rear_cam_frame", g_rcFrameOn ? 1 : 0);
+    iniPutF("rear_cam_stay_s", g_rcStayS);
+    iniPutF("rear_cam_fade_s", g_rcFadeS);
     iniPutI("fov_mode", g_fovMode);
     iniPutI("fov_inner_pct", g_fovInner);
     iniPutI("fov_outer_pct", g_fovOuter);
@@ -1345,6 +1350,8 @@ static void loadSettings() {
     }
     g_rcWaterOn = iniF("rear_cam_water", 1.0f) != 0.0f;
     g_rcFrameOn = iniF("rear_cam_frame", 1.0f) != 0.0f;
+    g_rcStayS = clampf(iniF("rear_cam_stay_s", 3.0f), 0.0f, 60.0f);
+    g_rcFadeS = clampf(iniF("rear_cam_fade_s", 1.0f), 0.0f, 10.0f);
     if (!g_rcRes || g_frame == 0) g_rcRes = ((int)clampf(iniF("rear_cam_resolution", 512.0f), 128.0f, 1024.0f) + 15) / 16 * 16;
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
     g_seatStill = iniF("seat_still", 1.0f) > 0.5f;
@@ -3412,6 +3419,7 @@ struct RcJob {
     Uint64 frame = 0;
     RcSet set;
     rearcam::Tone tone;
+    float show = 1.0f;  // 1 .. 0: fading out
 };
 static RcJob g_rcJob;                    // owned by the game thread in states 0 and 2, by the picture thread in state 1
 static std::atomic<int> g_rcJobSt{0};    // 0 free, 1 to convert, 2 done
@@ -3426,6 +3434,10 @@ static DWORD WINAPI rcPictureThread(LPVOID) {
             static rearcam::Bezel bezel;  // this thread only
             bezel.set(j.w, j.h, j.set.W, j.set.H);
             bezel.draw(j.out.data());
+        }
+        if (j.show < 1.0f) {
+            const unsigned k = (unsigned)(j.show * 256.0f);
+            for (size_t i = 3; i < j.out.size(); i += 4) j.out[i] = (uint8_t)(j.out[i] * k >> 8);
         }
         g_rcJobSt.store(2, std::memory_order_release);
     }
@@ -3913,14 +3925,18 @@ static void rcFrame() {
             musCab(R, G);
             m3mul(R, g_simC, Rv);
             const float v = ((g_refWorld[0] - prevW[0]) * Rv[2] + (g_refWorld[1] - prevW[1]) * Rv[5] + (g_refWorld[2] - prevW[2]) * Rv[8]) / (float)(t - prevT);
-            if (std::fabs(v) < 60.0f) { const bool was = g_rcReversing; g_rcReversing = g_rcRev.on(t, v); ok = true; if (g_rcReversing != was) logf("reverse camera: %s (%.1f m/s backwards)", g_rcReversing ? "reversing" : "not reversing", g_rcRev.speed); }
+            if (std::fabs(v) < 60.0f) { const bool was = g_rcReversing; g_rcReversing = g_rcRev.on(t, v, g_rcStayS); ok = true; if (g_rcReversing != was) logf("reverse camera: %s (%.1f m/s backwards)", g_rcReversing ? "reversing" : "not reversing", g_rcRev.speed); }
         }
-        if (!ok && !musCabOk()) g_rcReversing = false;
+        if (!ok && !musCabOk()) { g_rcReversing = false; g_rcRev = rearcam::Reverse(); }
         if (t - prevT > 0.004) { memcpy(prevW, g_refWorld, sizeof prevW); prevT = t; havePrev = true; }
     }
     const bool adjusting = g_panelOpen && rcTabOpen();  // the picture shows while its tab is open
     rcCabUpdate();
-    const bool want = g_rcMode > 0 && g_xrOk && !g_flat && g_dual && musCabOk() && (g_rcMode == 2 || g_rcReversing || adjusting || g_rcPlacing || g_rcSaveReq);
+    const bool can = g_rcMode > 0 && g_xrOk && !g_flat && g_dual && musCabOk();
+    static rearcam::Fade fade;
+    if (!can) fade = rearcam::Fade();  // out of the vehicle: gone at once
+    g_rcShow = fade.level(qpcSeconds(), can && (g_rcMode == 2 || g_rcReversing || adjusting || g_rcPlacing || g_rcSaveReq), g_rcFadeS);
+    const bool want = can && g_rcShow > 0.0f;
     if (g_rcMode > 0 && g_rcCapFrom == ~0ull) g_rcCapFrom = g_frame;
     if (g_rcMode == 0) g_rcCapFrom = ~0ull;
     if (want != g_rcWant) logf("reverse camera: %s", want ? "on" : "off");
@@ -3949,6 +3965,7 @@ static void rcFrame() {
             j.w = d.w; j.h = d.h; j.pitch = d.pitch; j.fmt = d.fmt; j.frame = taken = d.frame;
             j.set = rcS();
             j.tone = g_rcTone;
+            j.show = g_rcShow;
             if (!g_rcJobEv) {
                 g_rcJobEv = CreateEventW(nullptr, FALSE, FALSE, nullptr);
                 HANDLE th = CreateThread(nullptr, 0, rcPictureThread, nullptr, 0, nullptr);
@@ -4462,7 +4479,7 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {45, 49, 46, 50, 47, 51, 48, 52, 65, 66, 69, 108, 109, 138, 139, 140, 141, 142, -1},  // button bindings and their hold times: VR menu, recenter, first person, mouse block, motion output on/off, bucket dump, VR / flat switch; music buttons
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
-    {171, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 177, 191, 192, 193, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
+    {171, 196, 197, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 192, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
@@ -4715,6 +4732,8 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             snprintf(val, vs, "%s", m[g_rcMode]);
             break;
         }
+        case 196: snprintf(name, ns, "%s", tr("item.rear_cam_stay", "Stay on after moving forward")); snprintf(val, vs, "%.1f s", g_rcStayS); break;
+        case 197: snprintf(name, ns, "%s", tr("item.rear_cam_fade", "Fade out")); if (g_rcFadeS > 0.0f) snprintf(val, vs, "%.1f s", g_rcFadeS); else snprintf(val, vs, "%s", sOff); break;
         case 172: snprintf(name, ns, "%s", tr("item.rear_cam_back", "Camera distance behind")); snprintf(val, vs, "%.2f m", rcS().back); break;
         case 189: snprintf(name, ns, "%s", tr("item.rear_cam_side", "Camera left / right")); snprintf(val, vs, "%+.2f m", rcS().side); break;
         case 173: snprintf(name, ns, "%s", tr("item.rear_cam_up", "Camera height")); snprintf(val, vs, "%.2f m", rcS().up); break;
@@ -4937,6 +4956,8 @@ static void panelAdjust(int i, int d) {
         case 167: g_fovPctV = (int)clampf((float)(g_fovPctV + 5 * d), 50.0f, 100.0f); vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f); break;
         case 170: g_outlinePct = (int)clampf((float)(g_outlinePct + 10 * d), 50.0f, 300.0f); break;
         case 171: g_rcMode = (g_rcMode + 3 + d) % 3; break;
+        case 196: { const float g = fine ? 10.0f : 1.0f; g_rcStayS = clampf(std::round(g_rcStayS * g + d) / g, 0.0f, 60.0f); break; }
+        case 197: { const float g = fine ? 10.0f : 2.0f; g_rcFadeS = clampf(std::round(g_rcFadeS * g + d) / g, 0.0f, 10.0f); break; }
         case 172: case 173: case 174: case 175: case 177: case 180: case 181: case 189: case 190: case 191: case 192: case 193: {  // Shift: a tenth of the step
             RcSet &r = rcEdit();
             const auto step = [&](float &v, float st) { const float g = (fine ? 10.0f : 1.0f) / st; v = std::round(v * g + (float)d) / g; };
