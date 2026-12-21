@@ -461,7 +461,7 @@ struct RcSet {
     float back = 3.0f, side = 0.0f, up = 1.5f, pitch = 30.0f, yaw = 0.0f, fov = 110.0f;  // m, m, m, deg, deg, deg
     float bright = 100.0f, gamma = 1.0f, contrast = 100.0f, sat = 100.0f;                // %, 1 = as the game shows it, %, %
     float W = 0.30f, H = 0.30f;                                                          // the screen, m
-    int flip = 0;                                                                        // picture turned left-right
+    int flip = 1;                                                                        // picture turned left-right, like a mirror
 };
 static RcSet g_rcDef;
 static float g_rcPlaceD = 0.60f;  // how far ahead of your eyes the screen is placed (m); ini rear_cam_place_cm
@@ -1069,6 +1069,7 @@ static void saveRest() {
     iniPutF("rear_cam_width_m", g_rcDef.W);
     iniPutF("rear_cam_height_m", g_rcDef.H);
     iniPutI("rear_cam_flip", g_rcDef.flip);
+    iniPutI("rear_cam_flip_v2", 1);  // saved since the picture is mirrored by default
     iniPutI("rear_cam_place_cm", (int)std::lround(g_rcPlaceD * 100.0f));
     for (int i = 0; i < 32; i++) {  // rear_cam_cab_N = settings, screen placed, spot, rotation ; cab parts (see loadSettings)
         char k[32], b[320];
@@ -1312,7 +1313,9 @@ static void loadSettings() {
         g_rcDef.pitch = iniF("rear_cam_pitch", d.pitch); g_rcDef.yaw = iniF("rear_cam_yaw", d.yaw); g_rcDef.fov = iniF("rear_cam_fov", d.fov);
         g_rcDef.bright = iniF("rear_cam_brightness", d.bright); g_rcDef.gamma = iniF("rear_cam_gamma", d.gamma);
         g_rcDef.contrast = iniF("rear_cam_contrast", d.contrast); g_rcDef.sat = iniF("rear_cam_saturation", d.sat);
-        g_rcDef.W = iniF("rear_cam_width_m", d.W); g_rcDef.H = iniF("rear_cam_height_m", d.H); g_rcDef.flip = (int)iniF("rear_cam_flip", 0.0f);
+        g_rcDef.W = iniF("rear_cam_width_m", d.W); g_rcDef.H = iniF("rear_cam_height_m", d.H); g_rcDef.flip = (int)iniF("rear_cam_flip", (float)d.flip);
+        const bool oldFlip = iniF("rear_cam_flip_v2", 0.0f) < 0.5f;  // from a build where not mirrored was the default: mirror them all once
+        if (oldFlip) g_rcDef.flip = 1;
         rcClamp(g_rcDef);
         g_rcPlaceD = clampf(iniF("rear_cam_place_cm", 60.0f), 25.0f, 150.0f) / 100.0f;
         g_rcCabs.clear();
@@ -1329,6 +1332,7 @@ static void loadSettings() {
             if (sscanf(b, "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%d,%d,%f,%f,%f,%f,%f,%f,%f", &r.back, &r.side, &r.up, &r.pitch, &r.yaw, &r.fov, &r.bright, &r.gamma, &r.contrast, &r.sat, &r.W, &r.H,
                        &r.flip, &placed, &q.spot.A[0], &q.spot.A[1], &q.spot.A[2], &q.spot.Q[0], &q.spot.Q[1], &q.spot.Q[2], &q.spot.Q[3]) != 21) continue;
             q.placed = placed != 0;
+            if (oldFlip) r.flip = 1;
             rcClamp(r);
             for (char *c = strchr(b, ';'); c; c = strchr(c + 1, ';')) {
                 float x, y, z;
