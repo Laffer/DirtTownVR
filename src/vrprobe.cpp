@@ -4479,7 +4479,7 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {45, 49, 46, 50, 47, 51, 48, 52, 65, 66, 69, 108, 109, 138, 139, 140, 141, 142, -1},  // button bindings and their hold times: VR menu, recenter, first person, mouse block, motion output on/off, bucket dump, VR / flat switch; music buttons
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
-    {171, 196, 197, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 192, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
+    {171, 196, 197, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
