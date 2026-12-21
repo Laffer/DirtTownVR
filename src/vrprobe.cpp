@@ -81,7 +81,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test2"
+#define VR_VERSION "v1.1.6-test3"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -456,8 +456,16 @@ static int effScale() { if (g_flat || g_flatOnly) return 100; return g_renderSca
 // The reported size the current settings ask for; false = monitor size x render scale.
 // v1.1.6-test1: the reverse / parking camera (rear_cam.h): the game's mirror pass drawn again from behind the vehicle
 static int g_rcMode = 0;  // 0 off, 1 when reversing, 2 always; ini rear_cam
-static float g_rcBack = 3.0f, g_rcUp = 1.5f, g_rcPitch = 30.0f, g_rcFov = 110.0f;  // ini rear_cam_back / _up / _pitch / _fov (m, m, deg, deg)
-static int g_rcBright = 100;  // picture brightness, %; ini rear_cam_brightness
+// v1.1.6-test3: every vehicle has its own settings (RcCab below); g_rcDef is what a vehicle starts with (ini rear_cam_back ...).
+struct RcSet {
+    float back = 3.0f, side = 0.0f, up = 1.5f, pitch = 30.0f, yaw = 0.0f, fov = 110.0f;  // m, m, m, deg, deg, deg
+    float bright = 100.0f, gamma = 1.0f, contrast = 100.0f, sat = 100.0f;                // %, 1 = as the game shows it, %, %
+    float W = 0.30f, H = 0.30f;                                                          // the screen, m
+    int flip = 0;                                                                        // picture turned left-right
+};
+static RcSet g_rcDef;
+static float g_rcPlaceD = 0.60f;  // how far ahead of your eyes the screen is placed (m); ini rear_cam_place_cm
+static rearcam::Tone g_rcTone;    // the game's exposure and colour grade, from the scene's camera block
 static int g_rcRes = 512;     // picture size (square), ini rear_cam_resolution (read at start)
 static float g_rcPz[4] = {0, 0, 0, 0}, g_rcPw[4] = {0, 0, 0, 0};  // depth rows of the scene's projection
 static bool g_rcHaveP = false;
@@ -768,6 +776,22 @@ static float g_musPlaceD = 0.60f;              // how far ahead of your eyes the
 // truck, and the swing check called some an excavator half way through, so spots were saved under the wrong vehicle)
 struct MusSpot { float A[3], Q[4], W = 0.2f, H = 0.06125f; std::vector<float> pts; };  // v1.0.6: H = card height (m)  // v0.10.4: W = card width in this cab (m)  // spot and card rotation (cab axes, from the game camera); cab part positions (same frame)
 static std::vector<MusSpot> g_musSpots;
+// v1.1.6-test3: the parking camera per cab, recognised like the music player's spots: settings, and the screen's place in the cab
+struct RcCab { RcSet s; MusSpot spot; bool placed = false; };
+static std::vector<RcCab> g_rcCabs;
+static int g_rcCabCur = -1;          // the saved cab you sit in (-1 = none: g_rcDef counts)
+static bool g_rcCabNeed = true;      // recognise the cab again
+static ULONGLONG g_rcPlaceUntil = 0;  // placing: the screen follows your view until then
+static bool g_rcPlacing = false;
+static RcSet &rcS() { return g_rcCabCur >= 0 && g_rcCabCur < (int)g_rcCabs.size() ? g_rcCabs[g_rcCabCur].s : g_rcDef; }
+static float clampf(float v, float lo, float hi);
+static void rcClamp(RcSet &r) {
+    r.back = clampf(r.back, -10.0f, 20.0f); r.side = clampf(r.side, -5.0f, 5.0f); r.up = clampf(r.up, -3.0f, 10.0f);
+    r.pitch = clampf(r.pitch, -45.0f, 90.0f); r.yaw = clampf(r.yaw, -180.0f, 180.0f); r.fov = clampf(r.fov, 20.0f, 150.0f);
+    r.bright = clampf(r.bright, 10.0f, 1000.0f); r.gamma = clampf(r.gamma, 0.3f, 3.0f); r.contrast = clampf(r.contrast, 20.0f, 300.0f);
+    r.sat = clampf(r.sat, 0.0f, 300.0f); r.W = clampf(r.W, 0.04f, 1.50f); r.H = clampf(r.H, 0.04f, 1.50f);
+    r.flip = r.flip ? 1 : 0;
+}
 static bool g_musMatchNeed = true;            // recognise the cab (again) on the next frame
 static int g_musSpotCur = -1;                  // the spot of the cab you sit in (-1 = none recognised)
 static ULONGLONG g_musPlaceUntil = 0;          // placing: the card follows your view until then
@@ -1031,11 +1055,32 @@ static void saveRest() {
     iniPutI("fov_vertical_pct", g_fovPctV);
     iniPutI("outline_width_pct", g_outlinePct);
     iniPutI("rear_cam", g_rcMode);
-    iniPutF("rear_cam_back", g_rcBack);
-    iniPutF("rear_cam_up", g_rcUp);
-    iniPutF("rear_cam_pitch", g_rcPitch);
-    iniPutF("rear_cam_fov", g_rcFov);
-    iniPutI("rear_cam_brightness", g_rcBright);
+    iniPutF("rear_cam_back", g_rcDef.back);
+    iniPutF("rear_cam_side", g_rcDef.side);
+    iniPutF("rear_cam_up", g_rcDef.up);
+    iniPutF("rear_cam_pitch", g_rcDef.pitch);
+    iniPutF("rear_cam_yaw", g_rcDef.yaw);
+    iniPutF("rear_cam_fov", g_rcDef.fov);
+    iniPutF("rear_cam_brightness", g_rcDef.bright);
+    iniPutF("rear_cam_gamma", g_rcDef.gamma);
+    iniPutF("rear_cam_contrast", g_rcDef.contrast);
+    iniPutF("rear_cam_saturation", g_rcDef.sat);
+    iniPutF("rear_cam_width_m", g_rcDef.W);
+    iniPutF("rear_cam_height_m", g_rcDef.H);
+    iniPutI("rear_cam_flip", g_rcDef.flip);
+    iniPutI("rear_cam_place_cm", (int)std::lround(g_rcPlaceD * 100.0f));
+    for (int i = 0; i < 32; i++) {  // rear_cam_cab_N = settings, screen placed, spot, rotation ; cab parts (see loadSettings)
+        char k[32], b[320];
+        snprintf(k, sizeof k, "rear_cam_cab_%d", i + 1);
+        if (i >= (int)g_rcCabs.size()) { iniPut(k, nullptr); continue; }
+        const RcCab &q = g_rcCabs[i];
+        const RcSet &r = q.s;
+        snprintf(b, sizeof b, "%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.1f,%.3f,%.1f,%.1f,%.4f,%.4f,%d,%d,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f", r.back, r.side, r.up, r.pitch, r.yaw, r.fov,
+                 r.bright, r.gamma, r.contrast, r.sat, r.W, r.H, r.flip, q.placed ? 1 : 0, q.spot.A[0], q.spot.A[1], q.spot.A[2], q.spot.Q[0], q.spot.Q[1], q.spot.Q[2], q.spot.Q[3]);
+        std::string v = b;
+        for (size_t j = 0; j < q.spot.pts.size(); j++) { snprintf(b, sizeof b, "%s%.3f", j % 3 ? "," : ";", q.spot.pts[j]); v += b; }
+        iniPut(k, v.c_str());
+    }
     iniPutI("rear_cam_resolution", g_rcRes);
     iniPutI("fov_mode", g_fovMode);
     iniPutI("fov_inner_pct", g_fovInner);
@@ -1259,11 +1304,37 @@ static void loadSettings() {
     vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f);
     g_outlinePct = (int)clampf(iniF("outline_width_pct", 100.0f), 50.0f, 300.0f);
     g_rcMode = (int)clampf(iniF("rear_cam", 0.0f), 0.0f, 2.0f);
-    g_rcBack = clampf(iniF("rear_cam_back", 3.0f), -10.0f, 20.0f);
-    g_rcUp = clampf(iniF("rear_cam_up", 1.5f), -2.0f, 10.0f);
-    g_rcPitch = clampf(iniF("rear_cam_pitch", 30.0f), -30.0f, 90.0f);
-    g_rcFov = clampf(iniF("rear_cam_fov", 110.0f), 40.0f, 150.0f);
-    g_rcBright = (int)clampf(iniF("rear_cam_brightness", 100.0f), 10.0f, 1000.0f);
+    {
+        const RcSet d;
+        g_rcDef.back = iniF("rear_cam_back", d.back); g_rcDef.side = iniF("rear_cam_side", d.side); g_rcDef.up = iniF("rear_cam_up", d.up);
+        g_rcDef.pitch = iniF("rear_cam_pitch", d.pitch); g_rcDef.yaw = iniF("rear_cam_yaw", d.yaw); g_rcDef.fov = iniF("rear_cam_fov", d.fov);
+        g_rcDef.bright = iniF("rear_cam_brightness", d.bright); g_rcDef.gamma = iniF("rear_cam_gamma", d.gamma);
+        g_rcDef.contrast = iniF("rear_cam_contrast", d.contrast); g_rcDef.sat = iniF("rear_cam_saturation", d.sat);
+        g_rcDef.W = iniF("rear_cam_width_m", d.W); g_rcDef.H = iniF("rear_cam_height_m", d.H); g_rcDef.flip = (int)iniF("rear_cam_flip", 0.0f);
+        rcClamp(g_rcDef);
+        g_rcPlaceD = clampf(iniF("rear_cam_place_cm", 60.0f), 25.0f, 150.0f) / 100.0f;
+        g_rcCabs.clear();
+        g_rcCabCur = -1;
+        g_rcCabNeed = true;
+        for (int i = 0; i < 32; i++) {
+            char k[32];
+            static char b[8192];
+            snprintf(k, sizeof k, "rear_cam_cab_%d", i + 1);
+            GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
+            RcCab q;
+            RcSet &r = q.s;
+            int placed = 0;
+            if (sscanf(b, "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%d,%d,%f,%f,%f,%f,%f,%f,%f", &r.back, &r.side, &r.up, &r.pitch, &r.yaw, &r.fov, &r.bright, &r.gamma, &r.contrast, &r.sat, &r.W, &r.H,
+                       &r.flip, &placed, &q.spot.A[0], &q.spot.A[1], &q.spot.A[2], &q.spot.Q[0], &q.spot.Q[1], &q.spot.Q[2], &q.spot.Q[3]) != 21) continue;
+            q.placed = placed != 0;
+            rcClamp(r);
+            for (char *c = strchr(b, ';'); c; c = strchr(c + 1, ';')) {
+                float x, y, z;
+                if (sscanf(c + 1, "%f,%f,%f", &x, &y, &z) == 3) { q.spot.pts.push_back(x); q.spot.pts.push_back(y); q.spot.pts.push_back(z); }
+            }
+            if (q.spot.pts.size() >= 18) g_rcCabs.push_back(q);
+        }
+    }
     if (!g_rcRes || g_frame == 0) g_rcRes = ((int)clampf(iniF("rear_cam_resolution", 512.0f), 128.0f, 1024.0f) + 15) / 16 * 16;
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
     g_seatStill = iniF("seat_still", 1.0f) > 0.5f;
@@ -2295,6 +2366,17 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
             for (int k = 0; k < 4; k++) { g_rcPz[k] = P[k * 4 + 2]; g_rcPw[k] = P[k * 4 + 3]; }
             if (!g_rcHaveP) logf("reverse camera: scene depth rows %.4g %.4g %.4g %.4g / %.4g %.4g %.4g %.4g", g_rcPz[0], g_rcPz[1], g_rcPz[2], g_rcPz[3], g_rcPw[0], g_rcPw[1], g_rcPw[2], g_rcPw[3]);
             g_rcHaveP = true;
+            // exposure (post.x) and colour grade of the game's last picture step
+            const float ex = f[108], *gr = f + 168;
+            const bool ok = ex > 0.02f && ex < 50.0f && gr[0] > 0.1f && gr[0] < 5.0f && gr[1] > 0.1f && gr[1] < 5.0f && gr[2] > 0.1f && gr[2] < 5.0f && gr[3] > -1.5f && gr[3] < 3.0f;
+            if (ok) { g_rcTone.exposure = ex; memcpy(g_rcTone.grade, gr, sizeof g_rcTone.grade); g_rcTone.gradeSat = gr[3]; }
+            static int nTone = 0;
+            static float lastEx = 0.0f;
+            if (nTone < 12 && std::fabs(ex - lastEx) > 0.1f * std::fabs(lastEx)) {
+                nTone++;
+                lastEx = ex;
+                logf("reverse camera: the game's exposure %.3f, colour grade %.3f %.3f %.3f, saturation %+.3f%s", ex, gr[0], gr[1], gr[2], gr[3], ok ? "" : " (not plausible: not used)");
+            }
         }
     }
     if (eye == 0) followGameCamera(f);
@@ -3248,6 +3330,8 @@ static bool mirrorGlass(float *f, bool learn) {
 static void musCab(float R[9], float G[3]);
 static bool musCabOk();
 static int panelCurItem();
+static bool rcTabOpen();
+static void rcCabUpdate();
 static bool g_rcWant = false;          // record this frame's mirror passes for the reverse camera
 static bool g_rcSaveReq = false;       // save the picture (menu)
 static Uint64 g_rcCapFrom = ~0ull;     // first frame whose pushes were captured (the replay restores them afterwards)
@@ -3283,39 +3367,49 @@ static Uint32 rcBpp(SDL_GPUTextureFormat f) {
         default: return 0;
     }
 }
-// Linear half floats (the game's mirror picture is not tone mapped yet) -> sRGB bytes, through a table built for the brightness.
-static void rcConvert(const Uint8 *px, Uint32 w, Uint32 h, Uint32 pitch, SDL_GPUTextureFormat f, std::vector<uint8_t> &out) {
-    static std::vector<uint8_t> lut;
-    static int lutBright = -1;
+// The game's picture (half floats, see rearcam::Tone) -> bytes as the game would show them, with this vehicle's picture settings.
+static void rcConvert(const Uint8 *px, Uint32 w, Uint32 h, Uint32 pitch, SDL_GPUTextureFormat f, bool flip, const RcSet &r, const rearcam::Tone &game, std::vector<uint8_t> &out) {
+    static std::mutex mx;  // the tables inside: the picture thread and the menu's Save share them
+    std::lock_guard<std::mutex> lk(mx);
     out.resize((size_t)w * h * 4);
     if (f == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) {
-        if (lutBright != g_rcBright) {
-            lutBright = g_rcBright;
-            lut.resize(65536);
-            const float k = (float)g_rcBright / 100.0f;
-            for (unsigned i = 0; i < 65536; i++) {
-                const unsigned e = (i >> 10) & 31, m = i & 1023;
-                float v = e == 0 ? (float)m / 1024.0f * 6.103515625e-05f : (e == 31 ? 1e9f : std::ldexp(1.0f + (float)m / 1024.0f, (int)e - 15));
-                if (i & 0x8000) v = 0.0f;
-                v *= k;
-                v = v / (1.0f + 0.15f * v);  // a soft shoulder instead of a hard clip for bright sky
-                v = clampf(v, 0.0f, 1.0f);
-                const float s = v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
-                lut[i] = (uint8_t)std::lround(clampf(s, 0.0f, 1.0f) * 255.0f);
-            }
+        rearcam::Tone t = game;
+        t.bright = r.bright / 100.0f;
+        t.gamma = r.gamma;
+        t.contrast = r.contrast / 100.0f;
+        t.sat = r.sat / 100.0f;
+        rearcam::tonePicture(px, w, h, pitch, t, flip, out.data());
+        return;
+    }
+    const bool bgra = f == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM || f == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
+    for (Uint32 y = 0; y < h; y++) {
+        const Uint8 *r = px + (size_t)y * pitch;
+        for (Uint32 x = 0; x < w; x++, r += 4) {
+            uint8_t *o = &out[((size_t)y * w + (flip ? w - 1 - x : x)) * 4];
+            o[0] = bgra ? r[2] : r[0]; o[1] = r[1]; o[2] = bgra ? r[0] : r[2]; o[3] = 255;
         }
-        for (Uint32 y = 0; y < h; y++) {
-            const uint16_t *r = (const uint16_t *)(px + (size_t)y * pitch);
-            uint8_t *o = &out[(size_t)y * w * 4];
-            for (Uint32 x = 0; x < w; x++) { o[0] = lut[r[0]]; o[1] = lut[r[1]]; o[2] = lut[r[2]]; o[3] = 255; r += 4; o += 4; }
-        }
-    } else {
-        const bool bgra = f == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM || f == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
-        for (Uint32 y = 0; y < h; y++) {
-            const Uint8 *r = px + (size_t)y * pitch;
-            uint8_t *o = &out[(size_t)y * w * 4];
-            for (Uint32 x = 0; x < w; x++) { o[0] = bgra ? r[2] : r[0]; o[1] = r[1]; o[2] = bgra ? r[0] : r[2]; o[3] = 255; r += 4; o += 4; }
-        }
+    }
+}
+// The conversion takes about a millisecond, so it has its own thread: the game thread copies the picture and takes the result a
+// frame later.
+struct RcJob {
+    std::vector<uint8_t> raw, out;
+    Uint32 w = 0, h = 0, pitch = 0;
+    SDL_GPUTextureFormat fmt = SDL_GPU_TEXTUREFORMAT_INVALID;
+    Uint64 frame = 0;
+    RcSet set;
+    rearcam::Tone tone;
+};
+static RcJob g_rcJob;                    // owned by the game thread in states 0 and 2, by the picture thread in state 1
+static std::atomic<int> g_rcJobSt{0};    // 0 free, 1 to convert, 2 done
+static HANDLE g_rcJobEv = nullptr;
+static DWORD WINAPI rcPictureThread(LPVOID) {
+    for (;;) {
+        WaitForSingleObject(g_rcJobEv, INFINITE);
+        if (g_rcJobSt.load(std::memory_order_acquire) != 1) continue;
+        RcJob &j = g_rcJob;
+        rcConvert(j.raw.data(), j.w, j.h, j.pitch, j.fmt, j.set.flip != 0, j.set, j.tone, j.out);
+        g_rcJobSt.store(2, std::memory_order_release);
     }
 }
 static SDL_GPUTexture *rcCloneOf(SDL_GPUTexture *t, bool create) {
@@ -3341,8 +3435,10 @@ static bool rcMake(float fov, rearcam::Cam &out, float G[3], float bk[3]) {
     float R[9], Rv[9];
     musCab(R, G);
     m3mul(R, g_simC, Rv);  // world <- vehicle: columns right, up, back
-    float p[3] = {0.0f, g_rcUp, g_rcBack}, right[3], back[3];
+    const RcSet &r = rcS();
+    float p[3] = {r.side, r.up, r.back}, right[3], back[3];
     g_rcRear.apply(p, right, back);
+    rearcam::turn(right, back, r.yaw);
     float rt[3], up[3], pos[3];
     for (int i = 0; i < 3; i++) {
         rt[i] = Rv[i * 3] * right[0] + Rv[i * 3 + 2] * right[2];
@@ -3350,7 +3446,8 @@ static bool rcMake(float fov, rearcam::Cam &out, float G[3], float bk[3]) {
         bk[i] = Rv[i * 3] * back[0] + Rv[i * 3 + 2] * back[2];
         pos[i] = G[i] + Rv[i * 3] * p[0] + Rv[i * 3 + 1] * p[1] + Rv[i * 3 + 2] * p[2];
     }
-    out = rearcam::build(pos, rt, up, bk, g_rcPitch, fov, g_rcPz, g_rcPw, 0.0);
+    const float side = std::fmax(r.W, r.H);
+    out = rearcam::build(pos, rt, up, bk, r.pitch, fov, g_rcPz, g_rcPw, 0.0, r.W / side, r.H / side);
     return out.valid;
 }
 // The vehicle's parts in the cab's frame: how far the rear section has turned.
@@ -3422,7 +3519,7 @@ static bool rcFillMirror(const gamedata::MirrorScene &sc, gamedata::ExtraMirror 
     rcRearSection(sc);
     rearcam::Cam c;
     float G[3], bk[3];
-    if (!rcMake(std::fmin(g_rcFov + 8.0f, 155.0f), c, G, bk)) return false;
+    if (!rcMake(std::fmin(rcS().fov + 8.0f, 156.0f), c, G, bk)) return false;
     static double sign = 0.0;  // which way round the game's own mirror cameras are (its pipelines cull by winding)
     if (sc.gameViewProj) sign = rearcam::det(sc.gameViewProj);
     if (sign != 0.0 && rearcam::det(c.vp) * sign < 0.0) for (int k = 0; k < 4; k++) c.vp[k * 4] = -c.vp[k * 4];
@@ -3445,7 +3542,7 @@ static bool rcBuild(const float *f) {
     g_rcCam.valid = false;
     float G[3], bk[3];
     (void)f;
-    if (!rcMake(g_rcFov, g_rcCam, G, bk)) return false;
+    if (!rcMake(rcS().fov, g_rcCam, G, bk)) return false;
     const float *pos = g_rcCam.pos;
     g_rcCamF = g_rcCam;
     for (int k = 0; k < 4; k++) g_rcCamF.vp[k * 4] = -g_rcCamF.vp[k * 4];
@@ -3648,27 +3745,44 @@ static void rcFrame() {
         if (!ok && !musCabOk()) g_rcReversing = false;
         if (t - prevT > 0.004) { memcpy(prevW, g_refWorld, sizeof prevW); prevT = t; havePrev = true; }
     }
-    const int sel = g_panelOpen ? panelCurItem() : 0;
-    const bool adjusting = sel >= 171 && sel <= 177;
-    const bool want = g_rcMode > 0 && g_xrOk && !g_flat && g_dual && musCabOk() && (g_rcMode == 2 || g_rcReversing || adjusting || g_rcSaveReq);
+    const bool adjusting = g_panelOpen && rcTabOpen();  // the picture shows while its tab is open
+    rcCabUpdate();
+    const bool want = g_rcMode > 0 && g_xrOk && !g_flat && g_dual && musCabOk() && (g_rcMode == 2 || g_rcReversing || adjusting || g_rcPlacing || g_rcSaveReq);
     if (g_rcMode > 0 && g_rcCapFrom == ~0ull) g_rcCapFrom = g_frame;
     if (g_rcMode == 0) g_rcCapFrom = ~0ull;
     if (want != g_rcWant) logf("reverse camera: %s", want ? "on" : "off");
     g_rcWant = want;
     if (want) g_rcSt.frames++;
     // newest finished read-back (at least two frames old)
+    static Uint64 taken = ~0ull;  // the last picture handed to the picture thread
+    if (g_rcJobSt.load(std::memory_order_acquire) == 2) {
+        g_rcPix.swap(g_rcJob.out);
+        g_rcPixW = g_rcJob.w; g_rcPixH = g_rcJob.h; g_rcPixFrame = g_rcJob.frame;
+        g_rcSt.pictures++;
+        g_rcJobSt.store(0, std::memory_order_relaxed);
+    }
     int best = -1;
-    for (int i = 0; i < 3; i++)
-        if (g_rcDl[i].tb && g_rcDl[i].frame != ~0ull && g_rcDl[i].frame + 2 <= g_frame && g_rcDl[i].frame != g_rcPixFrame &&
-            (best < 0 || g_rcDl[i].frame > g_rcDl[best].frame)) best = i;
+    if (g_rcJobSt.load(std::memory_order_acquire) == 0)
+        for (int i = 0; i < 3; i++)
+            if (g_rcDl[i].tb && g_rcDl[i].frame != ~0ull && g_rcDl[i].frame + 2 <= g_frame && (taken == ~0ull || g_rcDl[i].frame > taken) &&
+                (best < 0 || g_rcDl[i].frame > g_rcDl[best].frame)) best = i;
     if (best >= 0 && g_device) {
         RcDl &d = g_rcDl[best];
         const Uint8 *px = (const Uint8 *)g_real.SDL_MapGPUTransferBuffer(g_device, d.tb, false);
         if (px) {
-            rcConvert(px, d.w, d.h, d.pitch, d.fmt, g_rcPix);
+            RcJob &j = g_rcJob;
+            j.raw.assign(px, px + (size_t)d.pitch * d.h);
             g_real.SDL_UnmapGPUTransferBuffer(g_device, d.tb);
-            g_rcPixW = d.w; g_rcPixH = d.h; g_rcPixFrame = d.frame;
-            g_rcSt.pictures++;
+            j.w = d.w; j.h = d.h; j.pitch = d.pitch; j.fmt = d.fmt; j.frame = taken = d.frame;
+            j.set = rcS();
+            j.tone = g_rcTone;
+            if (!g_rcJobEv) {
+                g_rcJobEv = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+                HANDLE th = CreateThread(nullptr, 0, rcPictureThread, nullptr, 0, nullptr);
+                if (th) CloseHandle(th);
+            }
+            g_rcJobSt.store(1, std::memory_order_release);
+            SetEvent(g_rcJobEv);
         }
     }
     if (g_rcPixFrame != ~0ull && g_frame - g_rcPixFrame > 30) g_rcPix.clear();  // no new picture for half a second: hide it
@@ -3719,7 +3833,7 @@ static void rcSave() {
                 const Uint8 *px = (const Uint8 *)g_real.SDL_MapGPUTransferBuffer(g_device, tb, false);
                 if (px) {
                     std::vector<uint8_t> rgba;
-                    rcConvert(px, w, h, pitch, ci->second.format, rgba);
+                    rcConvert(px, w, h, pitch, ci->second.format, false, rcS(), g_rcTone, rgba);
                     g_real.SDL_UnmapGPUTransferBuffer(g_device, tb);
                     for (size_t i = 0; i < rgba.size(); i += 4) std::swap(rgba[i], rgba[i + 2]);
                     okGame = savePng(base + "_game_mirror.png", rgba.data(), w, h);
@@ -3728,8 +3842,8 @@ static void rcSave() {
         }
         if (tb) g_real.SDL_ReleaseGPUTransferBuffer(g_device, tb);
     }
-    logf("reverse camera: saved vrprobe_rearcam_%s (ours %s, the game's mirror picture %s); camera %.1f m back, %.1f m up, %.0f deg down, %.0f deg wide, brightness %d",
-         stamp, okOurs ? "ok" : "none yet", okGame ? "ok" : "none", g_rcBack, g_rcUp, g_rcPitch, g_rcFov, g_rcBright);
+    logf("reverse camera: saved vrprobe_rearcam_%s (ours %s, the game's mirror picture %s); camera %.1f m back, %.1f m up, %.0f deg down, %.0f deg wide, brightness %.0f %%, gamma %.2f, contrast %.0f %%, saturation %.0f %% (cab %d)",
+         stamp, okOurs ? "ok" : "none yet", okGame ? "ok" : "none", rcS().back, rcS().up, rcS().pitch, rcS().fov, rcS().bright, rcS().gamma, rcS().contrast, rcS().sat, g_rcCabCur + 1);
     logf("reverse camera: since the last report %u frames wanted, own view %u, mirror passes %u, replays %u, draws %u, camera blocks %u, objects moved %u (%u not matched), parts %u, pictures %u",
          g_rcSt.frames, g_rcSt.own, g_rcSt.mirrorPasses, g_rcSt.replays, g_rcSt.draws, g_rcSt.cams, g_rcSt.d240, g_rcSt.miss240, g_rcSt.d80, g_rcSt.pictures);
 }
@@ -4142,7 +4256,7 @@ static const char *keyName(const int *k) {
 }
 static bool rowAdjustable(int id) {
     if (keyRowPtr(id) || btnRowBind(id) >= 0) return false;
-    switch (id) { case 11: case 19: case 60: case 61: case 77: case 121: case 122: case 123: case 127: case 128: case 132: return false; default: return true; }
+    switch (id) { case 11: case 19: case 60: case 61: case 77: case 121: case 122: case 123: case 127: case 128: case 132: case 176: case 178: case 179: case 195: return false; default: return true; }
 }
 static std::vector<unsigned char> g_panelPix;
 static unsigned g_panelVer = 0;  // counts redraws of g_panelPix
@@ -4154,18 +4268,18 @@ static bool g_panelDirty = true, g_rebind = false, g_keyPanelState = false;
 static int *g_rebindPtr = nullptr;
 static int g_panelSel = 0;  // row within the current tab
 static int g_panelTab = 0;
-static const int NTAB = 11;
+static const int NTAB = 12;
 static int g_panelSelTab[NTAB] = {};
 static HFONT g_pfontS = nullptr, g_pfontBig = nullptr;
-static const char *TAB_NAMES[NTAB] = {"View", "1st pers.", "Comfort", "UI/input", "SimHub", "FFB", "FFB fx", "Bindings", "Buttons", "Foveated", "Music"};
-static const char *TAB_I18N[NTAB] = {"tab.view", "tab.fp", "tab.comfort", "tab.ui", "tab.simhub", "tab.ffb", "tab.ffb_fx", "tab.bindings", "tab.buttons", "tab.foveated", "tab.music"};
-static const int TAB_MAX = 24;  // v0.9.98: rows per tab (tabs with more rows than fit scroll)
+static const char *TAB_NAMES[NTAB] = {"View", "1st pers.", "Comfort", "UI/input", "SimHub", "FFB", "FFB fx", "Bindings", "Buttons", "Foveated", "Music", "Parking"};
+static const char *TAB_I18N[NTAB] = {"tab.view", "tab.fp", "tab.comfort", "tab.ui", "tab.simhub", "tab.ffb", "tab.ffb_fx", "tab.bindings", "tab.buttons", "tab.foveated", "tab.music", "tab.parking"};
+static const int TAB_MAX = 30;  // v0.9.98: rows per tab (tabs with more rows than fit scroll)
 static int g_panelScroll[NTAB] = {};  // first row shown, per tab
 static int g_panelVis = 99;        // rows that fit on the current tab (set when the panel is drawn)
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 4, 9, 26, 157, 160, 40, 62, 166, 167, 170, 106, -1},  // pitch offset, world scale, desktop mirror, loading screen, render scale, headset projection
-    {3, 14, 15, 16, 158, 159, 2, 163, 162, 80, 168, 169, 64, 103, 171, 172, 173, 174, 175, 177, 176, -1},     // first person toggle/eye height/forward/pitch, cab rotation lock, body sway, stay level, cockpit mouse lock, face cab forward on entering
+    {3, 14, 15, 16, 158, 159, 2, 163, 162, 80, 168, 169, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cab rotation lock, body sway, stay level, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, 164, 165, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
@@ -4175,6 +4289,7 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {45, 49, 46, 50, 47, 51, 48, 52, 65, 66, 69, 108, 109, 138, 139, 140, 141, 142, -1},  // button bindings and their hold times: VR menu, recenter, first person, mouse block, motion output on/off, bucket dump, VR / flat switch; music buttons
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
+    {171, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 177, 191, 192, 193, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
@@ -4188,6 +4303,7 @@ static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the 
 }
 static int tabCount(int t) { int n = 0; while (tabItem(t, n) > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
 static int panelCurItem() { return tabItem(g_panelTab, g_panelSel); }
+static bool rcTabOpen() { return g_panelTab == 11; }
 // v1.0.24: on the monitor (flat edition, or flat mode of the VR edition) the menu is drawn over the game, with only the SimHub, FFB and
 // FFB fx tabs.
 static bool flatMenu() { return g_flatOnly || g_flat; }
@@ -4228,6 +4344,11 @@ static void applyRenderScale();
 static int musCabSlot();
 static bool musCabOk();
 static void musicPlaceStart();
+static void rcPlaceStart();
+static RcSet &rcEdit();
+static void rcReset();
+static void rcMoveScreen(int row, int d, bool fine);
+static void rcUnplace();
 static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
     using i18n::tr;
     const char *sOn = tr("val.on", "On"), *sOff = tr("val.off", "Off");
@@ -4417,17 +4538,50 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         }
         case 171: {  // v1.1.6-test1: reverse camera
             const char *m[] = {sOff, tr("val.when_reversing", "When reversing"), tr("val.always", "Always")};
-            snprintf(name, ns, "%s", tr("item.rear_cam", "Reverse camera (test)"));
+            snprintf(name, ns, "%s", tr("item.rear_cam", "Parking camera"));
             snprintf(val, vs, "%s", m[g_rcMode]);
             break;
         }
-        case 172: snprintf(name, ns, "  %s", tr("item.rear_cam_back", "Camera distance behind")); snprintf(val, vs, "%.1f m", g_rcBack); break;
-        case 173: snprintf(name, ns, "  %s", tr("item.rear_cam_up", "Camera height")); snprintf(val, vs, "%.1f m", g_rcUp); break;
-        case 174: snprintf(name, ns, "  %s", tr("item.rear_cam_pitch", "Camera tilt down")); snprintf(val, vs, "%.0f deg", g_rcPitch); break;
-        case 175: snprintf(name, ns, "  %s", tr("item.rear_cam_fov", "Camera field of view")); snprintf(val, vs, "%.0f deg", g_rcFov); break;
-        case 177: snprintf(name, ns, "  %s", tr("item.rear_cam_bright", "Camera brightness")); snprintf(val, vs, "%d", g_rcBright); break;
+        case 172: snprintf(name, ns, "%s", tr("item.rear_cam_back", "Camera distance behind")); snprintf(val, vs, "%.2f m", rcS().back); break;
+        case 189: snprintf(name, ns, "%s", tr("item.rear_cam_side", "Camera left / right")); snprintf(val, vs, "%+.2f m", rcS().side); break;
+        case 173: snprintf(name, ns, "%s", tr("item.rear_cam_up", "Camera height")); snprintf(val, vs, "%.2f m", rcS().up); break;
+        case 174: snprintf(name, ns, "%s", tr("item.rear_cam_pitch", "Camera tilt down")); snprintf(val, vs, "%.1f %s", rcS().pitch, tr("unit.deg", "deg")); break;
+        case 190: snprintf(name, ns, "%s", tr("item.rear_cam_yaw", "Camera turn left / right")); snprintf(val, vs, "%+.1f %s", rcS().yaw, tr("unit.deg", "deg")); break;
+        case 175: snprintf(name, ns, "%s", tr("item.rear_cam_fov", "Camera field of view")); snprintf(val, vs, "%.1f %s", rcS().fov, tr("unit.deg", "deg")); break;
+        case 177: snprintf(name, ns, "%s", tr("item.rear_cam_bright", "Picture brightness")); snprintf(val, vs, "%.0f %%", rcS().bright); break;
+        case 191: snprintf(name, ns, "%s", tr("item.rear_cam_gamma", "Picture gamma")); snprintf(val, vs, "%.2f", rcS().gamma); break;
+        case 192: snprintf(name, ns, "%s", tr("item.rear_cam_contrast", "Picture contrast")); snprintf(val, vs, "%.0f %%", rcS().contrast); break;
+        case 193: snprintf(name, ns, "%s", tr("item.rear_cam_sat", "Picture colour")); snprintf(val, vs, "%.0f %%", rcS().sat); break;
+        case 194: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_flip", "Mirror the picture")); snprintf(val, vs, "%s", rcS().flip ? sOn : sOff); break;
+        case 195: snprintf(name, ns, "%s", tr("item.rear_cam_reset", "Reset this vehicle's settings")); break;
+        case 178: {
+            snprintf(name, ns, "%s", tr("item.rear_cam_for", "Settings for"));
+            const int v = musCabSlot();
+            const char *vn = v >= 0 && v < kVehN ? trVehName(v) : tr("val.this_vehicle", "this vehicle");
+            if (g_rcCabCur >= 0) snprintf(val, vs, "%s", vn);
+            else if (musCabOk()) snprintf(val, vs, i18n::trFmt("val.veh_not_changed_fmt", "%s (not changed yet)"), vn);
+            else snprintf(val, vs, "%s", tr("val.new_vehicles", "vehicles not set up yet"));
+            break;
+        }
+        case 179:
+            snprintf(name, ns, "%s  [5, 4 = clear]", tr("item.rear_cam_place", "Place screen in this cab"));
+            if (g_rcPlacing) snprintf(val, vs, "%s", tr("val.look_at_spot", "look at the spot..."));
+            else if (!musCabOk()) snprintf(val, vs, "%s", tr("val.get_in_veh_first", "get in a vehicle first"));
+            else snprintf(val, vs, "%s", g_rcCabCur >= 0 && g_rcCabs[g_rcCabCur].placed ? tr("val.placed", "placed") : tr("val.not_placed", "not placed"));
+            break;
+        case 180: snprintf(name, ns, "  %s", tr("item.rear_cam_w", "Screen width")); snprintf(val, vs, "%.1f cm", rcS().W * 100.0f); break;
+        case 181: snprintf(name, ns, "  %s", tr("item.rear_cam_h", "Screen height")); snprintf(val, vs, "%.1f cm", rcS().H * 100.0f); break;
+        case 182: case 183: case 184: case 185: case 186: case 187: {  // like the music player's rows 146-151
+            static const char *nmDef[] = {"Move left / right", "Move down / up", "Move away / nearer", "Turn left / right", "Tilt back / forward", "Roll left / right"};
+            static const char *nmKey[] = {"item.mus_move_lr", "item.mus_move_du", "item.mus_move_fb", "item.mus_turn_lr", "item.mus_tilt_bf", "item.mus_roll_lr"};
+            snprintf(name, ns, "  %s", tr(nmKey[i - 182], nmDef[i - 182]));
+            if (g_rcCabCur >= 0 && g_rcCabs[g_rcCabCur].placed) snprintf(val, vs, "%s", i <= 184 ? tr("val.step_cm", "0.5 cm, Shift 1 mm") : tr("val.step_deg", "1 deg, Shift 0.1 deg"));
+            else snprintf(val, vs, "%s", tr("val.place_first", "place it first"));
+            break;
+        }
+        case 188: snprintf(name, ns, "  %s", tr("item.mus_place_dist", "Placing distance")); snprintf(val, vs, "%.0f cm", g_rcPlaceD * 100.0f); break;
         case 176:
-            snprintf(name, ns, "  %s", tr("item.rear_cam_save", "Save camera picture"));
+            snprintf(name, ns, "%s", tr("item.rear_cam_save", "Save camera picture"));
             snprintf(val, vs, "%s", g_rcPix.empty() ? tr("val.no_picture", "no picture yet") : tr("val.press_to_save", "press to save"));
             break;
         case 170: {
@@ -4610,11 +4764,30 @@ static void panelAdjust(int i, int d) {
         case 167: g_fovPctV = (int)clampf((float)(g_fovPctV + 5 * d), 50.0f, 100.0f); vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f); break;
         case 170: g_outlinePct = (int)clampf((float)(g_outlinePct + 10 * d), 50.0f, 300.0f); break;
         case 171: g_rcMode = (g_rcMode + 3 + d) % 3; break;
-        case 172: g_rcBack = clampf(std::round((g_rcBack + (fine ? 0.1f : 0.5f) * d) * 10.0f) / 10.0f, -10.0f, 20.0f); break;
-        case 173: g_rcUp = clampf(std::round((g_rcUp + (fine ? 0.1f : 0.25f) * d) * 100.0f) / 100.0f, -2.0f, 10.0f); break;
-        case 174: g_rcPitch = clampf(g_rcPitch + (fine ? 1.0f : 5.0f) * d, -30.0f, 90.0f); break;
-        case 175: g_rcFov = clampf(g_rcFov + (fine ? 1.0f : 5.0f) * d, 40.0f, 150.0f); break;
-        case 177: g_rcBright = (int)clampf((float)(g_rcBright + (fine ? 5 : 25) * d), 10.0f, 1000.0f); break;
+        case 172: case 173: case 174: case 175: case 177: case 180: case 181: case 189: case 190: case 191: case 192: case 193: {  // Shift: a tenth of the step
+            RcSet &r = rcEdit();
+            const auto step = [&](float &v, float st) { const float g = (fine ? 10.0f : 1.0f) / st; v = std::round(v * g + (float)d) / g; };
+            switch (i) {
+                case 172: step(r.back, 0.1f); break;
+                case 173: step(r.up, 0.1f); break;
+                case 189: step(r.side, 0.1f); break;
+                case 174: step(r.pitch, 1.0f); break;
+                case 190: { const float s = r.flip ? -1.0f : 1.0f; r.yaw *= s; step(r.yaw, 1.0f); r.yaw *= s; break; }  // to the right in the picture
+                case 175: step(r.fov, 1.0f); break;
+                case 177: step(r.bright, 10.0f); break;
+                case 191: step(r.gamma, 0.1f); break;
+                case 192: step(r.contrast, 10.0f); break;
+                case 193: step(r.sat, 10.0f); break;
+                case 180: step(r.W, 0.01f); break;
+                default: step(r.H, 0.01f); break;
+            }
+            rcClamp(r);
+            break;
+        }
+        case 194: { RcSet &r = rcEdit(); r.flip = !r.flip; break; }
+        case 182: case 183: case 184: case 185: case 186: case 187: rcMoveScreen(i, d, fine); break;
+        case 188: { const float g = fine ? 100.0f : 20.0f; g_rcPlaceD = clampf(std::round(g_rcPlaceD * g + d) / g, 0.25f, 1.50f); break; }
+        case 179: if (d < 0) rcUnplace(); break;
         case 62: g_matchFov = !g_matchFov; break;
         case 160: g_hudOwn = !g_hudOwn; break;
         case 157: g_hmdRes = !g_hmdRes; applyRenderScale(); break;
@@ -4679,6 +4852,9 @@ static void panelAction(int i) {
     else if (i == 103) g_vehRecenter = !g_vehRecenter;
     else if (i == 171) g_rcMode = (g_rcMode + 1) % 3;
     else if (i == 176) g_rcSaveReq = true;
+    else if (i == 179) rcPlaceStart();
+    else if (i == 194) { RcSet &r = rcEdit(); r.flip = !r.flip; }
+    else if (i == 195) rcReset();
     else if (i == 104) g_gameClock = !g_gameClock;
     else if (i == 64) { g_mouseBlock = !g_mouseBlock; g_cockpitMouseLock = g_mouseBlock; }
     else if (i == 87) g_ffbTestMs = g_ffbTestMs ? 0 : (g_ffbOn ? GetTickCount64() : 0);
@@ -5017,7 +5193,7 @@ static void drawPanel() {
                 g.FillPath(&metal, &cp);
                 g.FillRectangle(&slot, 340.0f, 24.0f, 88.0f, 9.0f);
             }
-            Font &fTitle = F(false, 40, true), &fSmall = F(false, 16, true), &fTab = F(false, NTAB > 10 ? 11 : 12, true);
+            Font &fTitle = F(false, 40, true), &fSmall = F(false, 16, true);
             text(flatMenu() ? i18n::trWS("panel.title_flat", L"SIMHUB / FFB") : i18n::trWS("panel.title_vr", L"VR OPTIONS"), fTitle, cInk, 48, 58, 420, StringAlignmentNear);
             text(L"DIRT TOWN", fSmall, cGrey, 500, 84, 232, StringAlignmentFar);
             if (!flatMenu()) text(g_menuDrag ? i18n::trWS("panel.moving", L"MOVING...") : i18n::trWS("panel.drag_hint", L"DRAG TITLE: MOVE   RIGHT CLICK: CENTRE"), F(false, 11, true), g_menuDrag ? cRed : cGrey, 260, 62, 472, StringAlignmentFar);
@@ -5026,13 +5202,17 @@ static void drawPanel() {
             auto mcIn = [&](float x0, float y0, float x1, float y1) { return g_mcx >= x0 && g_mcx <= x1 && g_mcy >= y0 && g_mcy <= y1; };
             int nShown = 0;
             for (int t = 0; t < NTAB; t++) nShown += tabShown(t) ? 1 : 0;
+            float tabPx = NTAB > 10 ? 11.0f : 12.0f;  // v1.1.6-test3: smaller when the longest name would run into its neighbour
+            for (int t = 0; t < NTAB; t++)
+                if (tabShown(t)) while (tabPx > 8.0f && textW(i18n::upperW(wide(i18n::tr(TAB_I18N[t], TAB_NAMES[t]))), F(false, tabPx + 0.5f, true)) > 684.0f / (float)nShown + 3.0f) tabPx -= 0.5f;
+            Font &fTab = F(false, tabPx, true);
             for (int t = 0, k = 0; t < NTAB; t++) {
                 if (!tabShown(t)) continue;
                 std::wstring up = wide(i18n::tr(TAB_I18N[t], TAB_NAMES[t]));
                 up = i18n::upperW(up);
                 const float w = 684.0f / (float)nShown, x0 = 48.0f + (k++) * w;
                 g_panelHits.push_back({x0, 134.0f, x0 + w, 182.0f, 0, t});
-                if (t == g_panelTab) stamp(x0 + w / 2, 156, w - 4, 40, -2.0f, up, NTAB > 10 ? 11.5f : 13.0f);
+                if (t == g_panelTab) stamp(x0 + w / 2, 156, w - 4, 40, -2.0f, up, tabPx + 0.5f);
                 else text(up, fTab, cGrey, x0, 144, w, StringAlignmentCenter);
             }
             Font &fLab = F(false, 24, false), &fLabSel = F(false, 24, true), &fVal = F(true, 22, true), &fHint = F(true, 14, true);
@@ -5137,7 +5317,7 @@ static void drawPanel() {
                         arrowBtn(rx, false, 3);
                         valStart = lx - 4;
                     }
-                    if (id == 40 || btnRowBind(id) >= 0 || id == 121 || id == 127 || id == 128 || id == 132) g_panelHits.push_back({id == 40 ? rx1 - tw - 6.0f : 380.0f, y - 3.0f, id == 40 ? rx1 + 2.0f : 736.0f, y + 31.0f, 4, row});
+                    if (id == 40 || btnRowBind(id) >= 0 || id == 121 || id == 127 || id == 128 || id == 132 || id == 176 || id == 179) g_panelHits.push_back({id == 40 ? rx1 - tw - 6.0f : 380.0f, y - 3.0f, id == 40 ? rx1 + 2.0f : 736.0f, y + 31.0f, 4, row});
                 }
                 Pen dots(cDot, 1.6f);
                 dots.SetDashStyle(DashStyleDot);
@@ -5747,7 +5927,7 @@ static void panelKeys() {
     if (keyRep(VK_RIGHT)) panelAdjust(panelCurItem(), +1);
     g_adjFine = false;
     { static bool k5 = false; if (keyEdge(VK_NUMPAD5, k5)) panelAction(panelCurItem()); }
-    if (g_frame % 45 == 0 || (g_panelOpen && (g_panelTab == 4 || g_panelTab == 5 || g_panelTab == 6 || g_panelTab == 10) && g_frame % 6 == 0)) g_panelDirty = true;  // live stats
+    if (g_frame % 45 == 0 || (g_panelOpen && (g_panelTab == 4 || g_panelTab == 5 || g_panelTab == 6 || g_panelTab == 10 || g_panelTab == 11) && g_frame % 6 == 0)) g_panelDirty = true;  // live stats
 }
 
 // ---------------------------------------------------------------------------
@@ -7580,7 +7760,7 @@ static void musLogNearParts(const float Pr[3], const float Rc[9]) {
     }
 }
 // The card in front of the eyes while placing: g_musPlaceD ahead along the view, upright, facing you.
-static void musHeadCard(float X[3], float Rx[9]) {
+static void musHeadCard(float X[3], float Rx[9], float dist = g_musPlaceD) {
     const vrxr::Eye &a = vrxr::eye(0), &b = vrxr::eye(1);
     float q[4], R[9];
     const float dd = a.q[0] * b.q[0] + a.q[1] * b.q[1] + a.q[2] * b.q[2] + a.q[3] * b.q[3];
@@ -7588,7 +7768,7 @@ static void musHeadCard(float X[3], float Rx[9]) {
     quatNormalize(q);
     quatToMat(q, R);
     const float fwd[3] = {-R[2], -R[5], -R[8]};
-    for (int i = 0; i < 3; i++) X[i] = 0.5f * (a.p[i] + b.p[i]) + g_musPlaceD * fwd[i];
+    for (int i = 0; i < 3; i++) X[i] = 0.5f * (a.p[i] + b.p[i]) + dist * fwd[i];
     float z[3] = {-fwd[0], -fwd[1], -fwd[2]}, x[3] = {z[2], 0.0f, -z[0]};  // x = up cross z (up = LOCAL y)
     float l = std::sqrt(x[0] * x[0] + x[2] * x[2]);
     if (l < 1e-3f) { x[0] = R[0]; x[1] = R[3]; x[2] = R[6]; l = 1.0f; }  // looking straight up / down: keep the head's right
@@ -7704,6 +7884,161 @@ static int musCardPose(float X[3], float q[4], float &w, float &h) {
     w = g_musSpots[slot].W;
     h = g_musSpots[slot].H;
     return 2;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// v1.1.6-test3: the parking camera's cabs and the screen's place, on the music player's helpers above.
+// ---------------------------------------------------------------------------------------------------------------------------
+static float g_rcApart[3];           // the screen's place from the cab reference part, cab axes
+static bool g_rcApartOk = false;
+static void rcCabUpdate() {  // once per frame: which saved cab this is
+    static unsigned gen = ~0u;
+    static ULONGLONG next = 0, enter = 0;
+    if (!g_inVeh || enter != g_vehEnterT) { enter = g_vehEnterT; g_rcCabCur = -1; g_rcCabNeed = true; g_rcApartOk = false; next = 0; }
+    if (!g_inVeh || !musCabOk() || g_rcCabs.empty()) return;
+    if (gen != g_cabRefGen) { gen = g_cabRefGen; g_rcApartOk = false; next = 0; }
+    if (g_rcCabNeed) next = 0;
+    const ULONGLONG now = GetTickCount64();
+    if ((g_rcCabCur >= 0 && g_rcApartOk && !g_rcCabNeed) || now < next) return;
+    g_rcCabNeed = false;
+    next = now + (g_rcCabCur >= 0 ? 500 : 2000);
+    float Rc[9], Gc[3], T[3] = {0, 0, 0}, bestT[3] = {0, 0, 0};
+    musCab(Rc, Gc);
+    std::vector<float> cur;
+    musCabPoints(Rc, cur);
+    int best = -1, bestN = 0;
+    for (int k = 0; k < (int)g_rcCabs.size(); k++) {
+        const std::vector<float> &pts = g_rcCabs[k].spot.pts;
+        const int n = musAlign(pts, cur, T);
+        if (n >= (std::max)(6, (int)(0.4f * (float)(std::min)(pts.size(), cur.size()) / 3.0f)) && n > bestN) { best = k; bestN = n; memcpy(bestT, T, sizeof T); }
+    }
+    if (best < 0) return;  // a cab seen before keeps its settings until its parts show again
+    if (best != g_rcCabCur) { logf("reverse camera: cab %d of %d recognised (%d of %zu parts match)", best + 1, (int)g_rcCabs.size(), bestN, cur.size() / 3); g_panelDirty = true; }
+    g_rcCabCur = best;
+    const float *A = g_rcCabs[best].spot.A;
+    for (int i = 0; i < 3; i++) g_rcApart[i] = A[i] + bestT[i] - (Rc[i] * Gc[0] + Rc[3 + i] * Gc[1] + Rc[6 + i] * Gc[2]);
+    g_rcApartOk = true;
+}
+// The settings to change: this vehicle's own, made from the defaults at the first change; outside a vehicle the defaults.
+static RcSet &rcEdit() {
+    if (g_rcCabCur >= 0 || !musCabOk()) return rcS();
+    g_rcCabNeed = true;
+    rcCabUpdate();
+    if (g_rcCabCur >= 0) return rcS();
+    RcCab q;
+    q.s = g_rcDef;
+    for (int i = 0; i < 3; i++) q.spot.A[i] = q.spot.Q[i] = 0.0f;
+    q.spot.Q[3] = 1.0f;
+    float Rc[9], Gc[3];
+    musCab(Rc, Gc);
+    musCabPoints(Rc, q.spot.pts);
+    if (q.spot.pts.size() < 18 || g_rcCabs.size() >= 32) {
+        logf("reverse camera: this cab cannot be saved (%zu parts seen, %zu cabs saved): the settings for all new vehicles change", q.spot.pts.size() / 3, g_rcCabs.size());
+        return g_rcDef;
+    }
+    g_rcCabs.push_back(q);
+    g_rcCabCur = (int)g_rcCabs.size() - 1;
+    g_rcCabNeed = true;
+    logf("reverse camera: cab %d (%s) has its own settings now, recognised by %zu parts", g_rcCabCur + 1, musCabSlot() >= 0 && musCabSlot() < kVehN ? kVehName[musCabSlot()] : "other", q.spot.pts.size() / 3);
+    return rcS();
+}
+static void rcReset() {
+    if (g_rcCabCur >= 0 && g_rcCabCur < (int)g_rcCabs.size()) {
+        logf("reverse camera: cab %d back to the defaults", g_rcCabCur + 1);
+        g_rcCabs.erase(g_rcCabs.begin() + g_rcCabCur);
+        g_rcCabCur = -1;
+        g_rcApartOk = false;
+    }
+    saveSettings();
+    g_panelDirty = true;
+}
+static void rcUnplace() {
+    if (g_rcCabCur < 0) return;
+    g_rcCabs[g_rcCabCur].placed = false;
+    logf("reverse camera: screen of cab %d back above the view", g_rcCabCur + 1);
+    saveSettings();
+}
+static void rcPlaceStart() {
+    if (!g_xrOk || g_flat) return;
+    g_panelDirty = true;
+    if (!musCabOk() || musViewEye() < 0) { logf("reverse camera: place in cab: not in a vehicle cab (or the cab is not tracked: cockpit view)"); return; }
+    if (!g_rcMode) g_rcMode = 1;
+    g_rcPlacing = true;
+    g_rcPlaceUntil = GetTickCount64() + 3000;
+    if (g_panelOpen) { g_panelOpen = false; saveSettings(); }
+    logf("reverse camera: placing the screen: look at the spot, 3 s");
+}
+static void rcMoveScreen(int row, int d, bool fine) {  // rows 182-187, in the screen's own axes (as rows 146-151 of the music player)
+    if (g_rcCabCur < 0 || !g_rcCabs[g_rcCabCur].placed) return;
+    MusSpot &sp = g_rcCabs[g_rcCabCur].spot;
+    if (row <= 184) {
+        float Rl[9];
+        quatToMat(sp.Q, Rl);
+        const float st = (fine ? 0.001f : 0.005f) * g_xrScale * (float)d;
+        for (int k = 0; k < 3; k++) { sp.A[k] += Rl[k * 3 + row - 182] * st; g_rcApart[k] += Rl[k * 3 + row - 182] * st; }
+    } else {
+        const int ax = row == 185 ? 1 : (row == 186 ? 0 : 2);
+        const float ang = (row == 185 ? -1.0f : 1.0f) * (fine ? 0.00174533f : 0.0174533f) * (float)d;
+        float dq[4] = {0, 0, 0, std::cos(ang * 0.5f)}, nq[4];
+        dq[ax] = std::sin(ang * 0.5f);
+        quatMul(sp.Q, dq, nq);
+        quatNormalize(nq);
+        memcpy(sp.Q, nq, sizeof nq);
+    }
+    saveSettings();
+}
+// Where the screen goes this frame: true = X, q are set (while placing, or at its spot in the cab).
+static bool rcScreenPose(float X[3], float q[4]) {
+    static float lastX[3], lastR[9];
+    static bool haveLast = false;
+    const int e = musViewEye();
+    if (g_rcPlacing) {
+        if (GetTickCount64() < g_rcPlaceUntil && musCabOk()) {
+            musHeadCard(lastX, lastR, g_rcPlaceD);
+            memcpy(X, lastX, sizeof lastX);
+            matToQuat(lastR, q);
+            haveLast = true;
+            return true;
+        }
+        g_rcPlacing = false;
+        g_panelDirty = true;
+        if (haveLast && e >= 0 && musCabOk()) {
+            rcEdit();  // makes the cab's entry when it has none
+            float Pr[3], Rw[9], Rc[9], Gc[3], Rct[9], Rl[9];
+            std::vector<float> pts;
+            musCab(Rc, Gc);
+            musCabPoints(Rc, pts);
+            if (g_rcCabCur >= 0 && pts.size() >= 18) {
+                RcCab &c = g_rcCabs[g_rcCabCur];
+                xrToCamRel(e, lastX, Pr);
+                xrRotToWorld(e, lastR, Rw);
+                m3tr(Rc, Rct);
+                for (int i = 0; i < 3; i++) c.spot.A[i] = Rct[i * 3] * Pr[0] + Rct[i * 3 + 1] * Pr[1] + Rct[i * 3 + 2] * Pr[2];
+                m3mul(Rct, Rw, Rl);
+                matToQuat(Rl, c.spot.Q);
+                quatNormalize(c.spot.Q);
+                c.spot.pts = pts;
+                c.placed = true;
+                for (int i = 0; i < 3; i++) g_rcApart[i] = c.spot.A[i] - (Rc[i] * Gc[0] + Rc[3 + i] * Gc[1] + Rc[6 + i] * Gc[2]);
+                g_rcApartOk = true;
+                logf("reverse camera: screen placed in cab %d at %.2f %.2f %.2f (camera relative, cab axes), %.0f x %.0f cm", g_rcCabCur + 1, c.spot.A[0], c.spot.A[1], c.spot.A[2], c.s.W * 100.0f, c.s.H * 100.0f);
+                saveSettings();
+            } else logf("reverse camera: place in cab: only %zu cab parts seen, nothing saved", pts.size() / 3);
+        } else logf("reverse camera: place in cab: the cab was lost while placing, nothing saved");
+        haveLast = false;
+    }
+    if (g_rcCabCur < 0 || !g_rcCabs[g_rcCabCur].placed || !g_rcApartOk || !musCabOk() || e < 0) return false;
+    float Rc[9], Gc[3], Pr[3], Rl[9], Rw[9], Rx[9];
+    musCab(Rc, Gc);
+    for (int i = 0; i < 3; i++) Pr[i] = Gc[i] + Rc[i * 3] * g_rcApart[0] + Rc[i * 3 + 1] * g_rcApart[1] + Rc[i * 3 + 2] * g_rcApart[2];
+    if (Pr[0] * Pr[0] + Pr[1] * Pr[1] + Pr[2] * Pr[2] > 9.0f * g_xrScale * g_xrScale) return false;
+    camRelToXr(e, Pr, X);
+    quatToMat(g_rcCabs[g_rcCabCur].spot.Q, Rl);
+    m3mul(Rc, Rl, Rw);
+    worldRotToXr(e, Rw, Rx);
+    matToQuat(Rx, q);
+    quatNormalize(q);
+    return true;
 }
 
 static void xrFrameEnd(int renderedEye) {
@@ -7915,7 +8250,7 @@ static void xrFrameEnd(int renderedEye) {
                 ov.hud.h = hw * (float)HUD_H / (float)HUD_W;
             }
         }
-        {   // v1.1.6-test1: the reverse camera picture, a fixed screen above the view centre (where a rear-view mirror would be)
+        {   // v1.1.6-test1: the reverse camera picture, at its spot in the cab, or above the view centre (where a rear-view mirror would be)
             rcFrame();
             static int saveWait = 0;  // the picture shows two frames after the camera is switched on for the save
             if (!g_rcSaveReq) saveWait = 0;
@@ -7924,9 +8259,12 @@ static void xrFrameEnd(int renderedEye) {
                 ov.camPix = g_rcPix.data();
                 ov.camW = g_rcPixW;
                 ov.camH = g_rcPixH;
-                for (int k = 0; k < 4; k++) ov.cam.q[k] = g_qref[k];
-                placeInHeadFrame(0.0f, 0.22f, -0.85f, ov.cam.p);
-                ov.cam.w = ov.cam.h = 0.30f;
+                if (!rcScreenPose(ov.cam.p, ov.cam.q)) {
+                    for (int k = 0; k < 4; k++) ov.cam.q[k] = g_qref[k];
+                    placeInHeadFrame(0.0f, 0.22f, -0.85f, ov.cam.p);
+                }
+                ov.cam.w = rcS().W;
+                ov.cam.h = rcS().H;
             }
         }
         {   // v0.9.99: music player popup, below the view centre. v0.10.0: or at its spot in the cab

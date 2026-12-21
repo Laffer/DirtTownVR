@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <vector>
+#include <emmintrin.h>
 
 namespace rearcam {
 
@@ -88,11 +89,12 @@ struct Cam {
 };
 
 // pos: camera position; right / up / back: the vehicle's axes (unit, same space as pos). The camera looks along +back, turned
-// down by pitchDeg. fovDeg: full field of view (square picture). Pz / Pw: rows 2 and 3 of the scene's projection (depth
+// down by pitchDeg. fovDeg: full field of view along the longer side; shapeX / shapeY: the sides of the picture against the
+// longer one (1, 1 = square). Pz / Pw: rows 2 and 3 of the scene's projection (depth
 // convention, no oblique clip plane). wantDetSign: the sign of the game's mirror view-projection determinant: the picture is
 // turned left-right if needed so triangles face the same way as in the game's pass (its pipelines cull by winding).
 inline Cam build(const float pos[3], const float right[3], const float up[3], const float back[3], float pitchDeg, float fovDeg,
-                 const float Pz[4], const float Pw[4], double wantDetSign) {
+                 const float Pz[4], const float Pw[4], double wantDetSign, float shapeX = 1.0f, float shapeY = 1.0f) {
     Cam c;
     const float p = pitchDeg * 0.0174532925f, cp = std::cos(p), sp = std::sin(p);
     float look[3], zc[3], xc[3], yc[3];
@@ -111,8 +113,8 @@ inline Cam build(const float pos[3], const float right[3], const float up[3], co
     c.view[15] = 1.0f;
     const float s = 1.0f / std::tan(0.5f * fovDeg * 0.0174532925f);
     float P[16] = {0};
-    P[0] = s;
-    P[5] = s;
+    P[0] = s / shapeX;
+    P[5] = s / shapeY;
     for (int k = 0; k < 4; k++) { P[k * 4 + 2] = Pz[k]; P[k * 4 + 3] = Pw[k]; }
     mul(P, c.view, c.vp);
     if (wantDetSign != 0.0 && det(c.vp) * wantDetSign < 0.0) {
@@ -222,5 +224,93 @@ struct RearBody {
         back[0] = -s; back[1] = 0.0f; back[2] = c;
     }
 };
+
+// Turns the camera's level axes about the up axis; + = towards the vehicle's left (to the right in the picture as built).
+inline void turn(float right[3], float back[3], float yawDeg) {
+    const float a = yawDeg * 0.0174532925f, c = std::cos(a), s = std::sin(a);
+    for (int i = 0; i < 3; i++) {
+        const float r = right[i], b = back[i];
+        right[i] = r * c + b * s;
+        back[i] = b * c - r * s;
+    }
+}
+
+// The game's last picture step (composite_fs), so the camera's picture looks like the view through the windows. The game's
+// picture buffers hold values encoded with 1 / 2.2: decode, exposure, film curve, encode, then colour grade and saturation.
+// On top the user's own brightness (before the film curve), contrast, gamma and saturation.
+struct Tone {
+    float exposure = 1.0f, grade[3] = {1.0f, 1.0f, 1.0f}, gradeSat = 0.0f;
+    float bright = 1.0f, gamma = 1.0f, contrast = 1.0f, sat = 1.0f;
+};
+inline float film(float x) {
+    const float v = x * (2.51f * x + 0.03f) / (x * (2.43f * x + 0.59f) + 0.14f);
+    return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+}
+struct ToneTable {  // one channel of a half float picture -> displayed value before the grade
+    std::vector<float> decoded, out;
+    float exposure = -1.0f;
+    static float half(unsigned i) {
+        const unsigned e = (i >> 10) & 31, m = i & 1023;
+        return e == 0 ? (float)m / 1024.0f * 6.103515625e-05f : (e == 31 ? 65504.0f : std::ldexp(1.0f + (float)m / 1024.0f, (int)e - 15));
+    }
+    void set(float k) {
+        if (decoded.empty()) {
+            decoded.resize(32768);
+            for (unsigned i = 0; i < 32768; i++) decoded[i] = std::pow(half(i), 2.2f);
+            out.assign(65536, 0.0f);  // negative values: black
+        }
+        if (std::fabs(k - exposure) <= 0.004f * exposure) return;  // the game's exposure drifts with the time of day
+        exposure = k;
+        for (unsigned i = 0; i < 32768; i++) out[i] = std::pow(film(decoded[i] * k), 1.0f / 2.2f);
+    }
+};
+struct FinishTable {  // the user's contrast and gamma, to bytes
+    unsigned char out[1025];
+    float gamma = -1.0f, contrast = -1.0f;
+    void set(float g, float c) {
+        if (g == gamma && c == contrast) return;
+        gamma = g; contrast = c;
+        for (int i = 0; i <= 1024; i++) {
+            float v = ((float)i / 1024.0f - 0.5f) * c + 0.5f;
+            v = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+            out[i] = (unsigned char)(std::pow(v, 1.0f / g) * 255.0f + 0.5f);
+        }
+    }
+};
+// w x h pixels of four half floats, rows `pitch` bytes apart -> RGBA8. flip: turned left-right.
+inline void tonePicture(const unsigned char *px, unsigned w, unsigned h, unsigned pitch, const Tone &t, bool flip, unsigned char *out) {
+    static ToneTable tt;
+    static FinishTable ft;
+    tt.set(t.exposure * t.bright);
+    ft.set(t.gamma, t.contrast);
+    const float sat = (1.0f + t.gradeSat) * t.sat;
+    const float *lut = tt.out.data();
+    const __m128 g0 = _mm_set1_ps(t.grade[0]), g1 = _mm_set1_ps(t.grade[1]), g2 = _mm_set1_ps(t.grade[2]), vs = _mm_set1_ps(sat);
+    const __m128 l0 = _mm_set1_ps(0.299f), l1 = _mm_set1_ps(0.587f), l2 = _mm_set1_ps(0.114f), top = _mm_set1_ps(1024.0f);
+    const auto index = [&](__m128 v, __m128 l, int *i) {  // saturation, then the place in the finish table
+        v = _mm_add_ps(l, _mm_mul_ps(_mm_sub_ps(v, l), vs));
+        _mm_store_si128(reinterpret_cast<__m128i *>(i), _mm_cvtps_epi32(_mm_min_ps(_mm_max_ps(_mm_mul_ps(v, top), _mm_setzero_ps()), top)));
+    };
+    for (unsigned y = 0; y < h; y++) {
+        const unsigned short *r = reinterpret_cast<const unsigned short *>(px + (size_t)y * pitch);
+        unsigned char *o = out + (size_t)y * w * 4 + (flip ? (size_t)(w - 1) * 4 : 0);
+        const int step = flip ? -4 : 4;
+        for (unsigned x = 0; x < w; x += 4) {  // four pixels at a time (it runs on the game thread)
+            const unsigned n = w - x < 4 ? w - x : 4;
+            const unsigned p1 = n > 1 ? 4 : 0, p2 = n > 2 ? 8 : 0, p3 = n > 3 ? 12 : 0;
+            const __m128 a = _mm_mul_ps(_mm_setr_ps(lut[r[0]], lut[r[p1]], lut[r[p2]], lut[r[p3]]), g0);
+            const __m128 b = _mm_mul_ps(_mm_setr_ps(lut[r[1]], lut[r[p1 + 1]], lut[r[p2 + 1]], lut[r[p3 + 1]]), g1);
+            const __m128 c = _mm_mul_ps(_mm_setr_ps(lut[r[2]], lut[r[p1 + 2]], lut[r[p2 + 2]], lut[r[p3 + 2]]), g2);
+            const __m128 l = _mm_add_ps(_mm_add_ps(_mm_mul_ps(a, l0), _mm_mul_ps(b, l1)), _mm_mul_ps(c, l2));
+            alignas(16) int ia[4], ib[4], ic[4];
+            index(a, l, ia); index(b, l, ib); index(c, l, ic);
+            for (unsigned k = 0; k < n; k++, o += step) {
+                const unsigned v = ft.out[ia[k]] | (unsigned)ft.out[ib[k]] << 8 | (unsigned)ft.out[ic[k]] << 16 | 0xFF000000u;
+                memcpy(o, &v, 4);
+            }
+            r += 4 * n;
+        }
+    }
+}
 
 }  // namespace rearcam

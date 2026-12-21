@@ -1,5 +1,9 @@
 // The reverse camera's matrices.
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
 #include "rear_cam.h"
 #include "test.h"
 
@@ -118,4 +122,48 @@ TEST(rear_body_straight_vehicle_keeps_the_camera) {
     b.apply(p, r, k);
     CHECK(std::fabs(p[0]) < 1e-4f && std::fabs(p[2] - 3.0f) < 1e-4f && k[2] > 0.9999f);
     CHECK(!b.update({}));  // no parts: nothing changes
+}
+
+TEST(rear_cam_picture_like_the_game) {
+    // composite_fs worked out by hand for one value: 0.5 in the buffer = 0.2176 linear, film curve, encoded again
+    const float lin = std::pow(0.5f, 2.2f), f = lin * (2.51f * lin + 0.03f) / (lin * (2.43f * lin + 0.59f) + 0.14f), want = std::pow(f, 1.0f / 2.2f);
+    const unsigned short half = 0x3800, one = 0x3C00;  // 0.5, 1.0
+    const unsigned short px[8] = {half, half, half, one, 0, one, 0x8000 | half, one};
+    unsigned char o[8], m[8];
+    rearcam::Tone t;
+    rearcam::tonePicture(reinterpret_cast<const unsigned char *>(px), 2, 1, 16, t, false, o);
+    CHECK(std::abs((int)o[0] - (int)std::lround(want * 255.0f)) <= 1 && o[0] == o[1] && o[1] == o[2] && o[3] == 255);
+    CHECK(o[4] == 0 && o[5] > 200 && o[6] == 0);
+    rearcam::tonePicture(reinterpret_cast<const unsigned char *>(px), 2, 1, 16, t, true, m);
+    CHECK(m[0] == o[4] && m[1] == o[5] && m[4] == o[0]);
+    t.gamma = 1.5f;  // brighter middle tones
+    rearcam::tonePicture(reinterpret_cast<const unsigned char *>(px), 2, 1, 16, t, false, m);
+    CHECK(m[0] > o[0] && m[4] == 0);
+    t.gamma = 1.0f; t.sat = 0.0f;  // grey
+    rearcam::tonePicture(reinterpret_cast<const unsigned char *>(px), 2, 1, 16, t, false, m);
+    CHECK(m[4] == m[5] && m[5] == m[6]);
+}
+
+TEST(rear_cam_picture_is_quick) {  // it runs on the game thread for every picture
+    std::vector<unsigned short> px(512 * 512 * 4, 0x3800);
+    std::vector<unsigned char> o(512 * 512 * 4);
+    rearcam::Tone t;
+    rearcam::tonePicture(reinterpret_cast<const unsigned char *>(px.data()), 512, 512, 4096, t, false, o.data());
+    const auto a = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; i++) rearcam::tonePicture(reinterpret_cast<const unsigned char *>(px.data()), 512, 512, 4096, t, false, o.data());
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count() / 20.0;
+    std::printf("  picture conversion: %.2f ms\n", ms);
+    CHECK(ms < 20.0);
+}
+
+TEST(rear_cam_turn_and_shape) {
+    float right[3] = {1, 0, 0}, back[3] = {0, 0, 1};
+    const float up[3] = {0, 1, 0}, pos[3] = {0, 0, 0}, Pz[4] = {0, 0, 0, 0.05f}, Pw[4] = {0, 0, -1, 0};
+    rearcam::turn(right, back, 20.0f);
+    CHECK(back[0] < -0.3f && std::fabs(right[0] * back[0] + right[2] * back[2]) < 1e-6f);  // towards the vehicle's left
+    const float r0[3] = {1, 0, 0}, b0[3] = {0, 0, 1}, p[3] = {-1.0f, 0.5f, 1.0f};
+    float out[4];
+    const rearcam::Cam wide = rearcam::build(pos, r0, up, b0, 0.0f, 90.0f, Pz, Pw, 0.0, 1.0f, 0.5f);  // twice as wide as high
+    clip(wide.vp, p, out);
+    CHECK(std::fabs(out[0] / out[3] - 1.0f) < 1e-3f && std::fabs(out[1] / out[3] - 1.0f) < 1e-3f);  // the corner of the picture; the vehicle's left is right
 }
