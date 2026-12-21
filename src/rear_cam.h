@@ -1,0 +1,137 @@
+// rear_cam.h - the reverse / parking camera (test): a camera behind the vehicle looking back and down. The game's mirror pass
+// is drawn a second time with its matrices replaced by this camera's. Matrices are column-major like the game's blocks:
+// element (row r, column c) = m[c * 4 + r], points are column vectors (clip = VP * p).
+#pragma once
+#include <cmath>
+#include <cstring>
+
+namespace rearcam {
+
+inline void mul(const float *a, const float *b, float *out) {  // out = a * b
+    float t[16];
+    for (int c = 0; c < 4; c++)
+        for (int r = 0; r < 4; r++) {
+            float s = 0.0f;
+            for (int k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+            t[c * 4 + r] = s;
+        }
+    memcpy(out, t, sizeof t);
+}
+
+inline double det(const float *m) {
+    double a[16];
+    for (int i = 0; i < 16; i++) a[i] = m[i];
+    double d = 1.0;
+    for (int c = 0; c < 4; c++) {  // Gaussian elimination with partial pivoting (columns of the transpose: same determinant)
+        int p = c;
+        for (int r = c + 1; r < 4; r++) if (std::fabs(a[c * 4 + r]) > std::fabs(a[c * 4 + p])) p = r;
+        if (a[c * 4 + p] == 0.0) return 0.0;
+        if (p != c) { for (int k = 0; k < 4; k++) { const double t = a[k * 4 + c]; a[k * 4 + c] = a[k * 4 + p]; a[k * 4 + p] = t; } d = -d; }
+        d *= a[c * 4 + c];
+        for (int r = c + 1; r < 4; r++) {
+            const double f = a[c * 4 + r] / a[c * 4 + c];
+            for (int k = c; k < 4; k++) a[k * 4 + r] -= f * a[k * 4 + c];
+        }
+    }
+    return d;
+}
+
+inline bool invert(const float *m, float *out) {  // general 4x4 inverse (Gauss-Jordan)
+    double a[4][8];
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 4; c++) { a[r][c] = m[c * 4 + r]; a[r][c + 4] = r == c ? 1.0 : 0.0; }
+    for (int c = 0; c < 4; c++) {
+        int p = c;
+        for (int r = c + 1; r < 4; r++) if (std::fabs(a[r][c]) > std::fabs(a[p][c])) p = r;
+        if (std::fabs(a[p][c]) < 1e-12) return false;
+        if (p != c) for (int k = 0; k < 8; k++) { const double t = a[c][k]; a[c][k] = a[p][k]; a[p][k] = t; }
+        const double iv = 1.0 / a[c][c];
+        for (int k = 0; k < 8; k++) a[c][k] *= iv;
+        for (int r = 0; r < 4; r++) {
+            if (r == c) continue;
+            const double f = a[r][c];
+            for (int k = 0; k < 8; k++) a[r][k] -= f * a[c][k];
+        }
+    }
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 4; c++) out[c * 4 + r] = (float)a[r][c + 4];
+    return true;
+}
+
+// The game's view matrix (float 48 of the camera block): rotation rows right, up, back; translation in column 3.
+// Rigid inverse of it.
+inline void invertRigid(const float *v, float *out) {
+    float t[16] = {0};
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++) t[c * 4 + r] = v[r * 4 + c];
+    for (int r = 0; r < 3; r++) t[12 + r] = -(t[r] * v[12] + t[4 + r] * v[13] + t[8 + r] * v[14]);
+    t[15] = 1.0f;
+    memcpy(out, t, sizeof t);
+}
+
+// The projection a camera block was made with: P = VP * V^-1.
+inline void projectionOf(const float *vp, const float *view, float *P) {
+    float vi[16];
+    invertRigid(view, vi);
+    mul(vp, vi, P);
+}
+
+struct Cam {
+    float view[16];  // rows right, up, back (+ translation), like the game's
+    float vp[16];
+    float inv[16];   // inverse of vp
+    float pos[3];
+    bool flipped = false;  // the picture was turned left-right to keep the game's winding (a mirror-like picture)
+    bool valid = false;
+};
+
+// pos: camera position; right / up / back: the vehicle's axes (unit, same space as pos). The camera looks along +back, turned
+// down by pitchDeg. fovDeg: full field of view (square picture). Pz / Pw: rows 2 and 3 of the scene's projection (depth
+// convention, no oblique clip plane). wantDetSign: the sign of the game's mirror view-projection determinant: the picture is
+// turned left-right if needed so triangles face the same way as in the game's pass (its pipelines cull by winding).
+inline Cam build(const float pos[3], const float right[3], const float up[3], const float back[3], float pitchDeg, float fovDeg,
+                 const float Pz[4], const float Pw[4], double wantDetSign) {
+    Cam c;
+    const float p = pitchDeg * 0.0174532925f, cp = std::cos(p), sp = std::sin(p);
+    float look[3], zc[3], xc[3], yc[3];
+    for (int i = 0; i < 3; i++) look[i] = back[i] * cp - up[i] * sp;
+    for (int i = 0; i < 3; i++) { zc[i] = -look[i]; xc[i] = -right[i]; }
+    // y = z x x (right-handed: x cross y = z)
+    yc[0] = zc[1] * xc[2] - zc[2] * xc[1];
+    yc[1] = zc[2] * xc[0] - zc[0] * xc[2];
+    yc[2] = zc[0] * xc[1] - zc[1] * xc[0];
+    const float *rows[3] = {xc, yc, zc};
+    memset(c.view, 0, sizeof c.view);
+    for (int r = 0; r < 3; r++) {
+        for (int k = 0; k < 3; k++) c.view[k * 4 + r] = rows[r][k];
+        c.view[12 + r] = -(rows[r][0] * pos[0] + rows[r][1] * pos[1] + rows[r][2] * pos[2]);
+    }
+    c.view[15] = 1.0f;
+    const float s = 1.0f / std::tan(0.5f * fovDeg * 0.0174532925f);
+    float P[16] = {0};
+    P[0] = s;
+    P[5] = s;
+    for (int k = 0; k < 4; k++) { P[k * 4 + 2] = Pz[k]; P[k * 4 + 3] = Pw[k]; }
+    mul(P, c.view, c.vp);
+    if (wantDetSign != 0.0 && det(c.vp) * wantDetSign < 0.0) {
+        for (int k = 0; k < 4; k++) c.vp[k * 4] = -c.vp[k * 4];
+        c.flipped = true;
+    }
+    memcpy(c.pos, pos, sizeof c.pos);
+    c.valid = invert(c.vp, c.inv);
+    return c;
+}
+
+// Reversing: speed along the vehicle's back axis (m/s, from positions dt seconds apart), with hold time so the picture does not
+// flicker when stopping for a moment.
+struct Reverse {
+    float speed = 0.0f;   // smoothed, + = backwards
+    double lastOn = -1e9;
+    bool on(double t, float vBack, float holdS = 3.0f) {
+        speed = 0.8f * speed + 0.2f * vBack;
+        if (speed > 0.4f) lastOn = t;
+        return t - lastOn < holdS;
+    }
+};
+
+}  // namespace rearcam

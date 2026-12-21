@@ -34,6 +34,7 @@
 #include "cab_motion.h"
 #include "aim_math.h"
 #include "outline_math.h"
+#include "rear_cam.h"
 #include "aim_depth_dxil.h"
 #include "core/SDL_core_unsupported.h"
 #include "video/SDL_video_unsupported.h"
@@ -79,7 +80,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6"
+#define VR_VERSION "v1.1.6-test1"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -152,6 +153,7 @@ struct CmdState {
     SDL_GPUTexture *swapTex = nullptr;    // the swapchain texture this command buffer acquired
     int recIdx = -1;                      // index into g_replay while a recorded pass is open on this command buffer
     std::vector<unsigned char> last[2][4];  // last pushed uniform data per stage (0 vertex, 1 fragment) and slot
+    std::vector<unsigned char> sent[2][4];  // v1.1.6-test1: what really went to SDL (after our patches), while the reverse camera is on
     bool waterOn = false;                   // a water pipeline is bound and its fragment camera block starts at the eye
 };
 
@@ -451,6 +453,13 @@ static int g_vigPct = 50;                                 // vignette strength (
 static int g_vigDeg = 8;                                  // dynamic vignette: camera turning rate (deg/s, 0..360) where it starts; full 52 deg/s above that
 static int effScale() { if (g_flat || g_flatOnly) return 100; return g_renderScale; }
 // The reported size the current settings ask for; false = monitor size x render scale.
+// v1.1.6-test1: the reverse / parking camera (rear_cam.h): the game's mirror pass drawn again from behind the vehicle
+static int g_rcMode = 0;  // 0 off, 1 when reversing, 2 always; ini rear_cam
+static float g_rcBack = 3.0f, g_rcUp = 1.5f, g_rcPitch = 30.0f, g_rcFov = 110.0f;  // ini rear_cam_back / _up / _pitch / _fov (m, m, deg, deg)
+static int g_rcBright = 100;  // picture brightness, %; ini rear_cam_brightness
+static int g_rcRes = 512;     // picture size (square), ini rear_cam_resolution (read at start)
+static float g_rcPz[4] = {0, 0, 0, 0}, g_rcPw[4] = {0, 0, 0, 0};  // depth rows of the scene's projection
+static bool g_rcHaveP = false;
 static int g_outlinePct = 100;  // v1.1.6: the game's black outlines, 100 = as wide against the objects as on a monitor (outline_math.h); ini outline_width_pct
 static int g_fovPctH = 100, g_fovPctV = 100;  // v1.0.34: field of view in % of the headset's (View tab); ini fov_horizontal_pct / fov_vertical_pct
 static bool wantFix(Uint32 &w, Uint32 &h) {
@@ -1020,6 +1029,13 @@ static void saveRest() {
     iniPutI("fov_horizontal_pct", g_fovPctH);
     iniPutI("fov_vertical_pct", g_fovPctV);
     iniPutI("outline_width_pct", g_outlinePct);
+    iniPutI("rear_cam", g_rcMode);
+    iniPutF("rear_cam_back", g_rcBack);
+    iniPutF("rear_cam_up", g_rcUp);
+    iniPutF("rear_cam_pitch", g_rcPitch);
+    iniPutF("rear_cam_fov", g_rcFov);
+    iniPutI("rear_cam_brightness", g_rcBright);
+    iniPutI("rear_cam_resolution", g_rcRes);
     iniPutI("fov_mode", g_fovMode);
     iniPutI("fov_inner_pct", g_fovInner);
     iniPutI("fov_outer_pct", g_fovOuter);
@@ -1241,6 +1257,13 @@ static void loadSettings() {
     g_fovPctV = (int)clampf(iniF("fov_vertical_pct", 100.0f), 50.0f, 100.0f);
     vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f);
     g_outlinePct = (int)clampf(iniF("outline_width_pct", 100.0f), 50.0f, 300.0f);
+    g_rcMode = (int)clampf(iniF("rear_cam", 0.0f), 0.0f, 2.0f);
+    g_rcBack = clampf(iniF("rear_cam_back", 3.0f), -10.0f, 20.0f);
+    g_rcUp = clampf(iniF("rear_cam_up", 1.5f), -2.0f, 10.0f);
+    g_rcPitch = clampf(iniF("rear_cam_pitch", 30.0f), -30.0f, 90.0f);
+    g_rcFov = clampf(iniF("rear_cam_fov", 110.0f), 40.0f, 150.0f);
+    g_rcBright = (int)clampf(iniF("rear_cam_brightness", 100.0f), 10.0f, 1000.0f);
+    if (!g_rcRes || g_frame == 0) g_rcRes = ((int)clampf(iniF("rear_cam_resolution", 512.0f), 128.0f, 1024.0f) + 15) / 16 * 16;
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
     g_seatStill = iniF("seat_still", 1.0f) > 0.5f;
     g_hudOwn = iniF("hud_own_shape", 1.0f) > 0.5f;
@@ -2264,6 +2287,15 @@ static void cabSway(const double *spot, int eye, float (&out)[3]) {
 
 static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
     if (!isCameraBlock(f)) return false;
+    if (g_rcMode && eye == 0 && !patchCamPos) {  // v1.1.6-test1: the depth rows of the scene's projection, for the reverse camera
+        float P[16];
+        rearcam::projectionOf(f, f + 48, P);
+        if (std::fabs(P[11] + 1.0f) < 1e-3f && std::fabs(P[3]) < 1e-3f && std::fabs(P[7]) < 1e-3f && std::fabs(P[15]) < 1e-3f) {
+            for (int k = 0; k < 4; k++) { g_rcPz[k] = P[k * 4 + 2]; g_rcPw[k] = P[k * 4 + 3]; }
+            if (!g_rcHaveP) logf("reverse camera: scene depth rows %.4g %.4g %.4g %.4g / %.4g %.4g %.4g %.4g", g_rcPz[0], g_rcPz[1], g_rcPz[2], g_rcPz[3], g_rcPw[0], g_rcPw[1], g_rcPw[2], g_rcPw[3]);
+            g_rcHaveP = true;
+        }
+    }
     if (eye == 0) followGameCamera(f);
     restoreGameRotation(f);
     const XrEyeData &xe = g_xe[eye];
@@ -3022,6 +3054,7 @@ struct RecPass {
     SDL_GPUDepthStencilTargetInfo ds{};
     std::vector<RecOp> ops;
     std::vector<unsigned char> arena;
+    int rear = 0;  // v1.1.6-test1: 1 = the mirror pass, 2 = its lighting pass, drawn again for the reverse camera (not for the right eye)
 };
 static std::vector<RecPass> g_replay;
 static std::unordered_map<void *, int> g_recByPass;
@@ -3199,6 +3232,397 @@ static bool mirrorGlass(float *f, bool learn) {
         for (int p = 0; p < g_mirPassN; p++)
             if (c[4 * i + 3] > 0.5f && sameMatrix(f + 16 * i, g_mirPass[p].m)) { memcpy(f + 16 * i, g_mirPass[p].mNew, 16 * sizeof(float)); any = true; break; }
     return any;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// v1.1.6-test1: the reverse / parking camera. The game draws its mirror picture in a small square pass with depth, then lights it
+// in a pass without depth (both read the same camera block). When wanted, both are recorded like the scene passes and drawn
+// again right after the game's own, into our own bigger textures, with a camera behind the vehicle looking back and down
+// (rear_cam.h). Only what the game draws for its mirrors can show up (it picks the objects for the mirrors' view).
+// The picture is read back (two frames late, no waiting) and shown as a quad layer like the music card.
+// ---------------------------------------------------------------------------------------------------------------------------
+static void musCab(float R[9], float G[3]);
+static bool musCabOk();
+static int panelCurItem();
+static bool g_rcWant = false;          // record this frame's mirror passes for the reverse camera
+static bool g_rcSaveReq = false;       // save the picture (menu)
+static Uint64 g_rcCapFrom = ~0ull;     // first frame whose pushes were captured (the replay restores them afterwards)
+static std::unordered_map<SDL_GPUTexture *, SDL_GPUTexture *> g_rcClone;  // the game's mirror targets -> ours
+static SDL_GPUTexture *g_rcOut = nullptr, *g_rcGameOut = nullptr;          // the finished picture: ours, the game's
+static int g_rcDepthPass = -1;         // g_passes index of this frame's recorded mirror pass (its lighting pass comes right after)
+static rearcam::Cam g_rcCam, g_rcCamF;  // the rear camera, and the same turned left-right (whichever keeps the game's winding)
+static const rearcam::Cam *g_rcUse = &g_rcCam;
+static Uint64 g_rcCamFrame = ~0ull;
+static float g_rcCurM[16];
+static bool g_rcHaveCur = false;
+static rearcam::Reverse g_rcRev;
+static bool g_rcReversing = false;
+struct RcStats { unsigned frames = 0, mirrorPasses = 0, replays = 0, draws = 0, cams = 0, d240 = 0, miss240 = 0, d80 = 0, pictures = 0; };
+static RcStats g_rcSt;
+struct RcDl { SDL_GPUTransferBuffer *tb = nullptr; Uint64 frame = ~0ull; Uint32 w = 0, h = 0, pitch = 0; SDL_GPUTextureFormat fmt = SDL_GPU_TEXTUREFORMAT_INVALID; Uint32 size = 0; };
+static RcDl g_rcDl[3];
+static std::vector<uint8_t> g_rcPix;   // the picture shown (RGBA8)
+static Uint32 g_rcPixW = 0, g_rcPixH = 0;
+static Uint64 g_rcPixFrame = ~0ull;
+
+static Uint32 rcBpp(SDL_GPUTextureFormat f) {
+    switch (f) {
+        case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT: return 8;
+        case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM: case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB:
+        case SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM: case SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB: return 4;
+        default: return 0;
+    }
+}
+// Linear half floats (the game's mirror picture is not tone mapped yet) -> sRGB bytes, through a table built for the brightness.
+static void rcConvert(const Uint8 *px, Uint32 w, Uint32 h, Uint32 pitch, SDL_GPUTextureFormat f, std::vector<uint8_t> &out) {
+    static std::vector<uint8_t> lut;
+    static int lutBright = -1;
+    out.resize((size_t)w * h * 4);
+    if (f == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) {
+        if (lutBright != g_rcBright) {
+            lutBright = g_rcBright;
+            lut.resize(65536);
+            const float k = (float)g_rcBright / 100.0f;
+            for (unsigned i = 0; i < 65536; i++) {
+                const unsigned e = (i >> 10) & 31, m = i & 1023;
+                float v = e == 0 ? (float)m / 1024.0f * 6.103515625e-05f : (e == 31 ? 1e9f : std::ldexp(1.0f + (float)m / 1024.0f, (int)e - 15));
+                if (i & 0x8000) v = 0.0f;
+                v *= k;
+                v = v / (1.0f + 0.15f * v);  // a soft shoulder instead of a hard clip for bright sky
+                v = clampf(v, 0.0f, 1.0f);
+                const float s = v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+                lut[i] = (uint8_t)std::lround(clampf(s, 0.0f, 1.0f) * 255.0f);
+            }
+        }
+        for (Uint32 y = 0; y < h; y++) {
+            const uint16_t *r = (const uint16_t *)(px + (size_t)y * pitch);
+            uint8_t *o = &out[(size_t)y * w * 4];
+            for (Uint32 x = 0; x < w; x++) { o[0] = lut[r[0]]; o[1] = lut[r[1]]; o[2] = lut[r[2]]; o[3] = 255; r += 4; o += 4; }
+        }
+    } else {
+        const bool bgra = f == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM || f == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
+        for (Uint32 y = 0; y < h; y++) {
+            const Uint8 *r = px + (size_t)y * pitch;
+            uint8_t *o = &out[(size_t)y * w * 4];
+            for (Uint32 x = 0; x < w; x++) { o[0] = bgra ? r[2] : r[0]; o[1] = r[1]; o[2] = bgra ? r[0] : r[2]; o[3] = 255; r += 4; o += 4; }
+        }
+    }
+}
+static SDL_GPUTexture *rcCloneOf(SDL_GPUTexture *t, bool create) {
+    if (!t) return t;
+    auto it = g_rcClone.find(t);
+    if (it != g_rcClone.end()) return it->second;
+    if (!create || !g_device) return t;
+    auto ci = g_texCI.find(t);
+    if (ci == g_texCI.end()) return t;
+    SDL_GPUTextureCreateInfo info = ci->second;
+    info.props = 0;
+    if (info.width == info.height) info.width = info.height = (Uint32)g_rcRes;
+    SDL_GPUTexture *c = g_real.SDL_CreateGPUTexture(g_device, &info);
+    if (!c) { logf("reverse camera: creating a %ux%u texture failed", info.width, info.height); return t; }
+    g_rcClone[t] = c;
+    logf("reverse camera: texture %p (%ux%u fmt=%d) -> ours %ux%u", (void *)t, ci->second.width, ci->second.height, (int)info.format, info.width, info.height);
+    return c;
+}
+// The rear camera for this frame, from the cab (camera relative, like the game's mirror camera block f). False = not now.
+static bool rcBuild(const float *f) {
+    if (g_rcCamFrame == g_frame) return g_rcCam.valid;
+    g_rcCamFrame = g_frame;
+    g_rcCam.valid = false;
+    if (!g_rcHaveP || !g_lockInit || !musCabOk()) return false;
+    float R[9], G[3], Rv[9];
+    musCab(R, G);
+    m3mul(R, g_simC, Rv);  // world <- vehicle: columns right, up, back
+    float rt[3], up[3], bk[3], pos[3];
+    for (int i = 0; i < 3; i++) { rt[i] = Rv[i * 3]; up[i] = Rv[i * 3 + 1]; bk[i] = Rv[i * 3 + 2]; }
+    for (int i = 0; i < 3; i++) pos[i] = G[i] + g_rcUp * up[i] + g_rcBack * bk[i];
+    (void)f;
+    g_rcCam = rearcam::build(pos, rt, up, bk, g_rcPitch, g_rcFov, g_rcPz, g_rcPw, 0.0);
+    g_rcCamF = g_rcCam;
+    for (int k = 0; k < 4; k++) g_rcCamF.vp[k * 4] = -g_rcCamF.vp[k * 4];
+    g_rcCamF.flipped = true;
+    g_rcCamF.valid = g_rcCam.valid && rearcam::invert(g_rcCamF.vp, g_rcCamF.inv);
+    static int nLog = 0;
+    if (nLog < 6 && (nLog < 2 || g_frame % 1800 == 0)) {
+        nLog++;
+        logf("reverse camera: at %.2f %.2f %.2f from the game camera (cab part at %.2f %.2f %.2f), back axis %.2f %.2f %.2f, %s picture%s",
+             pos[0], pos[1], pos[2], G[0], G[1], G[2], bk[0], bk[1], bk[2], g_rcUse->flipped ? "mirror-like (turned left-right)" : "straight",
+             g_rcCam.valid ? "" : ", matrices NOT valid");
+    }
+    return g_rcCam.valid;
+}
+static void rcPush(SDL_GPUCommandBuffer *cmd, const RecPass &rp, const RecOp &o) {
+    float buf[kCamMax / 4];
+    const unsigned char *src = rp.arena.data() + o.off;
+    const void *use = src;
+    const Uint32 n = o.n;
+    if (isCamLen(n)) {
+        memcpy(buf, src, n);
+        if (isCameraBlock(buf) && rcBuild(buf)) {
+            g_rcUse = rearcam::det(g_rcCam.vp) * rearcam::det(buf) < 0.0 ? &g_rcCamF : &g_rcCam;  // triangles face the way the game's pipelines cull
+            memcpy(g_rcCurM, buf, sizeof g_rcCurM);
+            g_rcHaveCur = true;
+            float vi[16];  // where the game's mirror camera is (camera relative), to move the absolute position along
+            rearcam::invertRigid(buf + 48, vi);
+            for (int i = 0; i < 3; i++) buf[64 + i] += g_rcUse->pos[i] - vi[12 + i];
+            memcpy(buf, g_rcUse->vp, 64);
+            memcpy(buf + 16, g_rcUse->inv, 64);
+            memcpy(buf + 48, g_rcUse->view, 64);
+            use = buf;
+            g_rcSt.cams++;
+        }
+    } else if (n == 240 && g_rcHaveCur) {
+        memcpy(buf, src, n);
+        float out[16], err = 0.0f, mag = 0.0f;
+        for (int c = 0; c < 4; c++)
+            for (int r = 0; r < 4; r++) {
+                float was = 0.0f, now = 0.0f;
+                for (int j = 0; j < 4; j++) { was += g_rcCurM[4 * j + r] * buf[16 + 4 * c + j]; now += g_rcUse->vp[4 * j + r] * buf[16 + 4 * c + j]; }
+                err = std::fmax(err, std::fabs(was - buf[4 * c + r]));
+                mag = std::fmax(mag, std::fabs(buf[4 * c + r]));
+                out[4 * c + r] = now;
+            }
+        if (err <= 1e-3f + 1e-4f * mag) { memcpy(buf, out, sizeof out); use = buf; g_rcSt.d240++; }
+        else g_rcSt.miss240++;
+    } else if (n == 80 && o.op == OP_PUSH_V && g_rcHaveCur) {
+        memcpy(buf, src, n);
+        if (sameMatrix(buf, g_rcCurM)) { memcpy(buf, g_rcUse->vp, 64); use = buf; g_rcSt.d80++; }
+    }
+    if (o.op == OP_PUSH_V) g_real.SDL_PushGPUVertexUniformData(cmd, o.a, use, n);
+    else g_real.SDL_PushGPUFragmentUniformData(cmd, o.a, use, n);
+}
+// Reads the finished picture back into the next free buffer (copied in the game's command buffer; read two frames later).
+static void rcDownload(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *tex) {
+    auto ci = g_texCI.find(tex);
+    SDL_GPUTextureFormat f = SDL_GPU_TEXTUREFORMAT_INVALID;
+    for (auto &kv : g_rcClone) if (kv.second == tex) { auto c2 = g_texCI.find(kv.first); if (c2 != g_texCI.end()) f = c2->second.format; }
+    (void)ci;
+    const Uint32 bpp = rcBpp(f), w = (Uint32)g_rcRes, h = (Uint32)g_rcRes;
+    static bool loggedFmt = false;
+    if (!bpp) { if (!loggedFmt) { loggedFmt = true; logf("reverse camera: picture format %d cannot be read back", (int)f); } return; }
+    RcDl &d = g_rcDl[g_frame % 3];
+    const Uint32 pitch = (w * bpp + 255u) & ~255u, size = pitch * h;
+    if (d.tb && d.size != size) { g_real.SDL_ReleaseGPUTransferBuffer(g_device, d.tb); d.tb = nullptr; }
+    if (!d.tb) {
+        SDL_GPUTransferBufferCreateInfo tci;
+        memset(&tci, 0, sizeof tci);
+        tci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        tci.size = size;
+        d.tb = g_real.SDL_CreateGPUTransferBuffer(g_device, &tci);
+        if (!d.tb) return;
+        d.size = size;
+    }
+    SDL_GPUCopyPass *cp = g_real.SDL_BeginGPUCopyPass(cmd);
+    if (!cp) return;
+    SDL_GPUTextureRegion src;
+    memset(&src, 0, sizeof src);
+    src.texture = tex;
+    src.w = w;
+    src.h = h;
+    src.d = 1;
+    SDL_GPUTextureTransferInfo dst;
+    memset(&dst, 0, sizeof dst);
+    dst.transfer_buffer = d.tb;
+    dst.pixels_per_row = pitch / bpp;
+    dst.rows_per_layer = h;
+    g_real.SDL_DownloadFromGPUTexture(cp, &src, &dst);
+    g_real.SDL_EndGPUCopyPass(cp);
+    d.frame = g_frame;
+    d.w = w; d.h = h; d.pitch = pitch; d.fmt = f;
+}
+// Draws a recorded mirror pass again with the rear camera (lock held).
+static void rcReplay(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
+    if (g_frame <= g_rcCapFrom || rp.ncol == 0) return;
+    Uint32 srcW = 0;
+    { auto ci = g_texCI.find(rp.col[0].texture); if (ci != g_texCI.end()) srcW = ci->second.width; }
+    if (!srcW) return;
+    const float k = (float)g_rcRes / (float)srcW;
+    SDL_GPUColorTargetInfo ct[8];
+    memcpy(ct, rp.col, sizeof ct);
+    for (Uint32 i = 0; i < rp.ncol && i < 8; i++) {
+        ct[i].cycle = false;
+        ct[i].texture = rcCloneOf(ct[i].texture, true);
+        if (ct[i].resolve_texture) ct[i].resolve_texture = rcCloneOf(ct[i].resolve_texture, true);
+    }
+    SDL_GPUDepthStencilTargetInfo ds = rp.ds;
+    ds.cycle = false;
+    if (rp.hasDepth) ds.texture = rcCloneOf(ds.texture, true);
+    if (ct[0].texture == rp.col[0].texture) return;  // no texture of our own
+    SDL_GPURenderPass *p = g_real.SDL_BeginGPURenderPass(cmd, ct, rp.ncol, rp.hasDepth ? &ds : nullptr);
+    if (!p) return;
+    g_rcHaveCur = false;
+    const SDL_GPUViewport full{0.0f, 0.0f, (float)g_rcRes, (float)g_rcRes, 0.0f, 1.0f};
+    g_real.SDL_SetGPUViewport(p, &full);
+    const SDL_Rect fullR{0, 0, g_rcRes, g_rcRes};
+    g_real.SDL_SetGPUScissor(p, &fullR);
+    unsigned draws = 0;
+    for (const RecOp &o : rp.ops) {
+        const unsigned char *d = rp.arena.data() + o.off;
+        switch (o.op) {
+            case OP_PIPE: g_real.SDL_BindGPUGraphicsPipeline(p, (SDL_GPUGraphicsPipeline *)o.p); break;
+            case OP_VP: {  // the game's mirrors may share the texture (one viewport each): our camera fills all of ours
+                SDL_GPUViewport v;
+                memcpy(&v, d, sizeof v);
+                v.x = 0.0f; v.y = 0.0f; v.w = (float)g_rcRes; v.h = (float)g_rcRes;
+                g_real.SDL_SetGPUViewport(p, &v);
+                break;
+            }
+            case OP_SCISSOR: g_real.SDL_SetGPUScissor(p, &fullR); break;
+            case OP_BLEND: { SDL_FColor c; memcpy(&c, d, sizeof c); g_real.SDL_SetGPUBlendConstants(p, c); break; }
+            case OP_STENCIL: g_real.SDL_SetGPUStencilReference(p, (Uint8)o.a); break;
+            case OP_VBUF: { SDL_GPUBufferBinding v[16]; memcpy(v, d, o.n * sizeof v[0]); g_real.SDL_BindGPUVertexBuffers(p, o.a, v, o.n); break; }
+            case OP_IBUF: { SDL_GPUBufferBinding v; memcpy(&v, d, sizeof v); g_real.SDL_BindGPUIndexBuffer(p, &v, (SDL_GPUIndexElementSize)o.a); break; }
+            case OP_SAMP_V:
+            case OP_SAMP_F: {
+                SDL_GPUTextureSamplerBinding v[16];
+                memcpy(v, d, o.n * sizeof v[0]);
+                for (uint32_t i = 0; i < o.n; i++) v[i].texture = rcCloneOf(v[i].texture, false);
+                if (o.op == OP_SAMP_V) g_real.SDL_BindGPUVertexSamplers(p, o.a, v, o.n);
+                else g_real.SDL_BindGPUFragmentSamplers(p, o.a, v, o.n);
+                break;
+            }
+            case OP_STEX_V:
+            case OP_STEX_F: {
+                SDL_GPUTexture *v[16];
+                memcpy(v, d, o.n * sizeof v[0]);
+                for (uint32_t i = 0; i < o.n; i++) v[i] = rcCloneOf(v[i], false);
+                if (o.op == OP_STEX_V) g_real.SDL_BindGPUVertexStorageTextures(p, o.a, v, o.n);
+                else g_real.SDL_BindGPUFragmentStorageTextures(p, o.a, v, o.n);
+                break;
+            }
+            case OP_SBUF_V: { SDL_GPUBuffer *v[16]; memcpy(v, d, o.n * sizeof v[0]); g_real.SDL_BindGPUVertexStorageBuffers(p, o.a, v, o.n); break; }
+            case OP_SBUF_F: { SDL_GPUBuffer *v[16]; memcpy(v, d, o.n * sizeof v[0]); g_real.SDL_BindGPUFragmentStorageBuffers(p, o.a, v, o.n); break; }
+            case OP_DRAW: g_real.SDL_DrawGPUPrimitives(p, o.a, o.b, o.c, o.d); draws++; break;
+            case OP_DRAWI: g_real.SDL_DrawGPUIndexedPrimitives(p, o.a, o.b, o.c, (Sint32)o.d, o.e); draws++; break;
+            case OP_DRAWIND: g_real.SDL_DrawGPUPrimitivesIndirect(p, (SDL_GPUBuffer *)o.p, o.a, o.b); draws++; break;
+            case OP_DRAWIIND: g_real.SDL_DrawGPUIndexedPrimitivesIndirect(p, (SDL_GPUBuffer *)o.p, o.a, o.b); draws++; break;
+            case OP_PUSH_V:
+            case OP_PUSH_F: rcPush(cmd, rp, o); break;
+            default: break;
+        }
+    }
+    g_real.SDL_EndGPURenderPass(p);
+    g_rcSt.replays++;
+    g_rcSt.draws += draws;
+    // the game's own uniform data again, as it sent it
+    auto cs = g_cmd.find(cmd);
+    if (cs != g_cmd.end())
+        for (int st = 0; st < 2; st++)
+            for (int sl = 0; sl < 4; sl++) {
+                const std::vector<unsigned char> &v = cs->second.sent[st][sl];
+                if (v.empty()) continue;
+                if (st == 0) g_real.SDL_PushGPUVertexUniformData(cmd, sl, v.data(), (Uint32)v.size());
+                else g_real.SDL_PushGPUFragmentUniformData(cmd, sl, v.data(), (Uint32)v.size());
+            }
+    g_rcOut = ct[0].texture;
+    g_rcGameOut = rp.col[0].texture;
+    if (rp.rear == 2) rcDownload(cmd, g_rcOut);
+}
+// Once per frame on the game thread: reversing, what to record next frame, and the newest picture read back.
+static void rcFrame() {
+    static Uint64 lastF = ~0ull;
+    if (lastF == g_frame) return;
+    lastF = g_frame;
+    {   // reversing: the cab's speed along the vehicle's back axis
+        static float prevW[3];
+        static double prevT = 0.0;
+        static bool havePrev = false;
+        const double t = qpcSeconds();
+        bool ok = false;
+        if (g_lockInit && musCabOk() && havePrev && t - prevT > 0.004) {
+            float R[9], G[3], Rv[9];
+            musCab(R, G);
+            m3mul(R, g_simC, Rv);
+            const float v = ((g_refWorld[0] - prevW[0]) * Rv[2] + (g_refWorld[1] - prevW[1]) * Rv[5] + (g_refWorld[2] - prevW[2]) * Rv[8]) / (float)(t - prevT);
+            if (std::fabs(v) < 60.0f) { const bool was = g_rcReversing; g_rcReversing = g_rcRev.on(t, v); ok = true; if (g_rcReversing != was) logf("reverse camera: %s (%.1f m/s backwards)", g_rcReversing ? "reversing" : "not reversing", g_rcRev.speed); }
+        }
+        if (!ok && !musCabOk()) g_rcReversing = false;
+        if (t - prevT > 0.004) { memcpy(prevW, g_refWorld, sizeof prevW); prevT = t; havePrev = true; }
+    }
+    const int sel = g_panelOpen ? panelCurItem() : 0;
+    const bool adjusting = sel >= 171 && sel <= 177;
+    const bool want = g_rcMode > 0 && g_xrOk && !g_flat && g_dual && musCabOk() && (g_rcMode == 2 || g_rcReversing || adjusting || g_rcSaveReq);
+    if (g_rcMode > 0 && g_rcCapFrom == ~0ull) g_rcCapFrom = g_frame;
+    if (g_rcMode == 0) g_rcCapFrom = ~0ull;
+    if (want != g_rcWant) logf("reverse camera: %s", want ? "on" : "off");
+    g_rcWant = want;
+    if (want) g_rcSt.frames++;
+    // newest finished read-back (at least two frames old)
+    int best = -1;
+    for (int i = 0; i < 3; i++)
+        if (g_rcDl[i].tb && g_rcDl[i].frame != ~0ull && g_rcDl[i].frame + 2 <= g_frame && g_rcDl[i].frame != g_rcPixFrame &&
+            (best < 0 || g_rcDl[i].frame > g_rcDl[best].frame)) best = i;
+    if (best >= 0 && g_device) {
+        RcDl &d = g_rcDl[best];
+        const Uint8 *px = (const Uint8 *)g_real.SDL_MapGPUTransferBuffer(g_device, d.tb, false);
+        if (px) {
+            rcConvert(px, d.w, d.h, d.pitch, d.fmt, g_rcPix);
+            g_real.SDL_UnmapGPUTransferBuffer(g_device, d.tb);
+            g_rcPixW = d.w; g_rcPixH = d.h; g_rcPixFrame = d.frame;
+            g_rcSt.pictures++;
+        }
+    }
+    if (g_rcPixFrame != ~0ull && g_frame - g_rcPixFrame > 30) g_rcPix.clear();  // no new picture for half a second: hide it
+    if (g_rcMode > 0 && g_frame % 1800 == 0 && g_rcSt.frames) {
+        logf("reverse camera: %u frames wanted, mirror passes %u, replays %u, draws %u, camera blocks %u, objects moved %u (%u not matched), parts %u, pictures %u",
+             g_rcSt.frames, g_rcSt.mirrorPasses, g_rcSt.replays, g_rcSt.draws, g_rcSt.cams, g_rcSt.d240, g_rcSt.miss240, g_rcSt.d80, g_rcSt.pictures);
+        g_rcSt = RcStats();
+    }
+}
+static bool savePng(const std::string &path, const Uint8 *bgra, Uint32 w, Uint32 h);
+// Saves our picture and the game's own mirror picture next to the log (menu: Save camera picture).
+static void rcSave() {
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    char stamp[64];
+    snprintf(stamp, sizeof stamp, "%04d%02d%02d-%02d%02d%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    const std::string base = std::string(g_dir) + "vrprobe_rearcam_" + stamp;
+    bool okOurs = false, okGame = false;
+    if (!g_rcPix.empty()) {
+        std::vector<Uint8> b(g_rcPix.size());
+        for (size_t i = 0; i < b.size(); i += 4) { b[i] = g_rcPix[i + 2]; b[i + 1] = g_rcPix[i + 1]; b[i + 2] = g_rcPix[i]; b[i + 3] = 255; }
+        okOurs = savePng(base + ".png", b.data(), g_rcPixW, g_rcPixH);
+    }
+    SDL_GPUTexture *gt = g_rcGameOut;
+    auto ci = gt ? g_texCI.find(gt) : g_texCI.end();
+    if (ci != g_texCI.end() && rcBpp(ci->second.format) && g_device) {  // the game's own picture, waited for (one time)
+        const Uint32 w = ci->second.width, h = ci->second.height, bpp = rcBpp(ci->second.format), pitch = (w * bpp + 255u) & ~255u;
+        SDL_GPUTransferBufferCreateInfo tci;
+        memset(&tci, 0, sizeof tci);
+        tci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        tci.size = pitch * h;
+        SDL_GPUTransferBuffer *tb = g_real.SDL_CreateGPUTransferBuffer(g_device, &tci);
+        SDL_GPUCommandBuffer *cmd = tb ? g_real.SDL_AcquireGPUCommandBuffer(g_device) : nullptr;
+        if (cmd) {
+            SDL_GPUCopyPass *cp = g_real.SDL_BeginGPUCopyPass(cmd);
+            SDL_GPUTextureRegion src;
+            memset(&src, 0, sizeof src);
+            src.texture = gt; src.w = w; src.h = h; src.d = 1;
+            SDL_GPUTextureTransferInfo dst;
+            memset(&dst, 0, sizeof dst);
+            dst.transfer_buffer = tb; dst.pixels_per_row = pitch / bpp; dst.rows_per_layer = h;
+            g_real.SDL_DownloadFromGPUTexture(cp, &src, &dst);
+            g_real.SDL_EndGPUCopyPass(cp);
+            SDL_GPUFence *f = g_real.SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            if (f) {
+                g_real.SDL_WaitForGPUFences(g_device, true, &f, 1);
+                g_real.SDL_ReleaseGPUFence(g_device, f);
+                const Uint8 *px = (const Uint8 *)g_real.SDL_MapGPUTransferBuffer(g_device, tb, false);
+                if (px) {
+                    std::vector<uint8_t> rgba;
+                    rcConvert(px, w, h, pitch, ci->second.format, rgba);
+                    g_real.SDL_UnmapGPUTransferBuffer(g_device, tb);
+                    for (size_t i = 0; i < rgba.size(); i += 4) std::swap(rgba[i], rgba[i + 2]);
+                    okGame = savePng(base + "_game_mirror.png", rgba.data(), w, h);
+                }
+            }
+        }
+        if (tb) g_real.SDL_ReleaseGPUTransferBuffer(g_device, tb);
+    }
+    logf("reverse camera: saved vrprobe_rearcam_%s (ours %s, the game's mirror picture %s); camera %.1f m back, %.1f m up, %.0f deg down, %.0f deg wide, brightness %d",
+         stamp, okOurs ? "ok" : "none yet", okGame ? "ok" : "none", g_rcBack, g_rcUp, g_rcPitch, g_rcFov, g_rcBright);
+    logf("reverse camera: since the last report %u frames wanted, mirror passes %u, replays %u, draws %u, camera blocks %u, objects moved %u (%u not matched), parts %u, pictures %u",
+         g_rcSt.frames, g_rcSt.mirrorPasses, g_rcSt.replays, g_rcSt.draws, g_rcSt.cams, g_rcSt.d240, g_rcSt.miss240, g_rcSt.d80, g_rcSt.pictures);
 }
 
 static bool g_replayWater = false;  // the right-eye replay has a water pipeline bound
@@ -3632,7 +4056,7 @@ static int g_panelVis = 99;        // rows that fit on the current tab (set when
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 4, 9, 26, 157, 160, 40, 62, 166, 167, 170, 106, -1},  // pitch offset, world scale, desktop mirror, loading screen, render scale, headset projection
-    {3, 14, 15, 16, 158, 159, 2, 163, 162, 80, 168, 169, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cab rotation lock, body sway, stay level, cockpit mouse lock, face cab forward on entering
+    {3, 14, 15, 16, 158, 159, 2, 163, 162, 80, 168, 169, 64, 103, 171, 172, 173, 174, 175, 177, 176, -1},     // first person toggle/eye height/forward/pitch, cab rotation lock, body sway, stay level, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, 164, 165, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
@@ -3882,6 +4306,21 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
             else snprintf(val, vs, "%s", tr("val.headset", "Headset"));
             break;
         }
+        case 171: {  // v1.1.6-test1: reverse camera
+            const char *m[] = {sOff, tr("val.when_reversing", "When reversing"), tr("val.always", "Always")};
+            snprintf(name, ns, "%s", tr("item.rear_cam", "Reverse camera (test)"));
+            snprintf(val, vs, "%s", m[g_rcMode]);
+            break;
+        }
+        case 172: snprintf(name, ns, "  %s", tr("item.rear_cam_back", "Camera distance behind")); snprintf(val, vs, "%.1f m", g_rcBack); break;
+        case 173: snprintf(name, ns, "  %s", tr("item.rear_cam_up", "Camera height")); snprintf(val, vs, "%.1f m", g_rcUp); break;
+        case 174: snprintf(name, ns, "  %s", tr("item.rear_cam_pitch", "Camera tilt down")); snprintf(val, vs, "%.0f deg", g_rcPitch); break;
+        case 175: snprintf(name, ns, "  %s", tr("item.rear_cam_fov", "Camera field of view")); snprintf(val, vs, "%.0f deg", g_rcFov); break;
+        case 177: snprintf(name, ns, "  %s", tr("item.rear_cam_bright", "Camera brightness")); snprintf(val, vs, "%d", g_rcBright); break;
+        case 176:
+            snprintf(name, ns, "  %s", tr("item.rear_cam_save", "Save camera picture"));
+            snprintf(val, vs, "%s", g_rcPix.empty() ? tr("val.no_picture", "no picture yet") : tr("val.press_to_save", "press to save"));
+            break;
         case 170: {
             float a, c, sx, sy;
             frustumParams(0, a, c, sx, sy);
@@ -4061,6 +4500,12 @@ static void panelAdjust(int i, int d) {
         case 166: g_fovPctH = (int)clampf((float)(g_fovPctH + 5 * d), 50.0f, 100.0f); vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f); break;
         case 167: g_fovPctV = (int)clampf((float)(g_fovPctV + 5 * d), 50.0f, 100.0f); vrxr::setFovScale(g_fovPctH / 100.0f, g_fovPctV / 100.0f); break;
         case 170: g_outlinePct = (int)clampf((float)(g_outlinePct + 10 * d), 50.0f, 300.0f); break;
+        case 171: g_rcMode = (g_rcMode + 3 + d) % 3; break;
+        case 172: g_rcBack = clampf(std::round((g_rcBack + (fine ? 0.1f : 0.5f) * d) * 10.0f) / 10.0f, -10.0f, 20.0f); break;
+        case 173: g_rcUp = clampf(std::round((g_rcUp + (fine ? 0.1f : 0.25f) * d) * 100.0f) / 100.0f, -2.0f, 10.0f); break;
+        case 174: g_rcPitch = clampf(g_rcPitch + (fine ? 1.0f : 5.0f) * d, -30.0f, 90.0f); break;
+        case 175: g_rcFov = clampf(g_rcFov + (fine ? 1.0f : 5.0f) * d, 40.0f, 150.0f); break;
+        case 177: g_rcBright = (int)clampf((float)(g_rcBright + (fine ? 5 : 25) * d), 10.0f, 1000.0f); break;
         case 62: g_matchFov = !g_matchFov; break;
         case 160: g_hudOwn = !g_hudOwn; break;
         case 157: g_hmdRes = !g_hmdRes; applyRenderScale(); break;
@@ -4123,6 +4568,8 @@ static void panelAction(int i) {
     else if (i == 68) g_ffbTp = !g_ffbTp;
     else if (i == 102) g_perfHud = !g_perfHud;
     else if (i == 103) g_vehRecenter = !g_vehRecenter;
+    else if (i == 171) g_rcMode = (g_rcMode + 1) % 3;
+    else if (i == 176) g_rcSaveReq = true;
     else if (i == 104) g_gameClock = !g_gameClock;
     else if (i == 64) { g_mouseBlock = !g_mouseBlock; g_cockpitMouseLock = g_mouseBlock; }
     else if (i == 87) g_ffbTestMs = g_ffbTestMs ? 0 : (g_ffbOn ? GetTickCount64() : 0);
@@ -5654,6 +6101,7 @@ static void endFrame() {
     g_statOps = 0;
     g_replay.clear();
     g_recByPass.clear();
+    g_rcDepthPass = -1;
     g_recPassPtr = nullptr;
     g_recIdx = -1;
     g_replayOk = false;
@@ -7357,6 +7805,20 @@ static void xrFrameEnd(int renderedEye) {
                 ov.hud.h = hw * (float)HUD_H / (float)HUD_W;
             }
         }
+        {   // v1.1.6-test1: the reverse camera picture, a fixed screen above the view centre (where a rear-view mirror would be)
+            rcFrame();
+            static int saveWait = 0;  // the picture shows two frames after the camera is switched on for the save
+            if (!g_rcSaveReq) saveWait = 0;
+            else if (!g_rcPix.empty() || ++saveWait > 90 || !g_rcMode) { g_rcSaveReq = false; rcSave(); }
+            if (g_rcWant && !g_rcPix.empty() && g_rcPixW && g_rcPixH) {
+                ov.camPix = g_rcPix.data();
+                ov.camW = g_rcPixW;
+                ov.camH = g_rcPixH;
+                for (int k = 0; k < 4; k++) ov.cam.q[k] = g_qref[k];
+                placeInHeadFrame(0.0f, 0.22f, -0.85f, ov.cam.p);
+                ov.cam.w = ov.cam.h = 0.30f;
+            }
+        }
         {   // v0.9.99: music player popup, below the view centre. v0.10.0: or at its spot in the cab
             const bool timed = musicPopupWanted();
             float cX[3], cQ[4], cW = 0.2f, cH = 0.06f;
@@ -8516,6 +8978,26 @@ static SDL_GPURenderPass *SDLCALL H_SDL_BeginGPURenderPass(SDL_GPUCommandBuffer 
         g_recByPass[p] = (int)g_replay.size() - 1;
         cs.recIdx = (int)g_replay.size() - 1;
     }
+    if (g_rcWant && g_dual && p && b && c > 0 && c <= 8 && !uiRedirect && !rec.swapTarget && !passIsSceneSized(rec) && rec.w == rec.h && rec.w >= 64 &&
+        rec.w <= 1024 && (d ? g_rcDepthPass < 0 : (g_rcDepthPass >= 0 && rec.index == g_rcDepthPass + 1 && c == 1))) {  // v1.1.6-test1: the mirror passes, for the reverse camera
+        RecPass rp;
+        rp.ncol = c;
+        rp.rear = d ? 1 : 2;
+        memcpy(rp.col, b, c * sizeof(SDL_GPUColorTargetInfo));
+        if (d) { rp.hasDepth = true; rp.ds = *d; g_rcDepthPass = rec.index; g_rcSt.mirrorPasses++; }
+        CmdState &cs = g_cmd[a];
+        for (int st = 0; st < 2; st++)
+            for (int sl = 0; sl < 4; sl++)
+                if (!cs.last[st][sl].empty()) {
+                    RecOp &o = recOp(rp, st ? OP_PUSH_F : OP_PUSH_V);
+                    o.a = sl;
+                    o.n = (uint32_t)cs.last[st][sl].size();
+                    o.off = arenaPut(rp, cs.last[st][sl].data(), o.n);
+                }
+        g_replay.push_back(std::move(rp));
+        g_recByPass[p] = (int)g_replay.size() - 1;
+        cs.recIdx = (int)g_replay.size() - 1;
+    }
     if (p && vrsActive() && !g_flat && !uiRedirect && !rec.swapTarget && rec.hasDepth && passIsSceneSized(rec) && vrxr::vrsImage(g_eye & 1) && g_vrsSet(a, vrxr::vrsImage(g_eye & 1)))
         g_vrsPass[p] = a;
     if (traceOn())
@@ -8556,7 +9038,12 @@ static void SDLCALL H_SDL_EndGPURenderPass(SDL_GPURenderPass *a) {
     }
     if (ridx >= 0 && rcmd) {
         Lock l;
-        if (ridx < (int)g_replay.size()) { const double t0 = qpcNow(); replayOne((SDL_GPUCommandBuffer *)rcmd, g_replay[ridx]); g_tfRep += qpcToMs(qpcNow() - t0); }
+        if (ridx < (int)g_replay.size()) {
+            const double t0 = qpcNow();
+            if (g_replay[ridx].rear) rcReplay((SDL_GPUCommandBuffer *)rcmd, g_replay[ridx]);
+            else replayOne((SDL_GPUCommandBuffer *)rcmd, g_replay[ridx]);
+            g_tfRep += qpcToMs(qpcNow() - t0);
+        }
     }
 }
 
@@ -9043,13 +9530,15 @@ static void SDLCALL H_SDL_PushGPUVertexUniformData(SDL_GPUCommandBuffer *a, Uint
             if (d == 240) memcpy(g_last240Any, (const float *)c + 28, sizeof g_last240Any);
         }
         if (b == 1 && d == 5120 && !g_flat) fpOnSkinned(a);
-        use = maybePatch(a, c, d, buf, 0, b); } }
+        use = maybePatch(a, c, d, buf, 0, b);
+        if (g_rcCapFrom != ~0ull && b < 4 && d <= 65536) g_cmd[a].sent[0][b].assign((const unsigned char *)use, (const unsigned char *)use + d); } }
     g_real.SDL_PushGPUVertexUniformData(a, b, use, d);
 }
 static void SDLCALL H_SDL_PushGPUFragmentUniformData(SDL_GPUCommandBuffer *a, Uint32 b, const void *c, Uint32 d) {
     float buf[kCamMax / 4];
     const void *use = c;
-    { Lock l; if (c) { if (g_collect) scanUniform("FRAG", a, b, c, d); if (g_dual) recPush(a, 1, b, c, d); use = maybePatch(a, c, d, buf, 1, b); } }
+    { Lock l; if (c) { if (g_collect) scanUniform("FRAG", a, b, c, d); if (g_dual) recPush(a, 1, b, c, d); use = maybePatch(a, c, d, buf, 1, b);
+        if (g_rcCapFrom != ~0ull && b < 4 && d <= 65536) g_cmd[a].sent[1][b].assign((const unsigned char *)use, (const unsigned char *)use + d); } }
     g_real.SDL_PushGPUFragmentUniformData(a, b, use, d);
 }
 

@@ -83,7 +83,7 @@ static Eye g_eye[2];
 static float g_fovSH = 1.0f, g_fovSV = 1.0f;  // v1.0.34: field of view scale (setFovScale)
 void setFovScale(float h, float v) { g_fovSH = h; g_fovSV = v; }
 static Swap g_swap[2];
-static Swap g_ui, g_cur, g_panel, g_load, g_hud, g_mus, g_aim;
+static Swap g_ui, g_cur, g_panel, g_load, g_hud, g_mus, g_aim, g_cam;
 static XrSpace g_viewSpace = XR_NULL_HANDLE;
 static std::mutex g_mx;                          // serialises the game thread's frame calls with the loading-screen watchdog
 static std::atomic<unsigned long long> g_lastActive{0};
@@ -953,6 +953,8 @@ static ID3D12Resource *g_musUpload = nullptr;
 static ID3D12Resource *g_aimUpload = nullptr;
 static UINT64 g_aimUploadSize = 0, g_aimFenceVal = 0;
 static UINT64 g_musUploadSize = 0, g_musFenceVal = 0;
+static ID3D12Resource *g_camUpload = nullptr;
+static UINT64 g_camUploadSize = 0, g_camFenceVal = 0;
 
 static bool uploadCursor(Swap &s) {
     if (!g_curMade) { makeCursor(); g_curMade = true; }
@@ -987,7 +989,7 @@ static float g_ovrHeadNow[12];
 static bool g_ovrRendered[2] = {false, false}, g_ovrExact[2] = {false, false};
 static float g_ovrTH[2] = {1, 1}, g_ovrTV[2] = {1, 1};
 struct OvrOv { vr::VROverlayHandle_t h = vr::k_ulOverlayHandleInvalid; bool shown = false; OvrTex tex; ID3D12Resource *up = nullptr; UINT64 upSize = 0, upFence = 0; };
-static OvrOv g_ovUi, g_ovPanel, g_ovCur, g_ovLoad, g_ovHud, g_ovVig, g_ovMus, g_ovAim;
+static OvrOv g_ovUi, g_ovPanel, g_ovCur, g_ovLoad, g_ovHud, g_ovVig, g_ovMus, g_ovAim, g_ovCam;
 static std::vector<uint8_t> g_ovVigLast;  // the vignette image last sent (uploaded again only when it changes)
 static unsigned g_ovrErrs = 0;
 static int g_ovrLastErr = 0;
@@ -1380,6 +1382,10 @@ static void ovrEndFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t
             ovrOvImage(g_ovAim, ov.aimPix, ov.aimW, ov.aimH);
             ovrOvShow(g_ovAim, ov.aim);
         } else ovrOvHide(g_ovAim);
+        if (g_shouldRender && ov.camPix && ov.camW && ov.camH && ovrOvEnsure(g_ovCam, "dirttown.vr.rearcam", "Dirt Town VR Reverse Camera", 24)) {
+            ovrOvImage(g_ovCam, ov.camPix, ov.camW, ov.camH);
+            ovrOvShow(g_ovCam, ov.cam);
+        } else ovrOvHide(g_ovCam);
 
         if (g_shouldRender && uiOk && ov.cursor && ovrOvEnsure(g_ovCur, "dirttown.vr.cursor", "Dirt Town VR Cursor", 30)) {
             if (!g_curMade) { makeCursor(); g_curMade = true; }
@@ -1527,6 +1533,10 @@ void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dx
     if (g_shouldRender && ov.musPix && ov.musW && ov.musH && ensureSwapchain(g_mus, "music", ov.musW, ov.musH, 28, true) &&
         uploadImage(g_mus, g_musUpload, g_musUploadSize, g_musFenceVal, ov.musPix, ov.musW, ov.musH))
         musOk = true;
+    bool camOk = false;
+    if (g_shouldRender && ov.camPix && ov.camW && ov.camH && ensureSwapchain(g_cam, "rearcam", ov.camW, ov.camH, 28, true) &&
+        uploadImage(g_cam, g_camUpload, g_camUploadSize, g_camFenceVal, ov.camPix, ov.camW, ov.camH))
+        camOk = true;
     bool aimOk = false;
     if (g_shouldRender && ov.aimPix && ov.aimW && ov.aimH && ensureSwapchain(g_aim, "aim", ov.aimW, ov.aimH, 28, true) &&
         uploadImage(g_aim, g_aimUpload, g_aimUploadSize, g_aimFenceVal, ov.aimPix, ov.aimW, ov.aimH))
@@ -1551,11 +1561,11 @@ void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dx
     XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     XrCompositionLayerQuad uiLayer{XR_TYPE_COMPOSITION_LAYER_QUAD}, curLayer{XR_TYPE_COMPOSITION_LAYER_QUAD},
         panelLayer{XR_TYPE_COMPOSITION_LAYER_QUAD}, hudLayer{XR_TYPE_COMPOSITION_LAYER_QUAD},
-        musLayer{XR_TYPE_COMPOSITION_LAYER_QUAD}, aimLayer{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        musLayer{XR_TYPE_COMPOSITION_LAYER_QUAD}, aimLayer{XR_TYPE_COMPOSITION_LAYER_QUAD}, camLayer{XR_TYPE_COMPOSITION_LAYER_QUAD};
     const bool both = g_shouldRender && g_swap[0].everRendered && g_swap[1].everRendered &&
                       g_swap[0].sc != XR_NULL_HANDLE && g_swap[1].sc != XR_NULL_HANDLE;
     XrCompositionLayerQuad dbgLayer[2] = {{XR_TYPE_COMPOSITION_LAYER_QUAD}, {XR_TYPE_COMPOSITION_LAYER_QUAD}};
-    const XrCompositionLayerBaseHeader *layers[12];
+    const XrCompositionLayerBaseHeader *layers[14];
     XrCompositionLayerQuad vigLayer[2] = {{XR_TYPE_COMPOSITION_LAYER_QUAD}, {XR_TYPE_COMPOSITION_LAYER_QUAD}};
     uint32_t nl = 0;
     if (both) {
@@ -1623,6 +1633,10 @@ void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dx
             vigLayer[i].eyeVisibility = i ? XR_EYE_VISIBILITY_RIGHT : XR_EYE_VISIBILITY_LEFT;
             layers[nl++] = (const XrCompositionLayerBaseHeader *)&vigLayer[i];
         }
+    if (camOk) {  // below the HUD, menus and the music card
+        fillQuad(camLayer, g_cam, ov.cam, 0);
+        layers[nl++] = (const XrCompositionLayerBaseHeader *)&camLayer;
+    }
     if (uiOk) {  // premultiplied alpha (ImGui blends SRC_ALPHA / ONE_MINUS_SRC_ALPHA into a cleared target)
         fillQuad(uiLayer, g_ui, ov.ui, XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT);
         layers[nl++] = (const XrCompositionLayerBaseHeader *)&uiLayer;
