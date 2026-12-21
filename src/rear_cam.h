@@ -88,6 +88,39 @@ struct Cam {
     bool valid = false;
 };
 
+// Water (v1.1.6-test4). The game draws water in cells of 32 x 32 grid points, only those its own camera sees, and never in mirrors.
+// Its shaders take positions from the camera block's origin, which is also where they look from: rebase moves the origin of a
+// copy of the block (at least 105 rows of 4) to our camera. vp / view: ours, relative to the old origin; e: our position there.
+inline bool rebase(float *b, const float *vp, const float *view, const float e[3]) {
+    memcpy(b, vp, 64);
+    memcpy(b + 48, view, 64);
+    b[60] = b[61] = b[62] = 0.0f;
+    static const int kFromRel[] = {0, 8 * 4, 95 * 4, 101 * 4};  // our view-projection, and the shadow matrices
+    for (int at : kFromRel)
+        for (int r = 0; r < 4; r++) b[at + 12 + r] += b[at + r] * e[0] + b[at + 4 + r] * e[1] + b[at + 8 + r] * e[2];
+    for (int i = 0; i < 3; i++) b[64 + i] += e[i];
+    b[52 * 4] -= e[0];      // the grid's corner
+    b[52 * 4 + 1] -= e[2];
+    for (int i = 0; i < 4; i++) b[88 * 4 + i] -= e[(i & 1) * 2];
+    return invert(b, b + 16);
+}
+// The water cells near our camera, as the game writes them (x, z << 12, finest regular detail). b: the block as the game sent it.
+inline void waterCells(const float *b, const float *view, const float e[3], float reach, std::vector<unsigned> &out) {
+    out.clear();
+    const float w = b[17 * 4], h = b[89 * 4], cs = b[17 * 4 + 1];
+    if (!(w >= 32.0f && w <= 16384.0f && h >= 32.0f && h <= 16384.0f && cs > 0.01f && cs < 10.0f)) return;
+    float fx = -view[2], fz = -view[10];
+    const float n = std::sqrt(fx * fx + fz * fz);
+    if (n > 1e-3f) { fx /= n; fz /= n; } else fx = fz = 0.0f;
+    const float side = 32.0f * cs;
+    for (int j = 0; j < (int)h / 32; j++)
+        for (int i = 0; i < (int)w / 32; i++) {
+            const float dx = b[52 * 4] + (i + 0.5f) * side - e[0], dz = b[52 * 4 + 1] + (j + 0.5f) * side - e[2];
+            if (dx * dx + dz * dz > reach * reach || dx * fx + dz * fz < -side) continue;
+            if (out.size() < 1024) out.push_back((unsigned)i | (unsigned)j << 12);
+        }
+}
+
 // pos: camera position; right / up / back: the vehicle's axes (unit, same space as pos). The camera looks along +back, turned
 // down by pitchDeg. fovDeg: full field of view along the longer side; shapeX / shapeY: the sides of the picture against the
 // longer one (1, 1 = square). Pz / Pw: rows 2 and 3 of the scene's projection (depth

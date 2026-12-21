@@ -167,3 +167,38 @@ TEST(rear_cam_turn_and_shape) {
     clip(wide.vp, p, out);
     CHECK(std::fabs(out[0] / out[3] - 1.0f) < 1e-3f && std::fabs(out[1] / out[3] - 1.0f) < 1e-3f);  // the corner of the picture; the vehicle's left is right
 }
+
+TEST(rear_cam_water_block_and_cells) {
+    const float r0[3] = {1, 0, 0}, u0[3] = {0, 1, 0}, b0[3] = {0, 0, 1}, pos[3] = {3.0f, 1.5f, -4.0f}, Pz[4] = {0, 0, 0, 0.05f}, Pw[4] = {0, 0, -1, 0};
+    const rearcam::Cam c = rearcam::build(pos, r0, u0, b0, 20.0f, 100.0f, Pz, Pw, 0.0);
+    std::vector<float> g(134 * 4, 0.0f);
+    g[17 * 4] = 512.0f; g[17 * 4 + 1] = 0.25f; g[89 * 4] = 1056.0f;            // the grid, as in the game's own block
+    g[64] = 25.4f; g[65] = 11.0f; g[66] = 141.25f; g[52 * 4] = -25.4f; g[52 * 4 + 1] = -237.25f;
+    for (int i = 0; i < 16; i++) g[32 + i] = 0.1f * (float)((i * 7) % 5) - 0.2f;  // a shadow matrix
+    std::vector<float> b = g;
+    CHECK(rearcam::rebase(b.data(), c.vp, c.view, pos));
+    const float p[3] = {5.0f, -2.0f, 6.0f}, q[3] = {p[0] - pos[0], p[1] - pos[1], p[2] - pos[2]};  // one point from both origins
+    float was[4], now[4];
+    clip(c.vp, p, was); clip(b.data(), q, now);
+    for (int i = 0; i < 4; i++) CHECK(std::fabs(was[i] - now[i]) < 1e-4f);
+    clip(g.data() + 32, p, was); clip(b.data() + 32, q, now);
+    for (int i = 0; i < 4; i++) CHECK(std::fabs(was[i] - now[i]) < 1e-4f);
+    CHECK(std::fabs((g[52 * 4] - b[52 * 4]) - pos[0]) < 1e-4f && std::fabs((g[52 * 4 + 1] - b[52 * 4 + 1]) - pos[2]) < 1e-4f);
+    float o[4];
+    const float zero[3] = {0, 0, 0};
+    clip(b.data(), zero, o);
+    CHECK(std::fabs(o[0]) < 1e-4f && std::fabs(o[1]) < 1e-4f && std::fabs(o[3]) < 1e-4f);  // our camera is the origin
+    std::vector<unsigned> cells;
+    rearcam::waterCells(g.data(), c.view, pos, 70.0f, cells);
+    CHECK(cells.size() > 40 && cells.size() < 300);
+    bool ahead = true, spot = false;
+    for (unsigned v : cells) {
+        const float x = g[52 * 4] + ((v & 0xfff) + 0.5f) * 8.0f, z = g[52 * 4 + 1] + ((v >> 12 & 0xfff) + 0.5f) * 8.0f;
+        if (z - pos[2] < -8.0f) ahead = false;  // the camera looks along +z
+        if (std::fabs(x - 5.0f) <= 4.0f && std::fabs(z - 6.0f) <= 4.0f) spot = true;
+    }
+    CHECK(ahead && spot && (cells[0] >> 24) == 0);
+    g[17 * 4] = 0.0f;  // no grid: nothing
+    rearcam::waterCells(g.data(), c.view, pos, 70.0f, cells);
+    CHECK(cells.empty());
+}

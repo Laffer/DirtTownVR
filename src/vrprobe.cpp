@@ -81,7 +81,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test3"
+#define VR_VERSION "v1.1.6-test4"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -469,6 +469,7 @@ static rearcam::Tone g_rcTone;    // the game's exposure and colour grade, from 
 static int g_rcRes = 512;     // picture size (square), ini rear_cam_resolution (read at start)
 static float g_rcPz[4] = {0, 0, 0, 0}, g_rcPw[4] = {0, 0, 0, 0};  // depth rows of the scene's projection
 static bool g_rcHaveP = false;
+static bool g_rcWaterOn = true;  // ini rear_cam_water: water in the picture
 static int g_outlinePct = 100;  // v1.1.6: the game's black outlines, 100 = as wide against the objects as on a monitor (outline_math.h); ini outline_width_pct
 static int g_fovPctH = 100, g_fovPctV = 100;  // v1.0.34: field of view in % of the headset's (View tab); ini fov_horizontal_pct / fov_vertical_pct
 static bool wantFix(Uint32 &w, Uint32 &h) {
@@ -1082,6 +1083,7 @@ static void saveRest() {
         iniPut(k, v.c_str());
     }
     iniPutI("rear_cam_resolution", g_rcRes);
+    iniPutI("rear_cam_water", g_rcWaterOn ? 1 : 0);
     iniPutI("fov_mode", g_fovMode);
     iniPutI("fov_inner_pct", g_fovInner);
     iniPutI("fov_outer_pct", g_fovOuter);
@@ -1335,6 +1337,7 @@ static void loadSettings() {
             if (q.spot.pts.size() >= 18) g_rcCabs.push_back(q);
         }
     }
+    g_rcWaterOn = iniF("rear_cam_water", 1.0f) != 0.0f;
     if (!g_rcRes || g_frame == 0) g_rcRes = ((int)clampf(iniF("rear_cam_resolution", 512.0f), 128.0f, 1024.0f) + 15) / 16 * 16;
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
     g_seatStill = iniF("seat_still", 1.0f) > 0.5f;
@@ -2232,6 +2235,9 @@ static float g_eyeOffW[2][3];                        // world offset of each eye
 static std::vector<float> g_fragCam[2];              // the patched camera block last pushed to fragment slot 0, per eye
 static std::unordered_set<SDL_GPUShader *> g_waterFs;
 static std::unordered_set<SDL_GPUGraphicsPipeline *> g_waterPipe;
+struct WaterPipeInfo { int kind = 0; bool cull = false; Uint32 ncol = 0; SDL_GPUTextureFormat col[4]{}, depth = SDL_GPU_TEXTUREFORMAT_INVALID; };  // kind: index in kWater
+static std::unordered_map<SDL_GPUShader *, int> g_waterFsKind;
+static std::unordered_map<SDL_GPUGraphicsPipeline *, WaterPipeInfo> g_waterInfo;
 // Water diagnostics: water draws and instances (visible water cells, culled by the game against its own camera) per frame.
 static SDL_GPURenderPass *g_waterPass = nullptr;
 static unsigned g_wDraws = 0, g_wInst = 0, g_wPrevInst = 0, g_wMin = ~0u, g_wMax = 0, g_wFrames = 0, g_wDropLogs = 0, g_wDMin = ~0u, g_wDMax = 0;
@@ -3351,7 +3357,7 @@ static float g_rcInjVp[16];            // the view-projection the game got for i
 static rearcam::RearBody g_rcRear;     // the vehicle's rear section (articulated vehicles)
 static std::vector<rearcam::RearPart> g_rcParts;
 static bool g_rcReversing = false;
-struct RcStats { unsigned frames = 0, own = 0, mirrorPasses = 0, replays = 0, draws = 0, cams = 0, d240 = 0, miss240 = 0, d80 = 0, pictures = 0; };
+struct RcStats { unsigned frames = 0, own = 0, mirrorPasses = 0, replays = 0, draws = 0, cams = 0, d240 = 0, miss240 = 0, d80 = 0, pictures = 0, water = 0, cells = 0; };
 static RcStats g_rcSt;
 struct RcDl { SDL_GPUTransferBuffer *tb = nullptr; Uint64 frame = ~0ull; Uint32 w = 0, h = 0, pitch = 0; SDL_GPUTextureFormat fmt = SDL_GPU_TEXTUREFORMAT_INVALID; Uint32 size = 0; };
 static RcDl g_rcDl[3];
@@ -3636,6 +3642,157 @@ static void rcDownload(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *tex) {
     d.frame = g_frame;
     d.w = w; d.h = h; d.pitch = pitch; d.fmt = f;
 }
+// Water in the picture (v1.1.6-test4). The game never draws water in its mirrors, so what its scene pass last bound to draw water
+// is remembered and used to draw the cells around our camera at the end of our mirror pass.
+struct RcWater {
+    SDL_GPUGraphicsPipeline *pipe = nullptr;
+    SDL_GPUBuffer *vb[8]{}, *fb[8]{};
+    SDL_GPUTextureSamplerBinding fs[8]{};
+    int nv = 0, nf = 0, ns = 0;
+};
+static RcWater g_rcWater[2];                       // the plain one, the one for cells with culverts (it also draws plain water)
+static SDL_GPUBuffer *g_rcWaterIdx = nullptr, *g_rcWaterList = nullptr;
+static SDL_GPUTransferBuffer *g_rcWaterTb = nullptr;
+static bool g_rcWaterBad = false;
+static const Uint32 kRcCellIdx = 32 * 32 * 6;
+static void rcWaterDrop(const void *res) {  // the game releases something: never use it again (lock held)
+    if (!res) return;
+    for (RcWater &w : g_rcWater) {
+        bool hit = w.pipe == res;
+        for (int i = 0; i < 8; i++) hit = hit || w.vb[i] == res || w.fb[i] == res || w.fs[i].texture == res;
+        if (hit) w = RcWater();
+    }
+}
+static void rcWaterTake(const RecPass &rp) {  // a recorded scene pass, before it is drawn for the right eye (lock held)
+    if (g_rcMode <= 0 || !g_rcWaterOn || g_waterInfo.empty() || !rp.hasDepth) return;
+    RcWater cur;
+    int kind = -1;
+    for (const RecOp &o : rp.ops) {
+        const unsigned char *d = rp.arena.data() + o.off;
+        switch (o.op) {
+            case OP_PIPE: {
+                cur.pipe = (SDL_GPUGraphicsPipeline *)o.p;
+                auto it = g_waterInfo.find(cur.pipe);
+                kind = it == g_waterInfo.end() ? -1 : it->second.kind;
+                break;
+            }
+            case OP_SBUF_V: for (uint32_t i = 0; i < o.n && o.a + i < 8; i++) { memcpy(&cur.vb[o.a + i], d + i * sizeof(void *), sizeof(void *)); cur.nv = (std::max)(cur.nv, (int)(o.a + i + 1)); } break;
+            case OP_SBUF_F: for (uint32_t i = 0; i < o.n && o.a + i < 8; i++) { memcpy(&cur.fb[o.a + i], d + i * sizeof(void *), sizeof(void *)); cur.nf = (std::max)(cur.nf, (int)(o.a + i + 1)); } break;
+            case OP_SAMP_F: for (uint32_t i = 0; i < o.n && o.a + i < 8; i++) { memcpy(&cur.fs[o.a + i], d + i * sizeof cur.fs[0], sizeof cur.fs[0]); cur.ns = (std::max)(cur.ns, (int)(o.a + i + 1)); } break;
+            case OP_DRAWI:
+                if (kind == 1 || kind == 3) {
+                    RcWater w = cur;
+                    w.nv = 7; w.nf = kind == 3 ? 3 : 1; w.ns = 1;  // what the shaders use
+                    bool ok = true;
+                    for (int i = 0; i < w.nv; i++) ok = ok && w.vb[i];
+                    for (int i = 0; i < w.nf; i++) ok = ok && w.fb[i];
+                    ok = ok && w.fs[0].texture && w.fs[0].sampler;
+                    for (int i = w.nv; i < 8; i++) w.vb[i] = nullptr;
+                    for (int i = w.nf; i < 8; i++) w.fb[i] = nullptr;
+                    for (int i = w.ns; i < 8; i++) w.fs[i] = SDL_GPUTextureSamplerBinding{};
+                    if (ok) g_rcWater[kind == 3] = w;
+                }
+                break;
+            default: break;
+        }
+    }
+}
+static bool rcWaterFits(const RcWater &w, const RecPass &rp) {  // the mirror pass has the targets the water pipeline was made for
+    if (!w.pipe) return false;
+    auto it = g_waterInfo.find(w.pipe);
+    if (it == g_waterInfo.end()) return false;
+    const WaterPipeInfo &wi = it->second;
+    bool ok = wi.ncol == rp.ncol && wi.ncol <= 4 && rp.hasDepth;
+    for (Uint32 i = 0; ok && i < wi.ncol; i++) { auto c = g_texCI.find(rp.col[i].texture); ok = c != g_texCI.end() && c->second.format == wi.col[i]; }
+    if (ok) { auto c = g_texCI.find(rp.ds.texture); ok = c != g_texCI.end() && c->second.format == wi.depth; }
+    static bool logged = false;
+    if (!ok && !logged) { logged = true; logf("reverse camera: the game's water does not fit the mirror pass (%u targets against %u), left out", (unsigned)wi.ncol, (unsigned)rp.ncol); }
+    return ok;
+}
+// Before our pass: the camera block for the water and the list of cells, uploaded. 0 = no water this time.
+static Uint32 rcWaterPrepare(SDL_GPUCommandBuffer *cmd, const RecPass &rp, const RcWater *&use, std::vector<float> &blk) {
+    use = nullptr;
+    if (!g_rcWaterOn || g_rcWaterBad || rp.rear != 1) return 0;
+    for (const RcWater &w : g_rcWater) if (!use && rcWaterFits(w, rp)) use = &w;
+    if (!use) return 0;
+    blk.clear();
+    for (const RecOp &o : rp.ops) {
+        if (o.op != OP_PUSH_V || !isCamLen(o.n) || o.n < 133 * 16) continue;
+        blk.resize(o.n / 4);
+        memcpy(blk.data(), rp.arena.data() + o.off, o.n);
+        if (isCameraBlock(blk.data())) break;
+        blk.clear();
+    }
+    if (blk.empty() || !rcBuild(blk.data())) return 0;
+    const rearcam::Cam &c = rearcam::det(g_rcCam.vp) * rearcam::det(blk.data()) < 0.0 ? g_rcCamF : g_rcCam;  // as rcPush
+    static std::vector<unsigned> cells;
+    rearcam::waterCells(blk.data(), c.view, c.pos, 70.0f, cells);
+    if (cells.empty() || !rearcam::rebase(blk.data(), c.vp, c.view, c.pos)) return 0;
+    const Uint32 listMax = 1024 * 4, idxSize = kRcCellIdx * 2 * 2;
+    const bool first = !g_rcWaterIdx;
+    if (first) {
+        SDL_GPUBufferCreateInfo bi;
+        memset(&bi, 0, sizeof bi);
+        bi.usage = SDL_GPU_BUFFERUSAGE_INDEX;
+        bi.size = idxSize;
+        g_rcWaterIdx = g_real.SDL_CreateGPUBuffer(g_device, &bi);
+        bi.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+        bi.size = listMax;
+        g_rcWaterList = g_real.SDL_CreateGPUBuffer(g_device, &bi);
+        SDL_GPUTransferBufferCreateInfo ti;
+        memset(&ti, 0, sizeof ti);
+        ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        ti.size = listMax + idxSize;
+        g_rcWaterTb = g_real.SDL_CreateGPUTransferBuffer(g_device, &ti);
+        if (!g_rcWaterIdx || !g_rcWaterList || !g_rcWaterTb) { g_rcWaterBad = true; logf("reverse camera: no buffers for the water"); return 0; }
+    }
+    unsigned char *m = (unsigned char *)g_real.SDL_MapGPUTransferBuffer(g_device, g_rcWaterTb, true);
+    if (!m) { g_rcWaterBad = true; return 0; }
+    memcpy(m, cells.data(), cells.size() * 4);
+    if (first) {  // 32 x 32 squares, 33 points a row; once in each direction, so one of them faces us whatever the pipeline culls
+        Uint16 *ix = (Uint16 *)(m + listMax), *rev = ix + kRcCellIdx;
+        for (int z = 0; z < 32; z++)
+            for (int x = 0; x < 32; x++) {
+                const Uint16 v = (Uint16)(z * 33 + x), t[6] = {v, (Uint16)(v + 33), (Uint16)(v + 1), (Uint16)(v + 1), (Uint16)(v + 33), (Uint16)(v + 34)};
+                for (int i = 0; i < 6; i++) { *ix++ = t[i]; *rev++ = t[i < 3 ? 2 - i : 8 - i]; }
+            }
+    }
+    g_real.SDL_UnmapGPUTransferBuffer(g_device, g_rcWaterTb);
+    SDL_GPUCopyPass *cp = g_real.SDL_BeginGPUCopyPass(cmd);
+    if (!cp) { if (first) g_rcWaterBad = true; return 0; }
+    SDL_GPUTransferBufferLocation src{g_rcWaterTb, 0};
+    SDL_GPUBufferRegion dst{g_rcWaterList, 0, (Uint32)cells.size() * 4};
+    g_real.SDL_UploadToGPUBuffer(cp, &src, &dst, true);
+    if (first) {
+        src.offset = listMax;
+        dst = SDL_GPUBufferRegion{g_rcWaterIdx, 0, idxSize};
+        g_real.SDL_UploadToGPUBuffer(cp, &src, &dst, false);
+    }
+    g_real.SDL_EndGPUCopyPass(cp);
+    return (Uint32)cells.size();
+}
+static void rcWaterDraw(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *p, const RcWater &w, const std::vector<float> &blk, Uint32 cells) {
+    static const std::vector<unsigned char> noLamps(23568, 0);  // the game's mirrors have no lamps either
+    static const Uint32 draw[4] = {0, 0, 0, 0};
+    g_real.SDL_BindGPUGraphicsPipeline(p, w.pipe);
+    g_real.SDL_PushGPUVertexUniformData(cmd, 0, blk.data(), (Uint32)(blk.size() * 4));
+    g_real.SDL_PushGPUVertexUniformData(cmd, 1, draw, sizeof draw);
+    g_real.SDL_PushGPUFragmentUniformData(cmd, 0, blk.data(), (Uint32)(blk.size() * 4));
+    g_real.SDL_PushGPUFragmentUniformData(cmd, 1, noLamps.data(), (Uint32)noLamps.size());
+    SDL_GPUBuffer *vb[8];
+    memcpy(vb, w.vb, sizeof vb);
+    vb[2] = g_rcWaterList;  // the shader's list of visible cells
+    g_real.SDL_BindGPUVertexStorageBuffers(p, 0, vb, (Uint32)w.nv);
+    g_real.SDL_BindGPUFragmentSamplers(p, 0, w.fs, (Uint32)w.ns);
+    g_real.SDL_BindGPUFragmentStorageBuffers(p, 0, w.fb, (Uint32)w.nf);
+    const SDL_GPUBufferBinding ib{g_rcWaterIdx, 0};
+    g_real.SDL_BindGPUIndexBuffer(p, &ib, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+    g_real.SDL_DrawGPUIndexedPrimitives(p, g_waterInfo[w.pipe].cull ? kRcCellIdx * 2 : kRcCellIdx, cells, 0, 0, 0);
+    static bool logged = false;
+    if (!logged) { logged = true; logf("reverse camera: water drawn in the picture (%u cells, %s)", (unsigned)cells, &w == &g_rcWater[1] ? "culvert shader" : "plain shader"); }
+    g_rcSt.water++;
+    g_rcSt.cells += cells;
+}
 // Draws a recorded mirror pass again with the rear camera (lock held).
 static void rcReplay(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
     if (g_frame <= g_rcCapFrom || rp.ncol == 0) return;
@@ -3654,6 +3811,9 @@ static void rcReplay(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
     ds.cycle = false;
     if (rp.hasDepth) ds.texture = rcCloneOf(ds.texture, true);
     if (ct[0].texture == rp.col[0].texture) return;  // no texture of our own
+    const RcWater *water = nullptr;
+    static std::vector<float> waterBlk;
+    const Uint32 waterN = rcWaterPrepare(cmd, rp, water, waterBlk);
     SDL_GPURenderPass *p = g_real.SDL_BeginGPURenderPass(cmd, ct, rp.ncol, rp.hasDepth ? &ds : nullptr);
     if (!p) return;
     g_rcHaveCur = false;
@@ -3707,6 +3867,7 @@ static void rcReplay(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
             default: break;
         }
     }
+    if (waterN && water) { rcWaterDraw(cmd, p, *water, waterBlk, waterN); draws++; }
     g_real.SDL_EndGPURenderPass(p);
     g_rcSt.replays++;
     g_rcSt.draws += draws;
@@ -3787,8 +3948,8 @@ static void rcFrame() {
     }
     if (g_rcPixFrame != ~0ull && g_frame - g_rcPixFrame > 30) g_rcPix.clear();  // no new picture for half a second: hide it
     if (g_rcMode > 0 && g_frame % 1800 == 0 && g_rcSt.frames) {
-        logf("reverse camera: %u frames wanted, own view %u, mirror passes %u, replays %u, draws %u, camera blocks %u, objects moved %u (%u not matched), parts %u, pictures %u",
-             g_rcSt.frames, g_rcSt.own, g_rcSt.mirrorPasses, g_rcSt.replays, g_rcSt.draws, g_rcSt.cams, g_rcSt.d240, g_rcSt.miss240, g_rcSt.d80, g_rcSt.pictures);
+        logf("reverse camera: %u frames wanted, own view %u, mirror passes %u, replays %u, draws %u, camera blocks %u, objects moved %u (%u not matched), parts %u, pictures %u, water %u (%u cells)",
+             g_rcSt.frames, g_rcSt.own, g_rcSt.mirrorPasses, g_rcSt.replays, g_rcSt.draws, g_rcSt.cams, g_rcSt.d240, g_rcSt.miss240, g_rcSt.d80, g_rcSt.pictures, g_rcSt.water, g_rcSt.cells);
         g_rcSt = RcStats();
     }
 }
@@ -3844,8 +4005,8 @@ static void rcSave() {
     }
     logf("reverse camera: saved vrprobe_rearcam_%s (ours %s, the game's mirror picture %s); camera %.1f m back, %.1f m up, %.0f deg down, %.0f deg wide, brightness %.0f %%, gamma %.2f, contrast %.0f %%, saturation %.0f %% (cab %d)",
          stamp, okOurs ? "ok" : "none yet", okGame ? "ok" : "none", rcS().back, rcS().up, rcS().pitch, rcS().fov, rcS().bright, rcS().gamma, rcS().contrast, rcS().sat, g_rcCabCur + 1);
-    logf("reverse camera: since the last report %u frames wanted, own view %u, mirror passes %u, replays %u, draws %u, camera blocks %u, objects moved %u (%u not matched), parts %u, pictures %u",
-         g_rcSt.frames, g_rcSt.own, g_rcSt.mirrorPasses, g_rcSt.replays, g_rcSt.draws, g_rcSt.cams, g_rcSt.d240, g_rcSt.miss240, g_rcSt.d80, g_rcSt.pictures);
+    logf("reverse camera: since the last report %u frames wanted, own view %u, mirror passes %u, replays %u, draws %u, camera blocks %u, objects moved %u (%u not matched), parts %u, pictures %u, water %u (%u cells)",
+         g_rcSt.frames, g_rcSt.own, g_rcSt.mirrorPasses, g_rcSt.replays, g_rcSt.draws, g_rcSt.cams, g_rcSt.d240, g_rcSt.miss240, g_rcSt.d80, g_rcSt.pictures, g_rcSt.water, g_rcSt.cells);
 }
 
 static bool g_replayWater = false;  // the right-eye replay has a water pipeline bound
@@ -9282,12 +9443,21 @@ static SDL_GPUTexture *SDLCALL H_SDL_CreateGPUTexture(SDL_GPUDevice *a, const SD
     return t;
 }
 
+static void SDLCALL H_SDL_ReleaseGPUBuffer(SDL_GPUDevice *a, SDL_GPUBuffer *b) {
+    { Lock l; rcWaterDrop(b); }
+    g_real.SDL_ReleaseGPUBuffer(a, b);
+}
+static void SDLCALL H_SDL_ReleaseGPUGraphicsPipeline(SDL_GPUDevice *a, SDL_GPUGraphicsPipeline *b) {
+    { Lock l; rcWaterDrop(b); g_waterInfo.erase(b); g_waterPipe.erase(b); }
+    g_real.SDL_ReleaseGPUGraphicsPipeline(a, b);
+}
 static void SDLCALL H_SDL_ReleaseGPUTexture(SDL_GPUDevice *a, SDL_GPUTexture *b) {
     SDL_GPUTexture *twin = nullptr;
     {
         Lock l;
         g_tex.erase(b);
         g_texCI.erase(b);
+        rcWaterDrop(b);
         auto it = g_clone.find(b);
         if (it != g_clone.end()) { twin = it->second; g_clone.erase(it); }
     }
@@ -9489,7 +9659,7 @@ static void SDLCALL H_SDL_EndGPURenderPass(SDL_GPURenderPass *a) {
         if (ridx < (int)g_replay.size()) {
             const double t0 = qpcNow();
             if (g_replay[ridx].rear) rcReplay((SDL_GPUCommandBuffer *)rcmd, g_replay[ridx]);
-            else replayOne((SDL_GPUCommandBuffer *)rcmd, g_replay[ridx]);
+            else { rcWaterTake(g_replay[ridx]); replayOne((SDL_GPUCommandBuffer *)rcmd, g_replay[ridx]); }
             g_tfRep += qpcToMs(qpcNow() - t0);
         }
     }
@@ -9520,6 +9690,7 @@ static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SD
         if (files[i].size() == ci->code_size && memcmp(files[i].data(), ci->code, ci->code_size) == 0) {
             Lock l;
             g_waterFs.insert(sh);
+            g_waterFsKind[sh] = i;
             logf("water: shader %s recognised", kWater[i]);
             break;
         }
@@ -9529,7 +9700,17 @@ static SDL_GPUGraphicsPipeline *SDLCALL H_SDL_CreateGPUGraphicsPipeline(SDL_GPUD
     SDL_GPUGraphicsPipeline *pl = g_real.SDL_CreateGPUGraphicsPipeline(dev, ci);
     if (pl && ci) {
         Lock l;
-        if (g_waterFs.count(ci->fragment_shader)) { g_waterPipe.insert(pl); logf("water: pipeline %p uses a water shader", (void *)pl); }
+        if (g_waterFs.count(ci->fragment_shader)) {
+            g_waterPipe.insert(pl);
+            WaterPipeInfo wi;
+            wi.kind = g_waterFsKind[ci->fragment_shader];
+            wi.cull = ci->rasterizer_state.cull_mode != SDL_GPU_CULLMODE_NONE;
+            wi.ncol = ci->target_info.num_color_targets;
+            for (Uint32 i = 0; i < wi.ncol && i < 4; i++) wi.col[i] = ci->target_info.color_target_descriptions[i].format;
+            if (ci->target_info.has_depth_stencil_target) wi.depth = ci->target_info.depth_stencil_format;
+            g_waterInfo[pl] = wi;
+            logf("water: pipeline %p uses a water shader (%d, %u targets, cull %d)", (void *)pl, wi.kind, (unsigned)wi.ncol, (int)ci->rasterizer_state.cull_mode);
+        }
     }
     return pl;
 }
@@ -10759,6 +10940,8 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     HOOK(SDL_CreateGPUDeviceWithProperties);
     HOOK(SDL_CreateGPUTexture);
     HOOK(SDL_ReleaseGPUTexture);
+    HOOK(SDL_ReleaseGPUBuffer);
+    HOOK(SDL_ReleaseGPUGraphicsPipeline);
     HOOK(SDL_AcquireGPUCommandBuffer);
     HOOK(SDL_AcquireGPUSwapchainTexture);
     HOOK(SDL_WaitAndAcquireGPUSwapchainTexture);
