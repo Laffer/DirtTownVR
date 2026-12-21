@@ -81,7 +81,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test4"
+#define VR_VERSION "v1.1.6-test5"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -469,6 +469,7 @@ static rearcam::Tone g_rcTone;    // the game's exposure and colour grade, from 
 static int g_rcRes = 512;     // picture size (square), ini rear_cam_resolution (read at start)
 static float g_rcPz[4] = {0, 0, 0, 0}, g_rcPw[4] = {0, 0, 0, 0};  // depth rows of the scene's projection
 static bool g_rcHaveP = false;
+static bool g_rcFrameOn = true;  // ini rear_cam_frame: frame with rounded corners around the picture
 static bool g_rcWaterOn = true;  // ini rear_cam_water: water in the picture
 static int g_outlinePct = 100;  // v1.1.6: the game's black outlines, 100 = as wide against the objects as on a monitor (outline_math.h); ini outline_width_pct
 static int g_fovPctH = 100, g_fovPctV = 100;  // v1.0.34: field of view in % of the headset's (View tab); ini fov_horizontal_pct / fov_vertical_pct
@@ -1085,6 +1086,7 @@ static void saveRest() {
     }
     iniPutI("rear_cam_resolution", g_rcRes);
     iniPutI("rear_cam_water", g_rcWaterOn ? 1 : 0);
+    iniPutI("rear_cam_frame", g_rcFrameOn ? 1 : 0);
     iniPutI("fov_mode", g_fovMode);
     iniPutI("fov_inner_pct", g_fovInner);
     iniPutI("fov_outer_pct", g_fovOuter);
@@ -1342,6 +1344,7 @@ static void loadSettings() {
         }
     }
     g_rcWaterOn = iniF("rear_cam_water", 1.0f) != 0.0f;
+    g_rcFrameOn = iniF("rear_cam_frame", 1.0f) != 0.0f;
     if (!g_rcRes || g_frame == 0) g_rcRes = ((int)clampf(iniF("rear_cam_resolution", 512.0f), 128.0f, 1024.0f) + 15) / 16 * 16;
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
     g_seatStill = iniF("seat_still", 1.0f) > 0.5f;
@@ -3419,6 +3422,11 @@ static DWORD WINAPI rcPictureThread(LPVOID) {
         if (g_rcJobSt.load(std::memory_order_acquire) != 1) continue;
         RcJob &j = g_rcJob;
         rcConvert(j.raw.data(), j.w, j.h, j.pitch, j.fmt, j.set.flip != 0, j.set, j.tone, j.out);
+        if (g_rcFrameOn) {
+            static rearcam::Bezel bezel;  // this thread only
+            bezel.set(j.w, j.h, j.set.W, j.set.H);
+            bezel.draw(j.out.data());
+        }
         g_rcJobSt.store(2, std::memory_order_release);
     }
 }
@@ -3968,7 +3976,7 @@ static void rcSave() {
     bool okOurs = false, okGame = false;
     if (!g_rcPix.empty()) {
         std::vector<Uint8> b(g_rcPix.size());
-        for (size_t i = 0; i < b.size(); i += 4) { b[i] = g_rcPix[i + 2]; b[i + 1] = g_rcPix[i + 1]; b[i + 2] = g_rcPix[i]; b[i + 3] = 255; }
+        for (size_t i = 0; i < b.size(); i += 4) { b[i] = g_rcPix[i + 2]; b[i + 1] = g_rcPix[i + 1]; b[i + 2] = g_rcPix[i]; b[i + 3] = g_rcPix[i + 3]; }
         okOurs = savePng(base + ".png", b.data(), g_rcPixW, g_rcPixH);
     }
     SDL_GPUTexture *gt = g_rcGameOut;

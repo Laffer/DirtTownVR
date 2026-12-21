@@ -62,7 +62,7 @@ struct Overlay {
     const uint8_t *aimPix = nullptr;  // v1.0.28: optional spray can aim marker: RGBA8, straight alpha; a small layer in the world
     uint32_t aimW = 0, aimH = 0;
     Quad aim{};
-    const uint8_t *camPix = nullptr;  // reverse camera picture (test): RGBA8, straight alpha, opaque; a layer in the cab
+    const uint8_t *camPix = nullptr;  // reverse camera picture (test): RGBA8, straight alpha (rounded corners); a layer in the cab
     uint32_t camW = 0, camH = 0;
     Quad cam{};
     // Foveation debug: one RGBA8 (straight alpha) image per eye covering that eye's whole image; drawn as a quad layer at 1 m that

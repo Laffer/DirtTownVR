@@ -1634,7 +1634,7 @@ void endFrame(int renderedEye, void *eyeResource, uint32_t w, uint32_t h, int dx
             layers[nl++] = (const XrCompositionLayerBaseHeader *)&vigLayer[i];
         }
     if (camOk) {  // below the HUD, menus and the music card
-        fillQuad(camLayer, g_cam, ov.cam, 0);
+        fillQuad(camLayer, g_cam, ov.cam, XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT);  // rounded corners
         layers[nl++] = (const XrCompositionLayerBaseHeader *)&camLayer;
     }
     if (uiOk) {  // premultiplied alpha (ImGui blends SRC_ALPHA / ONE_MINUS_SRC_ALPHA into a cleared target)

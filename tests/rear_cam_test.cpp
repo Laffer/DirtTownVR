@@ -202,3 +202,19 @@ TEST(rear_cam_water_block_and_cells) {
     rearcam::waterCells(g.data(), c.view, pos, 70.0f, cells);
     CHECK(cells.empty());
 }
+
+TEST(rear_cam_frame) {
+    const unsigned n = 512;
+    std::vector<unsigned char> o((size_t)n * n * 4, 200);
+    for (size_t i = 3; i < o.size(); i += 4) o[i] = 255;
+    rearcam::Bezel z;
+    z.set(n, n, 0.31f, 0.10f);  // a wide screen: 5 mm of frame is 8 pixels at the side, 26 above
+    z.draw(o.data());
+    const auto at = [&](unsigned x, unsigned y) { return &o[((size_t)y * n + x) * 4]; };
+    CHECK(at(0, 0)[3] == 0 && at(n - 1, 0)[3] == 0 && at(0, n - 1)[3] == 0 && at(n - 1, n - 1)[3] == 0);  // corners cut off
+    CHECK(at(n / 2, n / 2)[0] == 200 && at(n / 2, n / 2)[3] == 255);                                      // the picture is untouched
+    CHECK(at(4, n / 2)[0] < 90 && at(4, n / 2)[3] == 255 && at(12, n / 2)[0] == 200);                     // the side
+    CHECK(at(n / 2, 13)[0] < 90 && at(n / 2, 13)[3] == 255 && at(n / 2, 32)[0] == 200);                   // the top: as thick in metres
+    CHECK(at(n / 2, 4)[0] > at(n / 2, n - 5)[0]);                                                         // lit from above
+    if (const char *out = std::getenv("DTVR_FRAME_OUT")) if (FILE *f = std::fopen(out, "wb")) { std::fwrite(o.data(), 1, o.size(), f); std::fclose(f); }
+}

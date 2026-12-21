@@ -346,4 +346,44 @@ inline void tonePicture(const unsigned char *px, unsigned w, unsigned h, unsigne
     }
 }
 
+// The screen's frame (v1.1.6-test5): a dark raised edge with rounded corners, drawn over the rim of the finished picture; the
+// corners outside it become see-through (straight alpha). The picture is stretched over W x H metres, so shapes are worked out in
+// metres and stay round and even on a wide screen.
+struct Bezel {
+    struct Px { unsigned at; unsigned char c, mix, alpha; };  // pixel, shade, how much of the frame covers it, its alpha
+    unsigned w = 0, h = 0;
+    float W = 0.0f, H = 0.0f;
+    std::vector<Px> px;
+    void set(unsigned w_, unsigned h_, float W_, float H_) {
+        if (w == w_ && h == h_ && W == W_ && H == H_) return;
+        w = w_; h = h_; W = W_; H = H_;
+        px.clear();
+        if (!w || !h || !(W > 0.0f) || !(H > 0.0f)) return;
+        const float side = W < H ? W : H, edge = (std::min)((std::max)(side * 0.05f, 0.003f), 0.010f), rad = side * 0.14f;
+        const float dx = W / (float)w, dy = H / (float)h;
+        const auto unit = [](float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); };
+        for (unsigned y = 0; y < h; y++)
+            for (unsigned x = 0; x < w; x++) {
+                const float X = ((float)x + 0.5f) * dx - W * 0.5f, Y = H * 0.5f - ((float)y + 0.5f) * dy;  // from the middle, up
+                const float qx = std::fabs(X) - (W * 0.5f - rad), qy = std::fabs(Y) - (H * 0.5f - rad);
+                float nx, ny, d;  // the way out of the frame, and how far outside its outline this is
+                if (qx > 0.0f && qy > 0.0f) { const float l = std::sqrt(qx * qx + qy * qy); nx = qx / l; ny = qy / l; d = l - rad; }
+                else if (qx > qy) { nx = 1.0f; ny = 0.0f; d = qx - rad; }
+                else { nx = 0.0f; ny = 1.0f; d = qy - rad; }
+                const float aa = std::sqrt(nx * nx * dx * dx + ny * ny * dy * dy);  // a pixel's size that way: smooth edges
+                const float mix = unit(0.5f + (d + edge) / aa);
+                if (mix <= 0.0f) continue;
+                const float slope = std::cos(3.14159265f * unit(-d / edge)) * (Y < 0.0f ? -ny : ny);  // lit from above
+                px.push_back({(y * w + x) * 4, (unsigned char)(42.0f + 30.0f * slope), (unsigned char)(mix * 255.0f + 0.5f), (unsigned char)(unit(0.5f - d / aa) * 255.0f + 0.5f)});
+            }
+    }
+    void draw(unsigned char *rgba) const {
+        for (const Px &p : px) {
+            unsigned char *o = rgba + p.at;
+            for (int i = 0; i < 3; i++) o[i] = (unsigned char)((o[i] * (255 - p.mix) + p.c * p.mix + 127) / 255);
+            o[3] = p.alpha;
+        }
+    }
+};
+
 }  // namespace rearcam
