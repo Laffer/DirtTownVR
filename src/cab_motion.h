@@ -132,4 +132,33 @@ inline float uprightFrame(const float (&cam)[9], float (&out)[9]) {
     return std::asin(std::clamp(d, -1.0f, 1.0f));
 }
 
+// The eye's height when walking in first person (v1.1.6-test8): the character's feet jump up and down over rough ground, the eye
+// follows as a critically damped spring. On a steady slope it trails by about its speed times `time`; never by more than kWalkLimit.
+constexpr float kWalkLimit = 0.30f;  // m
+constexpr float kWalkCut = 1.2f;     // m in one frame: moved somewhere else, not a step
+class WalkHeight {
+public:
+    // Once per frame. y: the height now, time: seconds (0 = off), now: seconds. Returns the smoothed height.
+    float update(float y, float time, double now) {
+        const double dt = now - last_;
+        last_ = now;
+        if (!(time > 0.0f) || !have_ || !(dt > 0.0) || dt > kMaxGap || std::fabs(y - in_) > kWalkCut) {
+            have_ = true; in_ = out_ = y; v_ = 0.0f;
+            return y;
+        }
+        in_ = y;
+        const float w = 2.0f / time, h = static_cast<float>(dt), e = std::exp(-w * h);  // exact for any frame rate
+        const float d = out_ - y, k = (v_ + w * d) * h;
+        out_ = y + (d + k) * e;
+        v_ = (v_ - w * k) * e;
+        out_ = std::clamp(out_, y - kWalkLimit, y + kWalkLimit);
+        return out_;
+    }
+
+private:
+    bool have_ = false;
+    float in_ = 0.0f, out_ = 0.0f, v_ = 0.0f;
+    double last_ = -1e9;
+};
+
 }  // namespace cabmotion

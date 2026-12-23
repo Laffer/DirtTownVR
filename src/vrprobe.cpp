@@ -81,7 +81,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test7"
+#define VR_VERSION "v1.1.6-test8"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -462,6 +462,7 @@ struct RcSet {
     float bright = 100.0f, gamma = 1.0f, contrast = 100.0f, sat = 100.0f;                // %, 1 = as the game shows it, %, %
     float W = 0.30f, H = 0.30f;                                                          // the screen, m
     int flip = 1;                                                                        // picture turned left-right, like a mirror
+    int on = 1;                                                                          // the camera is used in this vehicle
 };
 static RcSet g_rcDef;
 static float g_rcPlaceD = 0.60f;  // how far ahead of your eyes the screen is placed (m); ini rear_cam_place_cm
@@ -504,6 +505,7 @@ static Uint64 g_vehEnterFrame = 0;
 static int g_vehFar = 0, g_onFootCnt = 0, g_fpMiss = 0;   // vehicle-detection counters (frames)
 static bool g_fpSeen = false;                          // the character has been seen since first person was switched on / resumed
 static Uint64 g_vehLastFrame = ~0ull;
+static float g_fpSmooth = 0.15f;  // ini fp_smooth_s: first person on foot: steps in the ground become a glide of about this time; 0 = off
 static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
 static bool g_aimHideCross = true;  // v1.0.29: erase the game's own crosshair (HUD centre) while the aim marker is up; ini aim_hide_crosshair
@@ -1074,6 +1076,7 @@ static void saveRest() {
     iniPutF("rear_cam_width_m", g_rcDef.W);
     iniPutF("rear_cam_height_m", g_rcDef.H);
     iniPutI("rear_cam_flip", g_rcDef.flip);
+    iniPutI("rear_cam_in_vehicle", g_rcDef.on);
     iniPutI("rear_cam_flip_v2", 1);  // saved since the picture is mirrored by default
     iniPutI("rear_cam_place_cm", (int)std::lround(g_rcPlaceD * 100.0f));
     for (int i = 0; i < 32; i++) {  // rear_cam_cab_N = settings, screen placed, spot, rotation ; cab parts (see loadSettings)
@@ -1082,8 +1085,8 @@ static void saveRest() {
         if (i >= (int)g_rcCabs.size()) { iniPut(k, nullptr); continue; }
         const RcCab &q = g_rcCabs[i];
         const RcSet &r = q.s;
-        snprintf(b, sizeof b, "%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.1f,%.3f,%.1f,%.1f,%.4f,%.4f,%d,%d,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f", r.back, r.side, r.up, r.pitch, r.yaw, r.fov,
-                 r.bright, r.gamma, r.contrast, r.sat, r.W, r.H, r.flip, q.placed ? 1 : 0, q.spot.A[0], q.spot.A[1], q.spot.A[2], q.spot.Q[0], q.spot.Q[1], q.spot.Q[2], q.spot.Q[3]);
+        snprintf(b, sizeof b, "%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.1f,%.3f,%.1f,%.1f,%.4f,%.4f,%d,%d,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%d", r.back, r.side, r.up, r.pitch, r.yaw, r.fov,
+                 r.bright, r.gamma, r.contrast, r.sat, r.W, r.H, r.flip, q.placed ? 1 : 0, q.spot.A[0], q.spot.A[1], q.spot.A[2], q.spot.Q[0], q.spot.Q[1], q.spot.Q[2], q.spot.Q[3], r.on);
         std::string v = b;
         for (size_t j = 0; j < q.spot.pts.size(); j++) { snprintf(b, sizeof b, "%s%.3f", j % 3 ? "," : ";", q.spot.pts[j]); v += b; }
         iniPut(k, v.c_str());
@@ -1110,6 +1113,7 @@ static void saveRest() {
     iniPutI("fov_x_pct", g_fovX);
     iniPutI("fov_y_pct", g_fovY);
     iniPutF("fp_forward_m", g_fpFwd);
+    iniPutF("fp_smooth_s", g_fpSmooth);
     iniPutF("fp_pitch_deg", g_fpPitch);
     iniPutF("fp_hide_radius_m", g_fpHideR);
     iniPutF("pitch_offset_deg", g_pitchOff);
@@ -1283,6 +1287,7 @@ static void loadSettings() {
     g_msSmoothMs = (int)clampf(iniF("mouse_smooth_ms", 0.0f), 0.0f, 100.0f);
     g_tpTrack = false;  // third person motion tracking is switched off for good (values are held in third person)
     g_fpFwd = clampf(iniF("fp_forward_m", 0.0f), -2.0f, 2.0f);
+    g_fpSmooth = clampf(iniF("fp_smooth_s", 0.15f), 0.0f, 0.5f);
     g_fpPitch = clampf(iniF("fp_pitch_deg", 0.0f), -45.0f, 45.0f);
     g_diag = iniF("diagnostics", 1.0f) != 0.0f;
     g_fpHideR = clampf(iniF("fp_hide_radius_m", 0.5f), 0.1f, 3.0f);
@@ -1331,6 +1336,7 @@ static void loadSettings() {
         g_rcDef.bright = iniF("rear_cam_brightness", d.bright); g_rcDef.gamma = iniF("rear_cam_gamma", d.gamma);
         g_rcDef.contrast = iniF("rear_cam_contrast", d.contrast); g_rcDef.sat = iniF("rear_cam_saturation", d.sat);
         g_rcDef.W = iniF("rear_cam_width_m", d.W); g_rcDef.H = iniF("rear_cam_height_m", d.H); g_rcDef.flip = (int)iniF("rear_cam_flip", (float)d.flip);
+        g_rcDef.on = iniF("rear_cam_in_vehicle", 1.0f) != 0.0f;
         const bool oldFlip = iniF("rear_cam_flip_v2", 0.0f) < 0.5f;  // from a build where not mirrored was the default: mirror them all once
         if (oldFlip) g_rcDef.flip = 1;
         rcClamp(g_rcDef);
@@ -1354,8 +1360,8 @@ static void loadSettings() {
             RcCab q;
             RcSet &r = q.s;
             int placed = 0;
-            if (sscanf(b, "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%d,%d,%f,%f,%f,%f,%f,%f,%f", &r.back, &r.side, &r.up, &r.pitch, &r.yaw, &r.fov, &r.bright, &r.gamma, &r.contrast, &r.sat, &r.W, &r.H,
-                       &r.flip, &placed, &q.spot.A[0], &q.spot.A[1], &q.spot.A[2], &q.spot.Q[0], &q.spot.Q[1], &q.spot.Q[2], &q.spot.Q[3]) != 21) continue;
+            if (sscanf(b, "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%d,%d,%f,%f,%f,%f,%f,%f,%f,%d", &r.back, &r.side, &r.up, &r.pitch, &r.yaw, &r.fov, &r.bright, &r.gamma, &r.contrast, &r.sat, &r.W, &r.H,
+                       &r.flip, &placed, &q.spot.A[0], &q.spot.A[1], &q.spot.A[2], &q.spot.Q[0], &q.spot.Q[1], &q.spot.Q[2], &q.spot.Q[3], &r.on) < 21) continue;  // the last value came with v1.1.6-test8; without it: on
             q.placed = placed != 0;
             if (oldFlip) r.flip = 1;
             rcClamp(r);
@@ -2542,7 +2548,21 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
                 g_fpPiv[j] = g_fpWorld[j] - f[64 + j];
                 fpP[j] = g_fpPiv[j] + g_fpFw[j] * g_fpFwd;
             }
-            fpP[1] += g_fpUp;
+            static cabmotion::WalkHeight walk;
+            static unsigned long long walkF = ~0ull, walkLog = 0;
+            static float walkY = 0.0f, prevIn = 0.0f, prevOut = 0.0f, mostIn = 0.0f, mostOut = 0.0f;
+            if (walkF != g_frame) {  // once per frame, the same for both eyes
+                const bool next = walkF + 1 == g_frame;
+                walkF = g_frame;
+                walkY = walk.update(g_fpWorld[1], g_fpSmooth, qpcSeconds());
+                if (next) { mostIn = std::fmax(mostIn, std::fabs(g_fpWorld[1] - prevIn)); mostOut = std::fmax(mostOut, std::fabs(walkY - prevOut)); }
+                prevIn = g_fpWorld[1]; prevOut = walkY;
+                if (g_frame - walkLog > 1800) {
+                    if (mostIn > 0.005f) logf("first person: height steps up to %.1f cm in a frame, smoothed to %.1f cm (%.2f s)", mostIn * 100.0f, mostOut * 100.0f, g_fpSmooth);
+                    walkLog = g_frame; mostIn = mostOut = 0.0f;
+                }
+            }
+            fpP[1] += g_fpUp + walkY - g_fpWorld[1];
             g_fpValid = true;
         }
     }
@@ -3982,8 +4002,15 @@ static void rcFrame() {
     rcCabUpdate();
     const bool can = g_rcMode > 0 && g_xrOk && !g_flat && g_dual && musCabOk();
     static rearcam::Fade fade;
-    if (!can) fade = rearcam::Fade();  // out of the vehicle: gone at once
-    g_rcShow = fade.level(qpcSeconds(), can && (g_rcMode == 2 || g_rcReversing || adjusting || g_rcPlacing || g_rcSaveReq), g_rcFadeS);
+    static double unknownFrom = -1.0;  // since when the vehicle is not recognised
+    if (!musCabOk() || g_rcCabCur >= 0) unknownFrom = -1.0;
+    else if (unknownFrom < 0.0) unknownFrom = qpcSeconds();
+    bool here = rcS().on != 0;  // switched off in this vehicle: only placing the screen and saving a picture still show it
+    if (here && unknownFrom >= 0.0 && qpcSeconds() - unknownFrom < 3.0)  // it may turn out to be one of those: no flash of the picture
+        for (const RcCab &q : g_rcCabs) if (!q.s.on) here = false;
+    const bool asked = g_rcPlacing || g_rcSaveReq;
+    if (!can || (!here && !asked)) fade = rearcam::Fade();  // out of the vehicle or switched off: gone at once
+    g_rcShow = fade.level(qpcSeconds(), can && (asked || (here && (g_rcMode == 2 || g_rcReversing || adjusting))), g_rcFadeS);
     const bool want = can && g_rcShow > 0.0f;
     if (g_rcMode > 0 && g_rcCapFrom == ~0ull) g_rcCapFrom = g_frame;
     if (g_rcMode == 0) g_rcCapFrom = ~0ull;
@@ -4517,7 +4544,7 @@ static int g_panelVis = 99;        // rows that fit on the current tab (set when
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 4, 9, 26, 157, 160, 40, 62, 166, 167, 170, 106, -1},  // pitch offset, world scale, desktop mirror, loading screen, render scale, headset projection
-    {3, 14, 15, 16, 158, 159, 2, 163, 162, 80, 168, 169, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cab rotation lock, body sway, stay level, cockpit mouse lock, face cab forward on entering
+    {3, 14, 15, 16, 199, 158, 159, 2, 163, 162, 80, 168, 169, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cab rotation lock, body sway, stay level, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, 164, 165, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
@@ -4527,7 +4554,7 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {45, 49, 46, 50, 47, 51, 48, 52, 65, 66, 69, 108, 109, 138, 139, 140, 141, 142, -1},  // button bindings and their hold times: VR menu, recenter, first person, mouse block, motion output on/off, bucket dump, VR / flat switch; music buttons
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
-    {171, 196, 197, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
+    {171, 196, 197, 178, 198, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
@@ -4609,6 +4636,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 10: snprintf(name, ns, "%s  [5 = rebind]", tr("item.recenter_key", "Recenter key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyRecenter) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyRecenter).c_str()); break;
         case 11: snprintf(name, ns, "%s  [5]", tr("item.recenter_now", "Recenter now")); break;
         case 12: snprintf(name, ns, "%s  [5 = rebind]", tr("item.fp_key", "First person key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyFp) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyFp).c_str()); break;
+        case 199: snprintf(name, ns, "%s", tr("item.fp_smooth", "First person: smooth rough ground")); if (g_fpSmooth > 0.0f) snprintf(val, vs, "%.2f s", g_fpSmooth); else snprintf(val, vs, "%s", sOff); break;
         case 14: snprintf(name, ns, "%s", tr("item.fp_eye_height", "First person: eye height")); snprintf(val, vs, "%+.2f m", g_fpUp); break;
         case 158: snprintf(name, ns, "%s", tr("item.cab_seat_all", "Cockpit seat: all vehicles")); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
         case 165: snprintf(name, ns, "%s  [5]", tr("item.hide_crosshair", "Hide the game's crosshair with the marker")); snprintf(val, vs, "%s", g_aimHideCross ? sOn : sOff); break;
@@ -4792,6 +4820,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 191: snprintf(name, ns, "%s", tr("item.rear_cam_gamma", "Picture gamma")); snprintf(val, vs, "%.2f", rcS().gamma); break;
         case 192: snprintf(name, ns, "%s", tr("item.rear_cam_contrast", "Picture contrast")); snprintf(val, vs, "%.0f %%", rcS().contrast); break;
         case 193: snprintf(name, ns, "%s", tr("item.rear_cam_sat", "Picture colour")); snprintf(val, vs, "%.0f %%", rcS().sat); break;
+        case 198: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_in_veh", "Camera in this vehicle")); snprintf(val, vs, "%s", rcS().on ? sOn : sOff); break;
         case 194: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_flip", "Mirror the picture")); snprintf(val, vs, "%s", rcS().flip ? sOn : sOff); break;
         case 195: snprintf(name, ns, "%s", tr("item.rear_cam_reset", "Reset this vehicle's settings")); break;
         case 178: {
@@ -4904,6 +4933,7 @@ static void panelAdjust(int i, int d) {
         case 7: g_cursorMode = (g_cursorMode + 3 + d) % 3; break;
         case 8: g_cursorHide = clampf(g_cursorHide + 0.5f * d, 0.3f, 30.0f); break;
         case 9: g_mirror = (g_mirror + 3 + d) % 3; break;
+        case 199: { const float g = fine ? 100.0f : 20.0f; g_fpSmooth = clampf(std::round(g_fpSmooth * g + d) / g, 0.0f, 0.5f); break; }
         case 14: g_fpUp = clampf(g_fpUp + 0.05f * d, -2.0f, 3.0f); break;
         case 158: g_cabFwd = clampf(std::round((g_cabFwd + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f); break;
         case 159: {
@@ -5027,6 +5057,7 @@ static void panelAdjust(int i, int d) {
             break;
         }
         case 194: { RcSet &r = rcEdit(); r.flip = !r.flip; break; }
+        case 198: { RcSet &r = rcEdit(); r.on = !r.on; break; }
         case 182: case 183: case 184: case 185: case 186: case 187: rcMoveScreen(i, d, fine); break;
         case 188: { const float g = fine ? 100.0f : 20.0f; g_rcPlaceD = clampf(std::round(g_rcPlaceD * g + d) / g, 0.25f, 1.50f); break; }
         case 179: if (d < 0) rcUnplace(); break;
@@ -5096,6 +5127,7 @@ static void panelAction(int i) {
     else if (i == 176) g_rcSaveReq = true;
     else if (i == 179) rcPlaceStart();
     else if (i == 194) { RcSet &r = rcEdit(); r.flip = !r.flip; }
+    else if (i == 198) { RcSet &r = rcEdit(); r.on = !r.on; logf("reverse camera: %s in cab %d", r.on ? "used" : "not used", g_rcCabCur + 1); }
     else if (i == 195) rcReset();
     else if (i == 104) g_gameClock = !g_gameClock;
     else if (i == 64) { g_mouseBlock = !g_mouseBlock; g_cockpitMouseLock = g_mouseBlock; }
