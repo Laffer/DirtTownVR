@@ -23,6 +23,7 @@ struct MirrorHook {
     Release release = nullptr;
     bool (*fill)(const MirrorScene &, ExtraMirror &) = nullptr;
     void (*placed)(int) = nullptr;
+    void (*seen)(const MirrorScene &) = nullptr;
 };
 MirrorHook g_hook;
 
@@ -37,15 +38,18 @@ void selectMirrors(unsigned char *renderer, unsigned char *world, const float *v
     auto *&list = field<unsigned char *>(renderer, code.list);
     auto &count = field<std::size_t>(renderer, code.count);
     auto &capacity = field<std::size_t>(renderer, code.capacity);
+    MirrorScene scene;
+    scene.parts = field<unsigned char *>(world, code.parts);
+    scene.partCount = field<std::size_t>(world, code.partCount);
+    scene.camera = camera;
+    if (g_hook.seen != nullptr) {
+        g_hook.seen(scene);
+    }
     const bool drawn = field<float>(renderer, code.edge) >= kMinEdge && field<std::uint32_t>(renderer, code.owner) != 0;
     if (!drawn || count > kMaxMirrors) {  // mirrors switched off, no vehicle, or not what we know: hands off
         g_hook.placed(-1);
         return;
     }
-    MirrorScene scene;
-    scene.parts = field<unsigned char *>(world, code.parts);
-    scene.partCount = field<std::size_t>(world, code.partCount);
-    scene.camera = camera;
     scene.owner = field<std::uint32_t>(renderer, code.owner);
     scene.gameMirrors = count;
     scene.gameViewProj = count > 0 ? reinterpret_cast<const float *>(list + 0xD0) : nullptr;
@@ -71,7 +75,7 @@ void selectMirrors(unsigned char *renderer, unsigned char *world, const float *v
 
 }  // namespace
 
-bool hookMirrors(bool (*fill)(const MirrorScene &, ExtraMirror &), void (*placed)(int)) {
+bool hookMirrors(bool (*fill)(const MirrorScene &, ExtraMirror &), void (*placed)(int), void (*seen)(const MirrorScene &)) {
     auto *image = reinterpret_cast<unsigned char *>(GetModuleHandleW(nullptr));
     if (image == nullptr || g_hook.original != nullptr) {
         return g_hook.original != nullptr;
@@ -95,6 +99,7 @@ bool hookMirrors(bool (*fill)(const MirrorScene &, ExtraMirror &), void (*placed
     g_hook.release = reinterpret_cast<Release>(image + code->release);
     g_hook.fill = fill;
     g_hook.placed = placed;
+    g_hook.seen = seen;
     const MH_STATUS initialised = MH_Initialize();
     MH_STATUS status = initialised == MH_ERROR_ALREADY_INITIALIZED ? MH_OK : initialised;
     void *original = nullptr;

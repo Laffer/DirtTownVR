@@ -82,7 +82,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test10"
+#define VR_VERSION "v1.1.6-test11"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -511,12 +511,20 @@ static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
 // v1.1.6-test10: first person on the dirt bike / snowmobile (src/ride_view.h)
 static bool g_rideOn = true;            // ini ride_first_person
-static float g_rideUp = 1.30f, g_rideFwd = 0.0f, g_rideSmooth = 0.10f;  // ini ride_eye_up_m, ride_eye_forward_m, ride_smooth_s
+static float g_rideUp = 1.30f, g_rideFwd = 0.0f, g_rideSmooth = 0.0f;  // ini ride_eye_up_m, ride_eye_forward_m, ride_height_smooth_s
 static float g_rideK = 0.0f, g_rideAhead[3] = {0, 0, 0};
 static bool g_riding = false;           // the character rides something
 static float g_rideAxes[12] = {}, g_rideCandAxes[12] = {}, g_ride240[12] = {};  // the character's model matrix (3 columns of 4): now, this frame's best, the last draw's
 static float g_rideUpAx[3] = {0, 1, 0}; // the character's own up axis
 static float g_rideTilt = 0.0f, g_rideSpeed = 0.0f;
+static ride::UpAxis g_rideAxis;
+static ride::Anchor g_rideRows, g_rideParts;      // the bike's parts: from the rows drawn, from the game's own list
+static unsigned long long g_rideDrawnF = ~0ull;  // frame the rider was drawn in
+struct RidePart { int id; float row[12]; };       // the game's parts near the rider this frame (world coordinates)
+static std::vector<RidePart> g_ridePartsNow;
+static unsigned long long g_ridePartsF = ~0ull, g_ridePredF = ~0ull;
+static float g_ridePred[3] = {0, 0, 0}, g_rideOld[3] = {0, 0, 0};  // where the rider was expected: from the bike, from its speed
+static int g_rideSrc = 0;                         // 0 none, 1 rows, 2 parts
 static int g_rideDump = 0;              // skeletons to write for the next frame's draws
 static bool g_aimHideCross = true;  // v1.0.29: erase the game's own crosshair (HUD centre) while the aim marker is up; ini aim_hide_crosshair
 static bool g_hideTabSim = false, g_hideTabFfb = false;  // v1.0.31: set in the launcher: SimHub / FFB + FFB fx tabs left out of the VR menu; ini menu_hide_simhub / menu_hide_ffb
@@ -639,6 +647,7 @@ static int g_cfN = 0;
 static int g_labBuf = -1, g_labRow = -1;             // part buffer / row of the candidate labSample is given (-1 = not a part row)
 static unsigned long long g_cfHit = 0, g_cfMiss = 0; // frames with / without this frame's cab rows while the lock is on
 static bool cabNowSolve(float R[9], float g[3], int &nUsed);
+static bool rideSolve(const float *f, float at[3], float up[3]);
 static float g_cabNowR[9], g_cabNowG[3];             // v0.10.1: the cab of the frame being rendered (world <- part; part origin from the game camera)
 static unsigned long long g_cabNowF = ~0ull;        // frame it is for
 static int g_cabStillN = 0;                         // frames the vehicle has been standing still
@@ -1127,7 +1136,7 @@ static void saveRest() {
     iniPutI("ride_first_person", g_rideOn ? 1 : 0);
     iniPutF("ride_eye_up_m", g_rideUp);
     iniPutF("ride_eye_forward_m", g_rideFwd);
-    iniPutF("ride_smooth_s", g_rideSmooth);
+    iniPutF("ride_height_smooth_s", g_rideSmooth);
     iniPutF("fp_pitch_deg", g_fpPitch);
     iniPutF("fp_hide_radius_m", g_fpHideR);
     iniPutF("pitch_offset_deg", g_pitchOff);
@@ -1305,7 +1314,7 @@ static void loadSettings() {
     g_rideOn = iniF("ride_first_person", 1.0f) != 0.0f;
     g_rideUp = clampf(iniF("ride_eye_up_m", 1.30f), -1.0f, 3.0f);
     g_rideFwd = clampf(iniF("ride_eye_forward_m", 0.0f), -2.0f, 2.0f);
-    g_rideSmooth = clampf(iniF("ride_smooth_s", 0.10f), 0.0f, 0.5f);
+    g_rideSmooth = clampf(iniF("ride_height_smooth_s", 0.0f), 0.0f, 0.5f);
     g_fpPitch = clampf(iniF("fp_pitch_deg", 0.0f), -45.0f, 45.0f);
     g_diag = iniF("diagnostics", 1.0f) != 0.0f;
     g_fpHideR = clampf(iniF("fp_hide_radius_m", 0.5f), 0.1f, 3.0f);
@@ -2493,7 +2502,6 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
             g_onFootCnt = hi ? 0 : (g_onFootCnt < 1000 ? g_onFootCnt + 1 : g_onFootCnt);
             {   // riding or walking
                 static ride::Detector det;
-                static ride::UpAxis axis;
                 static float was[3] = {0, 0, 0}, mostTilt = 0.0f, mostSpeed = 0.0f;
                 static double wasT = 0.0;
                 static bool had = false;
@@ -2502,8 +2510,7 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
                 const float dt = (float)(now - wasT);
                 wasT = now;
                 const bool tr = g_fpHave && g_fpMiss == 0 && !g_inVeh;
-                float up[3];
-                if (tr && axis.update(g_rideAxes, up)) { memcpy(g_rideUpAx, up, sizeof up); g_rideTilt = ride::tiltDeg(up); }
+                if (tr) g_rideTilt = ride::tiltDeg(g_rideUpAx);
                 if (tr && had && dt > 0.0f && dt < 0.25f) {
                     const float dx = g_fpWorld[0] - was[0], dz = g_fpWorld[2] - was[2], v = std::sqrt(dx * dx + dz * dz) / dt;
                     if (v < 80.0f) g_rideSpeed += (v - g_rideSpeed) * (1.0f - std::exp(-dt / 0.15f));
@@ -2515,6 +2522,8 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
                 if (tr) { mostTilt = std::fmax(mostTilt, g_rideTilt); mostSpeed = std::fmax(mostSpeed, g_rideSpeed); }
                 if (r != g_riding) {
                     g_riding = r;
+                    g_rideRows.reset();
+                    g_rideParts.reset();
                     logf("riding: %s (tilt %.1f deg, %.1f m/s, camera %.1f m from the character, f[27]=%.2f, first person %s)", r ? "on a bike or snowmobile" : "no longer", g_rideTilt, g_rideSpeed, dist, f[27], g_rideOn ? "on" : "off");
                 }
                 if (tr && g_frame - logF > (g_riding ? 450u : 1800u)) {
@@ -2603,22 +2612,28 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
             static unsigned long long walkF = ~0ull, walkLog = 0;
             static long long walkPdt = 0;
             static double walkT = 0.0;
-            static float rideK = 0.0f, eyeUp[3] = {0, 1, 0}, walkP[3] = {0, 0, 0}, wasIn = 0.0f, wasOut = 0.0f, vIn = 0.0f, vOut = 0.0f, mostIn = 0.0f, mostOut = 0.0f, mostOff = 0.0f;
+            static float rideT = 0.0f, rideK = 0.0f, bikeP[3] = {0, 0, 0}, eyeUp[3] = {0, 1, 0}, walkP[3] = {0, 0, 0}, wasIn = 0.0f, wasOut = 0.0f, vIn = 0.0f, vOut = 0.0f, mostIn = 0.0f, mostOut = 0.0f, mostOff = 0.0f;
             if (walkF != g_frame) {  // once per frame, the same for both eyes
                 walkF = g_frame;
                 const long long pdt = g_xrFrameValid ? vrxr::displayTimeNs() : 0;  // when the headset shows it: steady, unlike the time now
                 const double now = qpcSeconds(), dt = pdt > 0 && walkPdt > 0 ? (double)(pdt - walkPdt) * 1e-9 : now - walkT;
                 walkPdt = pdt; walkT = now;
-                const bool on = walk.update(g_fpWorld, g_riding ? g_rideSmooth : g_fpSmooth, dt, walkP);
+                const bool on = walk.update(g_fpWorld, g_riding ? std::fmax(g_rideSmooth, 0.10f) : g_fpSmooth, dt, walkP);
                 {   // on and off the bike in about half a second; at once when first person starts with it
-                    const float t = g_riding ? 1.0f : 0.0f, h = clampf((float)dt, 0.0f, 0.1f);
-                    rideK = on ? rideK + (t - rideK) * (1.0f - std::exp(-h / 0.15f)) : t;
-                    const float s = on ? 1.0f - std::exp(-h / 0.10f) : 1.0f;
-                    for (int j = 0; j < 3; j++) eyeUp[j] += (g_rideUpAx[j] - eyeUp[j]) * s;
-                    g_rideK = rideK;
+                    const float h = clampf((float)dt, 0.0f, 0.1f);
+                    rideT = on ? clampf(rideT + (g_riding ? h : -h) / 0.6f, 0.0f, 1.0f) : (g_riding ? 1.0f : 0.0f);
+                    g_rideK = rideK = rideT * rideT * (3.0f - 2.0f * rideT);  // starts and ends gently
                 }
                 const float ahead = on ? rideK * clampf((float)dt, 0.0f, 0.05f) : 0.0f;  // the place is last frame's: 20 cm at 20 m/s
                 for (int j = 0; j < 3; j++) g_rideAhead[j] = walk.speed(j) * ahead;
+                if (g_riding || rideK > 0.0f) {
+                    float up[3];
+                    for (int j = 0; j < 3; j++) { up[j] = g_rideUpAx[j]; g_rideOld[j] = bikeP[j] = walkP[j] + g_rideAhead[j]; }
+                    if (rideSolve(f, bikeP, up)) { memcpy(g_ridePred, bikeP, sizeof bikeP); g_ridePredF = g_frame; }
+                    if (g_rideSmooth > 0.0f) bikeP[1] = walkP[1] + g_rideAhead[1];
+                    const float s = on && rideK > 0.02f ? 1.0f - std::exp(-clampf((float)dt, 0.0f, 0.1f) / 0.04f) : 1.0f;
+                    for (int j = 0; j < 3; j++) eyeUp[j] += (up[j] - eyeUp[j]) * s;
+                }
                 const float nIn = g_fpWorld[1] - wasIn, nOut = walkP[1] - wasOut;
                 if (on) {
                     mostIn = std::fmax(mostIn, std::fabs(nIn - vIn)); mostOut = std::fmax(mostOut, std::fabs(nOut - vOut));
@@ -2634,7 +2649,8 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
             for (int j = 0; j < 3; j++) {
                 const float foot = g_fpFw[j] * g_fpFwd + (j == 1 ? g_fpUp : 0.0f);
                 const float bike = (j == 1 ? 0.0f : g_fpFw[j] / fl * g_rideFwd) + eyeUp[j] * g_rideUp;
-                fpP[j] = walkP[j] + g_rideAhead[j] - f[64 + j] + foot + (bike - foot) * rideK;
+                const float a = walkP[j] + foot, b = bikeP[j] + bike;
+                fpP[j] = (rideK > 0.0f ? a + (b - a) * rideK : a) - f[64 + j];
             }
             g_fpValid = true;
         }
@@ -4395,16 +4411,101 @@ static void fpOnSkinned(SDL_GPUCommandBuffer *cmd) {
         g_fpCandScore = score; g_fpCandOk = true; g_fpCandAlong = along; g_fpCandLat = lat;
         for (int j = 0; j < 3; j++) g_fpCand[j] = r[j] + g_fpCam[j];  // world coordinates
         memcpy(g_rideCandAxes, g_ride240, sizeof g_rideCandAxes);
+        g_rideDrawnF = g_frame;
     }
     g_fpCandN++;
     if (hide && g_fpAct) g_fpSkip = true;
 }
 
 // Once per frame: adopt last frame's best skinned candidate as the character position.
+static const float *rideRow(int id) {  // a part row of this frame (or of the frame just finished)
+    const int b = id >> 16, r = id & 0xFFFF;
+    return b < g_pbN && (size_t)(r + 1) * 24 <= g_pb[b].rows.size() ? &g_pb[b].rows[(size_t)r * 24] : nullptr;
+}
+// The rider was drawn in the frame just finished: compares his place with where he was expected, and learns the bike's parts.
+static void rideLearn() {
+    static double eNew = 0.0, eOld = 0.0, eStep = 0.0;
+    static float was[3] = {0, 0, 0}, wasStep = 0.0f, worst = 0.0f;
+    static int nNew = 0, nAll = 0, nStep = 0;
+    static unsigned long long wasF = ~0ull, logF = 0;
+    const unsigned long long fr = g_rideDrawnF;
+    const float *w = g_fpWorld;
+    auto dist2 = [w](const float *p) { return (p[0] - w[0]) * (p[0] - w[0]) + (p[1] - w[1]) * (p[1] - w[1]) + (p[2] - w[2]) * (p[2] - w[2]); };
+    if (wasF + 1 == fr) {
+        nAll++;
+        eOld += dist2(g_rideOld);
+        if (g_ridePredF == fr) { const float d = dist2(g_ridePred); eNew += d; nNew++; worst = std::fmax(worst, std::sqrt(d)); }
+        const float st = std::sqrt(dist2(was));
+        if (wasStep > 0.0f) { eStep += (st - wasStep) * (st - wasStep); nStep++; }
+        wasStep = st;
+    } else wasStep = 0.0f;
+    wasF = fr;
+    memcpy(was, w, sizeof was);
+    int nRow = 0;
+    const float rel[3] = {w[0] - g_fpCam[0], w[1] - g_fpCam[1], w[2] - g_fpCam[2]};
+    for (int b = 0; b < g_pbN; b++) {
+        const PartBuf &pb = g_pb[b];
+        if (pb.frame != fr) continue;
+        for (size_t i = 0; (i + 1) * 24 <= pb.rows.size() && i < 65536; i++) {
+            const float *r = &pb.rows[i * 24];
+            const float x = r[3] - rel[0], y = r[7] - rel[1], z = r[11] - rel[2];
+            if (x * x + y * y + z * z > 2.5f * 2.5f) continue;
+            nRow++;
+            g_rideRows.learn(b << 16 | (int)i, r, rel, g_rideUpAx, fr);
+        }
+    }
+    if (g_ridePartsF == fr) for (const RidePart &p : g_ridePartsNow) g_rideParts.learn(p.id, p.row, w, g_rideUpAx, fr);
+    if (fr - logF > 450) {
+        if (nAll > 30)
+            logf("riding: view held on the bike in %d of %d frames (%s); place off by %.2f cm rms, %.1f at most (from the speed alone: %.2f cm); the bike's own steps vary by %.2f cm; near: %d rows (steadiest %.1f mm per frame), %d parts%s (%.1f mm)",
+                 nNew, nAll, g_rideSrc == 1 ? "rows" : g_rideSrc == 2 ? "parts" : "no part found", nNew ? std::sqrt(eNew / nNew) * 100.0 : 0.0, worst * 100.0f, std::sqrt(eOld / nAll) * 100.0,
+                 nStep ? std::sqrt(eStep / nStep) * 100.0 : 0.0, nRow, g_rideRows.bestRate() * 1000.0f, (int)g_ridePartsNow.size(), g_ridePartsF == fr ? "" : " (list not seen this frame)", g_rideParts.bestRate() * 1000.0f);
+        logF = fr; eNew = eOld = eStep = 0.0; nNew = nAll = nStep = 0; worst = 0.0f;
+    }
+}
+// Where the rider will be drawn in this frame (world), from the bike. at: in = about where; both kept when the bike is not found.
+static bool rideSolve(const float *f, float at[3], float up[3]) {
+    float p[3], u[3];
+    const float guess[3] = {at[0] - f[64], at[1] - f[65], at[2] - f[66]};
+    int n = g_rideRows.solve([](int id) { return (id >> 16) < g_pbN && g_pb[id >> 16].frame == g_frame ? rideRow(id) : nullptr; }, guess, g_frame, p, u);
+    g_rideSrc = n ? 1 : 0;
+    if (n) for (int j = 0; j < 3; j++) p[j] += f[64 + j];
+    else if (g_ridePartsF == g_frame) {
+        n = g_rideParts.solve([](int id) -> const float * { for (const RidePart &q : g_ridePartsNow) if (q.id == id) return q.row; return nullptr; }, at, g_frame, p, u);
+        if (n) g_rideSrc = 2;
+    }
+    if (!n) return false;
+    memcpy(at, p, sizeof p);
+    memcpy(up, u, sizeof u);
+    return true;
+}
+// Game thread, before the frame is drawn: the game's parts around the rider.
+static void rideParts(const gamedata::MirrorScene &sc) {
+    if (!g_riding || !sc.parts) return;
+    g_ridePartsF = g_frame;
+    g_ridePartsNow.clear();
+    for (size_t i = 0; i < sc.partCount && i < 200000 && g_ridePartsNow.size() < 96; i++) {
+        const unsigned char *q = sc.parts + i * gamedata::kPartBytes;
+        double p[3];
+        memcpy(p, q + gamedata::kPartPosition, sizeof p);
+        const double x = p[0] - g_fpWorld[0], y = p[1] - g_fpWorld[1], z = p[2] - g_fpWorld[2];
+        if (!(x * x + y * y + z * z < 9.0)) continue;
+        float ax[12];
+        memcpy(ax, q, sizeof ax);
+        RidePart r;
+        r.id = (int)i;
+        for (int c = 0; c < 3; c++) for (int k = 0; k < 3; k++) r.row[k * 4 + c] = ax[c * 4 + k];
+        for (int k = 0; k < 3; k++) r.row[k * 4 + 3] = (float)p[k];
+        g_ridePartsNow.push_back(r);
+    }
+}
 static void fpCommit() {
     if (g_fpCandOk) {
         for (int j = 0; j < 3; j++) g_fpWorld[j] = g_fpCand[j];
         memcpy(g_rideAxes, g_rideCandAxes, sizeof g_rideAxes);
+        float up[3];
+        if (g_rideAxis.update(g_rideAxes, up)) memcpy(g_rideUpAx, up, sizeof up);
+        if (g_riding) rideLearn();
         g_fpHave = true;
         g_fpSeen = true;
         g_fpLost = 0;
@@ -11225,7 +11326,7 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
          (ver / 1000) % 1000, ver % 1000, hooked);
     gamedata::setLogger(xrLogSink);
     if (g_seatStill && !g_flatOnly) gamedata::holdSeatsStill();  // before the game loads its vehicles
-    if (!g_flatOnly) gamedata::hookMirrors(&rcFillMirror, &rcPlaced);
+    if (!g_flatOnly) gamedata::hookMirrors(&rcFillMirror, &rcPlaced, &rideParts);
     return 0;
 }
 

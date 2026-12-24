@@ -50,6 +50,7 @@ constexpr std::size_t kMirrorBytes = 0x170;
 
 // Hooks the function. fill: game thread, once per rendered frame; returns true to add the view. placed: the entry's index in
 // the list, or -1 when none was added. Logs what it found (setLogger); false = not hooked, nothing changes.
-bool hookMirrors(bool (*fill)(const MirrorScene &, ExtraMirror &), void (*placed)(int slot));
+// seen: called first, with or without a vehicle or mirrors (owner, mirrors and view-projection not set).
+bool hookMirrors(bool (*fill)(const MirrorScene &, ExtraMirror &), void (*placed)(int slot), void (*seen)(const MirrorScene &) = nullptr);
 
 }  // namespace gamedata

@@ -42,6 +42,50 @@ TEST(ride_up_axis_kept_when_leaning) {
     CHECK(!w.update(lean, up));  // not seen standing yet
 }
 
+TEST(ride_view_held_on_the_bike) {
+    // a bike at uneven steps, leaning and turning; a wheel spinning; the ground standing still
+    ride::Anchor an;
+    float rows[4][12], rider[3], up[3];
+    auto place = [&](int n) {
+        const float x = 0.25f * n + 0.02f * std::sin(n * 2.3f), y = 30.0f + 0.01f * std::sin(n * 1.7f), z = 3.0f * std::sin(n * 0.01f);
+        const float yaw = 0.01f * n, roll = 0.7f * std::sin(n * 0.03f), cy = std::cos(yaw), sy = std::sin(yaw), cr = std::cos(roll), sr = std::sin(roll);
+        const float A[3][3] = {{cy * cr, sr, -sy * cr}, {-cy * sr, cr, sy * sr}, {sy, 0, cy}};  // right, up, back
+        auto put = [&](float *r, const float off[3], float spin, float scale) {
+            const float c = std::cos(spin), s = std::sin(spin);
+            for (int k = 0; k < 3; k++) {
+                r[k * 4] = scale * A[0][k];
+                r[k * 4 + 1] = c * A[1][k] + s * A[2][k];
+                r[k * 4 + 2] = -s * A[1][k] + c * A[2][k];
+                r[k * 4 + 3] = (k == 0 ? x : k == 1 ? y : z) + A[0][k] * off[0] + A[1][k] * off[1] + A[2][k] * off[2];
+            }
+        };
+        const float frame[3] = {0, 0.3f, 0}, tank[3] = {0, 0.6f, -0.3f}, wheel[3] = {0, 0, 0.7f}, seat[3] = {0, 0.5f, 0.2f};
+        put(rows[0], frame, 0.0f, 1.0f); put(rows[1], tank, 0.4f, 0.5f); put(rows[2], wheel, 0.8f * n, 1.0f);
+        const float g[12] = {1, 0, 0, 0.25f * n, 0, 1, 0, 30, 0, 0, 1, z};
+        for (int k = 0; k < 12; k++) rows[3][k] = g[k];
+        rows[3][3] = 10.0f;
+        for (int k = 0; k < 3; k++) { rider[k] = (k == 0 ? x : k == 1 ? y : z) + A[0][k] * seat[0] + A[1][k] * seat[1] + A[2][k] * seat[2]; up[k] = A[1][k]; }
+    };
+    auto rowOf = [&](int id) -> const float * { return id < 4 ? rows[id] : nullptr; };
+    float p[3], u[3], guess[3];
+    int held = 0;
+    for (int n = 0; n < 400; n++) {
+        for (int k = 0; k < 3; k++) guess[k] = rider[k];  // last frame's place
+        place(n);
+        if (n == 0) for (int k = 0; k < 3; k++) guess[k] = rider[k];
+        const int used = an.solve(rowOf, guess, n, p, u);
+        if (n > 12) {
+            CHECK(used == 2);
+            for (int k = 0; k < 3; k++) CHECK(std::fabs(p[k] - rider[k]) < 0.001f && std::fabs(u[k] - up[k]) < 0.001f);
+            held++;
+        }
+        for (int i = 0; i < 4; i++) an.learn(i, rows[i], rider, up, n);
+    }
+    CHECK(held > 380);
+    for (int k = 0; k < 3; k++) guess[k] = rider[k] + 5.0f;
+    CHECK(an.solve(rowOf, guess, 400, p, u) == 0);  // nowhere near: not the bike
+}
+
 TEST(ride_view_level) {
     for (float yaw : {0.0f, 1.0f, -2.5f})
         for (float pitch : {0.0f, 0.4f, -0.7f}) {

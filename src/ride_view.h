@@ -86,4 +86,117 @@ inline bool level(float (&V)[3][3], float k) {
     return true;
 }
 
+// Where the rider is in the frame being drawn. The rider itself is drawn after the view is needed, but the bike's parts are known
+// before it: this learns which parts the rider sits on (his place in the part's own frame stays put) and gives his place from them.
+// Rows: 3 x 4, columns = the part's axes (any scale), place in the last column. All places relative to any common origin.
+class Anchor {
+public:
+    static constexpr int kMax = 96;
+    static constexpr float kSteady = 0.012f;  // m per frame the rider may move in the part's frame (smoothed)
+    void reset() { n_ = 0; }
+    // One part near the rider, for the frame the rider was just drawn in.
+    void learn(int id, const float *row, const float rider[3], const float up[3], unsigned long long frame) {
+        float a[3][3], len;
+        if (!axes(row, a, len)) return;
+        const float d[3] = {rider[0] - row[3], rider[1] - row[7], rider[2] - row[11]};
+        if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 2.5f * 2.5f) return;
+        float p[3], u[3];
+        for (int c = 0; c < 3; c++) {
+            p[c] = a[c][0] * d[0] + a[c][1] * d[1] + a[c][2] * d[2];
+            u[c] = a[c][0] * up[0] + a[c][1] * up[1] + a[c][2] * up[2];
+        }
+        Part *e = nullptr, *oldest = nullptr;
+        for (int i = 0; i < n_; i++) {
+            if (part_[i].id == id) { e = &part_[i]; break; }
+            if (!oldest || part_[i].frame < oldest->frame) oldest = &part_[i];
+        }
+        if (!e) {
+            if (n_ < kMax) e = &part_[n_++];
+            else if (oldest && oldest->frame + 30 < frame) e = oldest;
+            else return;
+            *e = Part{};
+            e->id = id;
+        }
+        if (e->seen > 0 && std::fabs(len - e->len) > 0.01f * e->len) e->seen = 0;  // another part has this place in the list now
+        if (e->seen > 0) {
+            const float x = p[0] - e->p[0], y = p[1] - e->p[1], z = p[2] - e->p[2];
+            const float m = std::fmin(0.1f, std::sqrt(x * x + y * y + z * z));
+            e->rate = e->seen == 1 ? m : 0.85f * e->rate + 0.15f * m;
+        }
+        const float k = e->seen < 8 ? 1.0f / (float)(e->seen + 1) : 0.12f;  // the rider moves a little on the seat: follow slowly
+        for (int c = 0; c < 3; c++) {
+            e->p[c] += (p[c] - e->p[c]) * k;
+            e->u[c] += (u[c] - e->u[c]) * k;
+        }
+        e->len = len;
+        e->frame = frame;
+        if (e->seen < 1000) e->seen++;
+    }
+    // rowOf(id): that part's row in this frame, or nullptr. guess: about where the rider should be. Returns the number of parts used.
+    template <typename RowOf>
+    int solve(RowOf rowOf, const float guess[3], unsigned long long frame, float rider[3], float up[3]) const {
+        float q[kMax][3], v[kMax][3], w[kMax];
+        int n = 0;
+        for (int i = 0; i < n_; i++) {
+            const Part &e = part_[i];
+            if (e.seen < 8 || e.rate > kSteady || e.frame + 3 < frame) continue;
+            const float *row = rowOf(e.id);
+            float a[3][3], len;
+            if (!row || !axes(row, a, len) || std::fabs(len - e.len) > 0.01f * e.len) continue;
+            const float at[3] = {row[3], row[7], row[11]};
+            float far2 = 0.0f;
+            for (int k = 0; k < 3; k++) {
+                q[n][k] = at[k] + a[0][k] * e.p[0] + a[1][k] * e.p[1] + a[2][k] * e.p[2];
+                v[n][k] = a[0][k] * e.u[0] + a[1][k] * e.u[1] + a[2][k] * e.u[2];
+                far2 += (q[n][k] - guess[k]) * (q[n][k] - guess[k]);
+            }
+            if (far2 > 1.0f) continue;
+            w[n++] = e.rate;
+        }
+        if (n == 0) return 0;
+        float mid[3], t[kMax];
+        for (int k = 0; k < 3; k++) {
+            for (int i = 0; i < n; i++) t[i] = q[i][k];
+            std::nth_element(t, t + n / 2, t + n);
+            mid[k] = t[n / 2];
+        }
+        float sum = 0.0f;
+        int used = 0;
+        for (int k = 0; k < 3; k++) rider[k] = up[k] = 0.0f;
+        for (int i = 0; i < n; i++) {
+            const float x = q[i][0] - mid[0], y = q[i][1] - mid[1], z = q[i][2] - mid[2];
+            if (x * x + y * y + z * z > 0.05f * 0.05f) continue;
+            const float g = 1.0f / (w[i] * w[i] + 1e-6f);  // the steadiest ones count most
+            for (int k = 0; k < 3; k++) { rider[k] += g * q[i][k]; up[k] += g * v[i][k]; }
+            sum += g;
+            used++;
+        }
+        if (used == 0) return 0;
+        const float l = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+        if (!(l > 1e-6f)) return 0;
+        for (int k = 0; k < 3; k++) { rider[k] /= sum; up[k] /= l; }
+        return used;
+    }
+    int known() const { return n_; }
+    float bestRate() const {
+        float b = 1.0f;
+        for (int i = 0; i < n_; i++) if (part_[i].seen >= 8) b = std::fmin(b, part_[i].rate);
+        return b;
+    }
+
+private:
+    struct Part { int id = -1, seen = 0; float len = 0.0f, rate = 1.0f, p[3] = {0, 0, 0}, u[3] = {0, 0, 0}; unsigned long long frame = 0; };
+    static bool axes(const float *row, float (&a)[3][3], float &len) {
+        for (int c = 0; c < 3; c++) {
+            const float x = row[c], y = row[4 + c], z = row[8 + c], l = std::sqrt(x * x + y * y + z * z);
+            if (!(l > 1e-4f && l < 1e4f)) return false;
+            a[c][0] = x / l; a[c][1] = y / l; a[c][2] = z / l;
+            if (c == 0) len = l;
+        }
+        return true;
+    }
+    Part part_[kMax];
+    int n_ = 0;
+};
+
 }  // namespace ride
