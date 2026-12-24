@@ -82,7 +82,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test13"
+#define VR_VERSION "v1.1.6-test14"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -811,6 +811,7 @@ static int g_rcCabCur = -1;          // the saved cab you sit in (-1 = none: g_r
 static bool g_rcCabNeed = true;      // recognise the cab again
 static ULONGLONG g_rcPlaceUntil = 0;  // placing: the screen follows your view until then
 static bool g_rcPlacing = false;
+static std::vector<rearcam::CabAnchor> g_rcAnchors;  // ini rear_cam_anchor_N: the part each vehicle's camera place is kept against
 static std::vector<rearcam::RearFrame> g_rcFrames;  // ini rear_frame_N: the rear frame part of each articulated vehicle
 static RcSet &rcS() { return g_rcCabCur >= 0 && g_rcCabCur < (int)g_rcCabs.size() ? g_rcCabs[g_rcCabCur].s : g_rcDef; }
 static float clampf(float v, float lo, float hi);
@@ -1112,6 +1113,14 @@ static void saveRest() {
         for (size_t j = 0; j < q.spot.pts.size(); j++) { snprintf(b, sizeof b, "%s%.3f", j % 3 ? "," : ";", q.spot.pts[j]); v += b; }
         iniPut(k, v.c_str());
     }
+    for (int i = 0; i < 16; i++) {  // the cab part each vehicle's camera place is kept against
+        char k[32], b[128];
+        snprintf(k, sizeof k, "rear_cam_anchor_%d", i + 1);
+        if (i >= (int)g_rcAnchors.size()) { iniPut(k, nullptr); continue; }
+        const rearcam::CabAnchor &a = g_rcAnchors[i];
+        snprintf(b, sizeof b, "%d,%d,%d,%.4f,%.4f,%.4f", a.model, a.count, a.index, a.ref[0], a.ref[1], a.ref[2]);
+        iniPut(k, b);
+    }
     for (int i = 0; i < 16; i++) {  // the articulated vehicles' rear frames, found by the mod
         char k[32], b[160];
         snprintf(k, sizeof k, "rear_frame_%d", i + 1);
@@ -1372,6 +1381,19 @@ static void loadSettings() {
         if (oldFlip) g_rcDef.flip = 1;
         rcClamp(g_rcDef);
         g_rcPlaceD = clampf(iniF("rear_cam_place_cm", 60.0f), 25.0f, 150.0f) / 100.0f;
+        g_rcAnchors.clear();
+        for (int i = 0; i < 16; i++) {
+            char ak[32], ab[128];
+            snprintf(ak, sizeof ak, "rear_cam_anchor_%d", i + 1);
+            rearcam::CabAnchor a;
+            GetPrivateProfileStringA("vr", ak, "", ab, sizeof ab, iniPath().c_str());
+            if (sscanf(ab, "%d,%d,%d,%f,%f,%f", &a.model, &a.count, &a.index, &a.ref[0], &a.ref[1], &a.ref[2]) == 6 && a.index >= 0) g_rcAnchors.push_back(a);
+        }
+        {   // the hooklift truck, as it stands when freshly spawned
+            bool have = false;
+            for (const auto &a : g_rcAnchors) have = have || (a.model == 7 && a.count == 78);
+            if (!have) { rearcam::CabAnchor a; a.model = 7; a.count = 78; a.index = 36; a.ref[0] = 0.04f; a.ref[1] = 0.39f; a.ref[2] = -0.57f; g_rcAnchors.push_back(a); }
+        }
         g_rcFrames.clear();
         for (int i = 0; i < 16; i++) {
             char k[32], b[160];
@@ -3536,6 +3558,7 @@ static int g_rcDepthSeen = 0;          // mirror passes begun this frame
 static float g_rcInjVp[16];            // the view-projection the game got for it
 static int g_rcFrameCur = -1;          // the player's vehicle's, with its pose now; -1: g_rcRear's estimate serves
 static float g_rcFrameO[3], g_rcFrameF[3][3];
+static float g_rcShift[3] = {0, 0, 0};  // from the camera's kept place to the cab part followed now
 static rearcam::RearBody g_rcRear;     // the vehicle's rear section (articulated vehicles)
 static std::vector<rearcam::RearPart> g_rcParts;
 static bool g_rcReversing = false;
@@ -3640,7 +3663,10 @@ static bool rcMake(float fov, rearcam::Cam &out, float G[3], float bk[3]) {
         memcpy(right, g_rcFrameF[0], sizeof right);
         memcpy(upA, g_rcFrameF[1], sizeof upA);
         memcpy(back, g_rcFrameF[2], sizeof back);
-    } else g_rcRear.apply(p, right, back);
+    } else {
+        for (int i = 0; i < 3; i++) p[i] += g_rcShift[i];
+        g_rcRear.apply(p, right, back);
+    }
     rearcam::turn(right, back, r.yaw);
     float rt[3], up[3], pos[3];
     for (int i = 0; i < 3; i++) {
@@ -3674,10 +3700,10 @@ static void rcRearSection(const gamedata::MirrorScene &sc) {
     static unsigned owner = 0;
     static Uint64 lastF = 0;
     static int nLog = 0, nDump = 0;
-    static bool wasBent = false, dumped = false, said = false;
+    static bool wasBent = false, dumped = false, said = false, said2 = false;
     static rearcam::RearFrameFinder finder;
     g_rcFrameCur = -1;
-    if (sc.owner != owner || g_frame - lastF > 90) { g_rcRear.reset(); finder.reset(); owner = sc.owner; dumped = false; wasBent = false; said = false; }
+    if (sc.owner != owner || g_frame - lastF > 90) { g_rcRear.reset(); finder.reset(); owner = sc.owner; dumped = false; wasBent = false; said = said2 = false; g_rcShift[0] = g_rcShift[1] = g_rcShift[2] = 0.0f; }
     lastF = g_frame;
     if (!sc.owner || !g_lockInit || !musCabOk() || vehEffective() == 4) { g_rcRear.reset(); return; }  // an excavator turns on its tracks
     float R[9], G[3], Rv[9];
@@ -3717,12 +3743,25 @@ static void rcRearSection(const gamedata::MirrorScene &sc) {
     const bool known = g_rcRear.update(g_rcParts);
     if (!raw.empty()) {
         const int model = raw[0].model;
+        int an = -1;
+        for (size_t i = 0; i < g_rcAnchors.size(); i++) if (g_rcAnchors[i].model == model && g_rcAnchors[i].count == (int)g_rcParts.size()) an = (int)i;
+        if (an < 0 && g_rcAnchors.size() < 16) {
+            an = (int)g_rcAnchors.size();
+            g_rcAnchors.push_back(rearcam::CabAnchor::learn(model, g_rcParts));
+            saveSettings();
+        }
+        const bool placed = an >= 0 && g_rcAnchors[an].shift(g_rcParts, g_rcShift);
+        if (!said2) {
+            said2 = true;
+            logf("reverse camera: vehicle model %d, the cab part followed now is %.2f right, %.2f up, %.2f back of where the camera's place was set%s", model, -g_rcShift[0], -g_rcShift[1], -g_rcShift[2], placed ? "" : " (NOT known)");
+        }
         int at = -1;
         for (size_t i = 0; i < g_rcFrames.size(); i++) if (g_rcFrames[i].model == model && g_rcFrames[i].count == (int)g_rcParts.size()) at = (int)i;
         if (at < 0 && known && g_rcFrames.size() < 16) {
             rearcam::RearFrame f;
             f.model = model;
             if (finder.update(g_rcParts, g_rcRear.angle, f)) {
+                for (int k = 0; k < 3; k++) f.ref[k] -= g_rcShift[k];
                 at = (int)g_rcFrames.size();
                 g_rcFrames.push_back(f);
                 saveSettings();
@@ -3763,8 +3802,13 @@ static bool rcFillMirror(const gamedata::MirrorScene &sc, gamedata::ExtraMirror 
     float G[3], bk[3];
     if (!rcMake(std::fmin(rcS().fov + 8.0f, 156.0f), c, G, bk)) return false;
     static double sign = 0.0;  // which way round the game's own mirror cameras are (its pipelines cull by winding)
-    if (sc.gameViewProj) sign = rearcam::det(sc.gameViewProj);
-    if (sign != 0.0 && rearcam::det(c.vp) * sign < 0.0) for (int k = 0; k < 4; k++) c.vp[k * 4] = -c.vp[k * 4];
+    if (sc.gameViewProj) {
+        sign = rearcam::facing(sc.gameViewProj);
+        static int was = -1, nSign = 0;
+        const int now = (sign < 0.0 ? 1 : 0) | (rearcam::det(sc.gameViewProj) < 0.0 ? 2 : 0) | (rearcam::facing(c.vp) < 0.0 ? 4 : 0) | (rearcam::det(c.vp) < 0.0 ? 8 : 0);
+        if (now != was && nSign < 40) { nSign++; was = now; logf("reverse camera: the game's mirror faces %c (whole matrix %c), ours %c (%c)", now & 1 ? '-' : '+', now & 2 ? '-' : '+', now & 4 ? '-' : '+', now & 8 ? '-' : '+'); }
+    }
+    if (sign != 0.0 && rearcam::facing(c.vp) * sign < 0.0) for (int k = 0; k < 4; k++) c.vp[k * 4] = -c.vp[k * 4];
     memcpy(m.view, c.view, sizeof m.view);
     memcpy(m.viewProj, c.vp, sizeof m.viewProj);
     rearcam::projectionOf(c.vp, c.view, m.proj);
@@ -3807,7 +3851,7 @@ static void rcPush(SDL_GPUCommandBuffer *cmd, const RecPass &rp, const RecOp &o)
     if (isCamLen(n)) {
         memcpy(buf, src, n);
         if (isCameraBlock(buf) && rcBuild(buf)) {
-            g_rcUse = rearcam::det(g_rcCam.vp) * rearcam::det(buf) < 0.0 ? &g_rcCamF : &g_rcCam;  // triangles face the way the game's pipelines cull
+            g_rcUse = rearcam::facing(g_rcCam.vp) * rearcam::facing(buf) < 0.0 ? &g_rcCamF : &g_rcCam;  // triangles face the way the game's pipelines cull
             memcpy(g_rcCurM, buf, sizeof g_rcCurM);
             g_rcHaveCur = true;
             float vi[16];  // where the game's mirror camera is (camera relative), to move the absolute position along
@@ -3960,7 +4004,7 @@ static Uint32 rcWaterPrepare(SDL_GPUCommandBuffer *cmd, const RecPass &rp, const
         blk.clear();
     }
     if (blk.empty() || !rcBuild(blk.data())) return 0;
-    const rearcam::Cam &c = rearcam::det(g_rcCam.vp) * rearcam::det(blk.data()) < 0.0 ? g_rcCamF : g_rcCam;  // as rcPush
+    const rearcam::Cam &c = rearcam::facing(g_rcCam.vp) * rearcam::facing(blk.data()) < 0.0 ? g_rcCamF : g_rcCam;  // as rcPush
     static std::vector<unsigned> cells;
     rearcam::waterCells(blk.data(), c.view, c.pos, 70.0f, cells);
     if (cells.empty() || !rearcam::rebase(blk.data(), c.vp, c.view, c.pos)) return 0;
@@ -8808,7 +8852,13 @@ static void xrFrameEnd(int renderedEye) {
         }
         {   // v1.1.6-test1: the reverse camera picture, at its spot in the cab, or above the view centre (where a rear-view mirror would be)
             rcFrame();
+            {   // test build: a picture of each stay in a vehicle, under a second after the camera comes on
+                static int onFor = 0, nAuto = 0;
+                onFor = g_rcWant && !g_rcPix.empty() ? onFor + 1 : 0;
+                if (onFor == 60 && nAuto < 12) { nAuto++; g_rcSaveReq = true; }
+            }
             static int saveWait = 0;  // the picture shows two frames after the camera is switched on for the save
+            const bool saving = g_rcSaveReq;
             if (!g_rcSaveReq) saveWait = 0;
             else if (!g_rcPix.empty() || ++saveWait > 90 || !g_rcMode) { g_rcSaveReq = false; rcSave(); }
             if (g_rcWant && !g_rcPix.empty() && g_rcPixW && g_rcPixH) {
@@ -8818,6 +8868,12 @@ static void xrFrameEnd(int renderedEye) {
                 if (!rcScreenPose(ov.cam.p, ov.cam.q)) {
                     for (int k = 0; k < 4; k++) ov.cam.q[k] = g_qref[k];
                     placeInHeadFrame(0.0f, 0.22f, -0.85f, ov.cam.p);
+                }
+                if (saving) {
+                    float M[9];
+                    quatToMat(ov.cam.q, M);
+                    logf("reverse camera: screen at %.2f %.2f %.2f, its right %.2f %.2f %.2f, up %.2f %.2f %.2f, front %.2f %.2f %.2f (y is up), flip %d; camera up %.2f %.2f %.2f, looks %.2f %.2f %.2f, %s", ov.cam.p[0], ov.cam.p[1], ov.cam.p[2],
+                         M[0], M[3], M[6], M[1], M[4], M[7], M[2], M[5], M[8], rcS().flip, g_rcCam.view[1], g_rcCam.view[5], g_rcCam.view[9], -g_rcCam.view[2], -g_rcCam.view[6], -g_rcCam.view[10], g_rcUse->flipped ? "turned left-right" : "straight");
                 }
                 ov.cam.w = rcS().W;
                 ov.cam.h = rcS().H;

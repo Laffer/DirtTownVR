@@ -310,3 +310,27 @@ TEST(rear_cam_never_upside_down) {
     CHECK(rearcam::keepUpright(r2, u2, b2));
     for (int i = 0; i < 3; i++) CHECK(std::fabs(r2[i] - r[i]) < 1e-5f && std::fabs(u2[i] - u[i]) < 1e-5f && std::fabs(b2[i] - b[i]) < 1e-5f);
 }
+
+TEST(rear_cam_facing_ignores_depth) {
+    float m[16];
+    std::memcpy(m, kVP, sizeof m);
+    const double f = rearcam::facing(m);
+    CHECK(f != 0.0);
+    for (int k = 0; k < 4; k++) m[k * 4 + 2] = -m[k * 4 + 2];  // another depth row: the triangles face the same way
+    CHECK(rearcam::facing(m) * f > 0.0 && rearcam::det(m) * rearcam::det(kVP) < 0.0);
+    for (int k = 0; k < 4; k++) m[k * 4] = -m[k * 4];  // turned left-right: the other way
+    CHECK(rearcam::facing(m) * f < 0.0);
+}
+
+TEST(rear_cam_place_whatever_part_is_followed) {
+    std::vector<rearcam::RearPart> v(5);
+    for (int i = 0; i < 5; i++) { v[i] = {}; v[i].p[0] = 0.5f * i; v[i].p[1] = 0.1f * i - 0.2f; v[i].p[2] = 1.0f * i - 2.0f; }
+    const auto a = rearcam::CabAnchor::learn(7, v);
+    float s[3] = {9, 9, 9};
+    CHECK(a.index == 2 || a.index == 1);
+    CHECK(a.shift(v, s) && s[0] == 0.0f && s[1] == 0.0f && s[2] == 0.0f);
+    for (auto &p : v) { p.p[0] -= 0.04f; p.p[1] -= 0.39f; p.p[2] += 0.57f; }  // the lock follows another part
+    CHECK(a.shift(v, s) && std::fabs(s[0] + 0.04f) < 1e-5f && std::fabs(s[1] + 0.39f) < 1e-5f && std::fabs(s[2] - 0.57f) < 1e-5f);
+    v.pop_back();
+    CHECK(!a.shift(v, s));
+}

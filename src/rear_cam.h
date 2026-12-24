@@ -311,6 +311,31 @@ struct RearFrame {
         for (int k = 0; k < 3; k++) p[k] = o[k] + f[0][k] * d[0] + f[1][k] * d[1] + f[2][k] * d[2];
     }
 };
+// Camera places are kept against the cab part the cockpit lock follows, and that can be another part each time the vehicle is entered
+// (hooklift: 0.4 m higher and 0.6 m further forward on coming back). One part of the vehicle's list tells how far off it is.
+struct CabAnchor {
+    int model = -1, count = 0, index = -1;
+    float ref[3] = {0.0f, 0.0f, 0.0f};  // that part's place when the camera's place was set
+    static CabAnchor learn(int model, const std::vector<RearPart> &v) {
+        CabAnchor a;
+        float best = 1e9f;
+        for (size_t i = 0; i < v.size(); i++) {
+            const float *p = v[i].p, d = p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
+            if (d < best) { best = d; a.index = (int)i; for (int k = 0; k < 3; k++) a.ref[k] = p[k]; }
+        }
+        a.model = model;
+        a.count = (int)v.size();
+        return a;
+    }
+    // What to add to a kept place now. False: the parts are not as expected.
+    bool shift(const std::vector<RearPart> &v, float out[3]) const {
+        if (index < 0 || index >= (int)v.size() || (int)v.size() != count) return false;
+        float s[3];
+        for (int k = 0; k < 3; k++) { s[k] = v[(size_t)index].p[k] - ref[k]; if (!(std::fabs(s[k]) < 3.0f)) return false; }
+        for (int k = 0; k < 3; k++) out[k] = s[k];
+        return true;
+    }
+};
 struct RearFrameFinder {
     std::vector<RearPart> straight;
     int last = -1, times = 0;
@@ -364,6 +389,13 @@ inline bool keepUpright(float right[3], float up[3], float back[3]) {
     up[0] = 0.0f; up[1] = 1.0f; up[2] = 0.0f;
     right[0] = back[2]; right[1] = 0.0f; right[2] = -back[0];
     return true;
+}
+
+// Which way round a view-projection's triangles face, as a sign. Not the 4x4 determinant: that one also turns with the depth row,
+// and the game's mirrors have their own depth rows.
+inline double facing(const float *m) {
+    const double a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[3], h = m[7], i = m[11];  // rows x, y, w
+    return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
 }
 
 // Turns the camera's level axes about the up axis; + = towards the vehicle's left (to the right in the picture as built).
