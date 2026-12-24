@@ -334,3 +334,26 @@ TEST(rear_cam_place_whatever_part_is_followed) {
     v.pop_back();
     CHECK(!a.shift(v, s));
 }
+
+TEST(rear_cam_hooklift_place_on_every_entry) {
+    // Recorded: the lock part's place against the game camera (right, up, back) on three entries; the camera's place as set.
+    const float lock[3][3] = {{0.00f, -1.18f, -0.11f}, {-0.39f, 0.42f, 0.86f}, {0.04f, -0.79f, -0.68f}};
+    const float part[3][3] = {{0.04f, 0.39f, -0.57f}, {0.43f, -1.20f, -1.55f}, {0.0f, 0.0f, 0.0f}};  // part 36 against it
+    rearcam::CabAnchor a;
+    a.model = 7; a.count = 37; a.index = 36;
+    a.ref[0] = 0.43f; a.ref[1] = -1.20f; a.ref[2] = -1.55f;
+    for (int e = 0; e < 3; e++) {
+        std::vector<rearcam::RearPart> v(37);
+        for (auto &q : v) q = {};
+        for (int k = 0; k < 3; k++) v[36].p[k] = part[e][k];
+        float s[3];
+        CHECK(a.shift(v, s));
+        const float kept[3] = {1.0f, -2.0f, 6.2f}, want[3] = {0.61f, -1.58f, 7.06f};  // on the centre line, above the axles (-2.12)
+        for (int k = 0; k < 3; k++) CHECK(std::fabs(lock[e][k] + kept[k] + s[k] - want[k]) < 0.08f);
+    }
+    std::vector<rearcam::RearPart> v(2);
+    for (auto &q : v) q = {};
+    v[1].p[1] = -1.45f;
+    CHECK(std::fabs(rearcam::lowestPlace(v) + 1.30f) < 1e-5f);
+    CHECK(rearcam::lowestPlace({}) < -1e6f);
+}

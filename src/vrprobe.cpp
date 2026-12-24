@@ -82,7 +82,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test14"
+#define VR_VERSION "v1.1.6-test15"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -1389,10 +1389,10 @@ static void loadSettings() {
             GetPrivateProfileStringA("vr", ak, "", ab, sizeof ab, iniPath().c_str());
             if (sscanf(ab, "%d,%d,%d,%f,%f,%f", &a.model, &a.count, &a.index, &a.ref[0], &a.ref[1], &a.ref[2]) == 6 && a.index >= 0) g_rcAnchors.push_back(a);
         }
-        {   // the hooklift truck, as it stands when freshly spawned
+        {   // the hooklift truck: its camera place was set with the lock on a part 1.6 m above the one it usually takes
             bool have = false;
             for (const auto &a : g_rcAnchors) have = have || (a.model == 7 && a.count == 78);
-            if (!have) { rearcam::CabAnchor a; a.model = 7; a.count = 78; a.index = 36; a.ref[0] = 0.04f; a.ref[1] = 0.39f; a.ref[2] = -0.57f; g_rcAnchors.push_back(a); }
+            if (!have) { rearcam::CabAnchor a; a.model = 7; a.count = 78; a.index = 36; a.ref[0] = 0.43f; a.ref[1] = -1.20f; a.ref[2] = -1.55f; g_rcAnchors.push_back(a); }
         }
         g_rcFrames.clear();
         for (int i = 0; i < 16; i++) {
@@ -3558,6 +3558,7 @@ static int g_rcDepthSeen = 0;          // mirror passes begun this frame
 static float g_rcInjVp[16];            // the view-projection the game got for it
 static int g_rcFrameCur = -1;          // the player's vehicle's, with its pose now; -1: g_rcRear's estimate serves
 static float g_rcFrameO[3], g_rcFrameF[3][3];
+static float g_rcLow = -1e9f;           // the lowest the camera may be (cab's frame)
 static float g_rcShift[3] = {0, 0, 0};  // from the camera's kept place to the cab part followed now
 static rearcam::RearBody g_rcRear;     // the vehicle's rear section (articulated vehicles)
 static std::vector<rearcam::RearPart> g_rcParts;
@@ -3667,6 +3668,13 @@ static bool rcMake(float fov, rearcam::Cam &out, float G[3], float bk[3]) {
         for (int i = 0; i < 3; i++) p[i] += g_rcShift[i];
         g_rcRear.apply(p, right, back);
     }
+    if (p[1] < g_rcLow) {
+        static int nLog = 0;
+        static Uint64 lastF = 0;
+        if (g_frame - lastF > 900 && nLog < 10) { nLog++; logf("reverse camera: its place is %.2f m lower than the vehicle's lowest part allows, raised", g_rcLow - p[1]); }
+        lastF = g_frame;
+        p[1] = g_rcLow;
+    }
     rearcam::turn(right, back, r.yaw);
     float rt[3], up[3], pos[3];
     for (int i = 0; i < 3; i++) {
@@ -3703,6 +3711,7 @@ static void rcRearSection(const gamedata::MirrorScene &sc) {
     static bool wasBent = false, dumped = false, said = false, said2 = false;
     static rearcam::RearFrameFinder finder;
     g_rcFrameCur = -1;
+    g_rcLow = -1e9f;
     if (sc.owner != owner || g_frame - lastF > 90) { g_rcRear.reset(); finder.reset(); owner = sc.owner; dumped = false; wasBent = false; said = said2 = false; g_rcShift[0] = g_rcShift[1] = g_rcShift[2] = 0.0f; }
     lastF = g_frame;
     if (!sc.owner || !g_lockInit || !musCabOk() || vehEffective() == 4) { g_rcRear.reset(); return; }  // an excavator turns on its tracks
@@ -3741,6 +3750,7 @@ static void rcRearSection(const gamedata::MirrorScene &sc) {
         raw.push_back({ty, mo, q[gamedata::kPartKind]});
     }
     const bool known = g_rcRear.update(g_rcParts);
+    g_rcLow = rearcam::lowestPlace(g_rcParts);
     if (!raw.empty()) {
         const int model = raw[0].model;
         int an = -1;
@@ -8852,13 +8862,7 @@ static void xrFrameEnd(int renderedEye) {
         }
         {   // v1.1.6-test1: the reverse camera picture, at its spot in the cab, or above the view centre (where a rear-view mirror would be)
             rcFrame();
-            {   // test build: a picture of each stay in a vehicle, under a second after the camera comes on
-                static int onFor = 0, nAuto = 0;
-                onFor = g_rcWant && !g_rcPix.empty() ? onFor + 1 : 0;
-                if (onFor == 60 && nAuto < 12) { nAuto++; g_rcSaveReq = true; }
-            }
             static int saveWait = 0;  // the picture shows two frames after the camera is switched on for the save
-            const bool saving = g_rcSaveReq;
             if (!g_rcSaveReq) saveWait = 0;
             else if (!g_rcPix.empty() || ++saveWait > 90 || !g_rcMode) { g_rcSaveReq = false; rcSave(); }
             if (g_rcWant && !g_rcPix.empty() && g_rcPixW && g_rcPixH) {
@@ -8868,12 +8872,6 @@ static void xrFrameEnd(int renderedEye) {
                 if (!rcScreenPose(ov.cam.p, ov.cam.q)) {
                     for (int k = 0; k < 4; k++) ov.cam.q[k] = g_qref[k];
                     placeInHeadFrame(0.0f, 0.22f, -0.85f, ov.cam.p);
-                }
-                if (saving) {
-                    float M[9];
-                    quatToMat(ov.cam.q, M);
-                    logf("reverse camera: screen at %.2f %.2f %.2f, its right %.2f %.2f %.2f, up %.2f %.2f %.2f, front %.2f %.2f %.2f (y is up), flip %d; camera up %.2f %.2f %.2f, looks %.2f %.2f %.2f, %s", ov.cam.p[0], ov.cam.p[1], ov.cam.p[2],
-                         M[0], M[3], M[6], M[1], M[4], M[7], M[2], M[5], M[8], rcS().flip, g_rcCam.view[1], g_rcCam.view[5], g_rcCam.view[9], -g_rcCam.view[2], -g_rcCam.view[6], -g_rcCam.view[10], g_rcUse->flipped ? "turned left-right" : "straight");
                 }
                 ov.cam.w = rcS().W;
                 ov.cam.h = rcS().H;

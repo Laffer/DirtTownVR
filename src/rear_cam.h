@@ -336,6 +336,14 @@ struct CabAnchor {
         return true;
     }
 };
+// The camera stays above the vehicle's lowest part: under the ground the picture shows the terrain from below, on top of the sky,
+// which looks like an upside down picture.
+constexpr float kAboveLowest = 0.15f;
+inline float lowestPlace(const std::vector<RearPart> &v) {
+    float y = 1e9f;
+    for (const RearPart &q : v) y = std::fmin(y, q.p[1]);
+    return v.empty() ? -1e9f : y + kAboveLowest;
+}
 struct RearFrameFinder {
     std::vector<RearPart> straight;
     int last = -1, times = 0;
