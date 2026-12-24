@@ -64,6 +64,21 @@ private:
     float sign_ = 1.0f;
 };
 
+// The bike's own frame (rows right, up, back) from the rider's model matrix: he looks along its third column (checked against the
+// camera and the direction of travel in five recorded turns).
+inline bool bikeFrame(const float m[12], const float up[3], float R[9]) {
+    const float *f = m + 8, d = f[0] * up[0] + f[1] * up[1] + f[2] * up[2];
+    float b[3] = {-(f[0] - d * up[0]), -(f[1] - d * up[1]), -(f[2] - d * up[2])};
+    const float l = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+    if (!(l > 1e-3f)) return false;
+    for (float &v : b) v /= l;
+    const float r[3] = {up[1] * b[2] - up[2] * b[1], up[2] * b[0] - up[0] * b[2], up[0] * b[1] - up[1] * b[0]};
+    for (int k = 0; k < 3; k++) { R[k] = r[k]; R[3 + k] = up[k]; R[6 + k] = b[k]; }
+    return true;
+}
+// Lying on its side: the bike has fallen over, nobody is driving.
+inline bool fallen(float tilt, float speed) { return tilt > 62.0f && speed < 1.5f; }  // it leans 55 deg at most in turns (measured)
+
 inline float tiltDeg(const float up[3]) { return std::atan2(std::sqrt(up[0] * up[0] + up[2] * up[2]), up[1]) * 57.29578f; }
 
 // Turns the view (rows right, up, back) level: keeps the heading, takes the share k (0..1) of pitch and roll out.

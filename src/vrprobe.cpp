@@ -82,7 +82,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test11"
+#define VR_VERSION "v1.1.6-test12"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -729,10 +729,11 @@ static float g_simSmoothMs = 100.0f;
 static float g_simRampS = 0.8f;                    // SimHub: how long the output eases after switching between cockpit / third person
 static float g_refWorld[3] = {0, 0, 0};            // world position of the tracked cab part
 // vehicle identity for SimHub (VehicleId / VehicleName): detected from the game's cockpit FOV (each vehicle has its own cab_fov) or chosen by hand
-static const int kVehN = 6;
-static const char *kVehId[kVehN] = {"truck", "loaders", "hauler", "dozer", "excavator", "hooklift"};
-static const char *kVehName[kVehN] = {"Truck", "Loaders", "Hauler", "Dozer", "Excavator", "Hooklift truck"};
-static const char *kVehI18n[kVehN] = {"veh.truck", "veh.loaders", "veh.hauler", "veh.dozer", "veh.excavator", "veh.hooklift"};
+static const int kVehN = 7;
+static const int kVehBike = 6;  // the character rides it (g_riding): never g_inVeh, so nothing meant for cabs runs
+static const char *kVehId[kVehN] = {"truck", "loaders", "hauler", "dozer", "excavator", "hooklift", "dirtbike"};
+static const char *kVehName[kVehN] = {"Truck", "Loaders", "Hauler", "Dozer", "Excavator", "Hooklift truck", "Dirt bike"};
+static const char *kVehI18n[kVehN] = {"veh.truck", "veh.loaders", "veh.hauler", "veh.dozer", "veh.excavator", "veh.hooklift", "veh.dirtbike"};
 static const char *trVehName(int i) { return (i >= 0 && i < kVehN) ? i18n::tr(kVehI18n[i], kVehName[i]) : ""; }
 static int g_vehSel = 0;                                     // 0 = auto (HUD panel), 1..4 = the vehicle chosen by hand
 static bool g_tpTrack = false;                               // SimHub motion in third person from the camera orbit pivot (experimental)
@@ -1310,7 +1311,7 @@ static void loadSettings() {
     g_msSmoothMs = (int)clampf(iniF("mouse_smooth_ms", 0.0f), 0.0f, 100.0f);
     g_tpTrack = false;  // third person motion tracking is switched off for good (values are held in third person)
     g_fpFwd = clampf(iniF("fp_forward_m", 0.0f), -2.0f, 2.0f);
-    g_fpSmooth = clampf(iniF("fp_smooth_s", 0.25f), 0.0f, 0.5f);
+    g_fpSmooth = clampf(iniF("fp_smooth_s", 0.25f), 0.0f, cabmotion::kWalkMost);
     g_rideOn = iniF("ride_first_person", 1.0f) != 0.0f;
     g_rideUp = clampf(iniF("ride_eye_up_m", 1.30f), -1.0f, 3.0f);
     g_rideFwd = clampf(iniF("ride_eye_forward_m", 0.0f), -2.0f, 2.0f);
@@ -2524,6 +2525,7 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
                     g_riding = r;
                     g_rideRows.reset();
                     g_rideParts.reset();
+                    if (r) logf("vehicle detected: %s (the character rides it)", kVehName[kVehBike]);
                     logf("riding: %s (tilt %.1f deg, %.1f m/s, camera %.1f m from the character, f[27]=%.2f, first person %s)", r ? "on a bike or snowmobile" : "no longer", g_rideTilt, g_rideSpeed, dist, f[27], g_rideOn ? "on" : "off");
                 }
                 if (tr && g_frame - logF > (g_riding ? 450u : 1800u)) {
@@ -5100,7 +5102,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 43: {
             snprintf(name, ns, "%s", tr("item.sim_vehicle", "Vehicle for SimHub profile"));
             if (g_vehSel > 0) snprintf(val, vs, "%s", trVehName(g_vehSel - 1));
-            else if (g_vehDet >= 0) snprintf(val, vs, "%s: %s", tr("val.auto", "Auto"), trVehName(g_vehDet));
+            else if (vehEffective() >= 0) snprintf(val, vs, "%s: %s", tr("val.auto", "Auto"), trVehName(vehEffective()));
             else snprintf(val, vs, "%s", tr("val.auto", "Auto"));
             break;
         }
@@ -5133,7 +5135,7 @@ static void panelAdjust(int i, int d) {
         case 7: g_cursorMode = (g_cursorMode + 3 + d) % 3; break;
         case 8: g_cursorHide = clampf(g_cursorHide + 0.5f * d, 0.3f, 30.0f); break;
         case 9: g_mirror = (g_mirror + 3 + d) % 3; break;
-        case 199: { const float g = fine ? 100.0f : 20.0f; g_fpSmooth = clampf(std::round(g_fpSmooth * g + d) / g, 0.0f, 0.5f); break; }
+        case 199: { const float g = fine ? 100.0f : 20.0f; g_fpSmooth = clampf(std::round(g_fpSmooth * g + d) / g, 0.0f, cabmotion::kWalkMost); break; }
         case 200: g_rideOn = !g_rideOn; break;
         case 201: { const float g = fine ? 100.0f : 20.0f; g_rideUp = clampf(std::round(g_rideUp * g + d) / g, -1.0f, 3.0f); break; }
         case 202: { const float g = fine ? 100.0f : 20.0f; g_rideFwd = clampf(std::round(g_rideFwd * g + d) / g, -2.0f, 2.0f); break; }
@@ -6986,7 +6988,10 @@ static double qpcSeconds() {
     return (double)q.QuadPart * inv;
 }
 
+static bool rideCtl() { return g_riding && !g_inVeh && !ride::fallen(g_rideTilt, g_rideSpeed); }  // on the bike and driving
+static bool vehCtl() { return g_inVeh || rideCtl(); }
 static int vehEffective() {
+    if (!g_inVeh && g_riding) return g_vehSel > 0 ? g_vehSel - 1 : kVehBike;
     if (!g_inVeh) return -1;
     return g_vehSel > 0 ? g_vehSel - 1 : g_vehDet;
 }
@@ -7031,7 +7036,7 @@ static void simUpdate() {
     static double tPrev = 0.0, gain = 0.0;
     static float pPrev[3], vS[3], aS[3], vPrevS[3];
     static bool have = false;
-    g_simStatus = !g_simOn ? 0 : (g_inVeh ? 2 : 1);
+    g_simStatus = !g_simOn ? 0 : (vehCtl() ? 2 : 1);
     if (!g_simNew) return;
     g_simNew = false;
     if (!g_simOn && !g_ffbOn) { have = false; return; }
@@ -7039,7 +7044,10 @@ static void simUpdate() {
     static SimShared lastSh;
     static bool haveLast = false;
     if (!g_inVeh) haveLast = false;
-    const int mode = g_inVeh ? (g_simVehOk ? 1 : ((g_tpTrack && g_cplMode == 0 && g_tpRun > 0) ? 3 : 2)) : 0;  // 0 camera based, 1 cab part, 2 held, 3 third person (orbit pivot)
+    float Rbike[9];
+    const bool bike = g_riding && !g_inVeh && g_fpMiss == 0 && ride::bikeFrame(g_rideAxes, g_rideUpAx, Rbike);
+    if (g_riding && !g_inVeh && !bike) return;  // the rider was not drawn in this frame: keep the last values
+    const int mode = bike ? 4 : g_inVeh ? (g_simVehOk ? 1 : ((g_tpTrack && g_cplMode == 0 && g_tpRun > 0) ? 3 : 2)) : 0;  // 0 camera based, 1 cab part, 2 held, 3 third person (orbit pivot), 4 dirt bike (its rider)
     static int lastMode = -1;
     const bool newMode = (mode != lastMode);
     if (newMode) {
@@ -7065,7 +7073,8 @@ static void simUpdate() {
         pv[0] = g_tpPos[0]; pv[1] = g_tpPos[1]; pv[2] = g_tpPos[2];
         if (newMode) { hfInit = false; tpPitch = 0.0f; logf("simhub: third person motion from the vehicle's moving parts"); }
     }
-    const float p[3] = {fromPart ? g_refWorld[0] : (mode == 3 ? pv[0] : g_fpCam[0]), fromPart ? g_refWorld[1] : (mode == 3 ? pv[1] : g_fpCam[1]), fromPart ? g_refWorld[2] : (mode == 3 ? pv[2] : g_fpCam[2])};
+    if (bike) for (int k = 0; k < 3; k++) pv[k] = g_fpWorld[k];
+    const float p[3] = {fromPart ? g_refWorld[0] : (mode >= 3 ? pv[0] : g_fpCam[0]), fromPart ? g_refWorld[1] : (mode >= 3 ? pv[1] : g_fpCam[1]), fromPart ? g_refWorld[2] : (mode >= 3 ? pv[2] : g_fpCam[2])};
     const double dt = now - tPrev;
     float dp[3] = {p[0] - pPrev[0], p[1] - pPrev[1], p[2] - pPrev[2]};
     const float jump = std::sqrt(dp[0] * dp[0] + dp[1] * dp[1] + dp[2] * dp[2]);
@@ -7086,7 +7095,7 @@ static void simUpdate() {
         const float ar = (vS[i] - vPrevS[i]) / (float)dt;
         aS[i] += al * (ar - aS[i]);
     }
-    const float *R = fromPart ? g_simVeh : g_simVg;  // rows: right, up, back (vehicle pose from the cab part when available)
+    const float *R = bike ? Rbike : fromPart ? g_simVeh : g_simVg;  // rows: right, up, back (vehicle pose from the cab part when available)
     float Rtp[9];
     if (mode == 3) {  // level frame turned to the vehicle heading; the heading follows the horizontal velocity (not while reversing)
         float cf[2] = {-g_simVg[6], -g_simVg[8]};
@@ -7124,7 +7133,7 @@ static void simUpdate() {
     if (yaw < 0.0f) yaw += 360.0f;
     const float pitch = mode == 3 ? tpPitch : -std::asin(clampf(fwd[1], -1.0f, 1.0f)) * 57.29578f;  // third person: slope of the path
     const float roll = mode == 3 ? 0.0f : std::atan2(-R[1], R[4]) * 57.29578f;
-    const double target = g_inVeh ? 1.0 : 0.0;
+    const double target = vehCtl() ? 1.0 : 0.0;
     const double step = dt / 0.5;
     gain += (target - gain) < -step ? -step : ((target - gain) > step ? step : (target - gain));
     const float gn = (float)gain;
@@ -7136,7 +7145,7 @@ static void simUpdate() {
     sh.surge = gn * clampf(dot3(aS, fwd), -60.0f, 60.0f);
     sh.sway = gn * clampf(dot3(aS, R), -60.0f, 60.0f);
     sh.heave = gn * clampf(dot3(aS, R + 3), -60.0f, 60.0f);
-    sh.inCtl = g_inVeh;
+    sh.inCtl = vehCtl();
     sh.held = false;
     sh.veh = vehEffective();
     sh.stamp = now;
@@ -7144,8 +7153,8 @@ static void simUpdate() {
     lastSh = sh;
     haveLast = true;
     simPublish(sh, now, newMode);
-    if ((g_frame % 300) == 0 && g_inVeh)
-        logf("simhub%s: speed %.1f km/h yaw %.0f pitch %.1f roll %.1f accel surge %.2f sway %.2f heave %.2f m/s2", mode == 3 ? " (third person)" : "", sh.speed, sh.yaw, sh.pitch, sh.roll, sh.surge, sh.sway, sh.heave);
+    if ((g_frame % 300) == 0 && vehCtl())
+        logf("simhub%s: speed %.1f km/h yaw %.0f pitch %.1f roll %.1f accel surge %.2f sway %.2f heave %.2f m/s2", mode == 3 ? " (third person)" : bike ? " (dirt bike)" : "", sh.speed, sh.yaw, sh.pitch, sh.roll, sh.surge, sh.sway, sh.heave);
 }
 
 static float softLimit(float x, float L) {  // linear up to 70 % of L, then eases toward L
@@ -7485,7 +7494,7 @@ static DWORD WINAPI ffbThread(LPVOID) {
         const float G = g_ffbGain * 0.01f, inv = g_ffbInvert ? -1.0f : 1.0f;
         const int veh = sh.veh;
         const bool tracked = (veh == 3 || veh == 4);  // dozer, excavator
-        static const float base[kVehN] = {0.45f, 0.55f, 0.6f, 0.7f, 0.6f, 0.55f};
+        static const float base[kVehN] = {0.45f, 0.55f, 0.6f, 0.7f, 0.6f, 0.55f, 0.35f};
         const float b = (veh >= 0 && veh < kVehN) ? base[veh] : 0.5f;
         const float spd = live ? sh.speed * tpFade : 0.0f, sp01 = clampf(spd / 30.0f, 0.0f, 1.0f);
 
@@ -9456,7 +9465,7 @@ static void flatOnlyFrame() {
     }
     if (FILE *f = fopen((std::string(g_dir) + "vrprobe_status.txt").c_str(), "w")) {
         const int v = vehEffective();
-        fprintf(f, "simhub=%d\nin_vehicle=%d\nvehicle=%s\nffb=%s\ntest=%d\n", g_simStatus, g_inVeh ? 1 : 0, v >= 0 ? kVehName[v] : "-", g_ffbStatus, g_ffbTestMs ? 1 : 0);
+        fprintf(f, "simhub=%d\nin_vehicle=%d\nvehicle=%s\nffb=%s\ntest=%d\n", g_simStatus, vehCtl() ? 1 : 0, v >= 0 ? kVehName[v] : "-", g_ffbStatus, g_ffbTestMs ? 1 : 0);
         fclose(f);
     }
 }

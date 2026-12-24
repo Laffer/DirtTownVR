@@ -86,6 +86,19 @@ TEST(ride_view_held_on_the_bike) {
     CHECK(an.solve(rowOf, guess, 400, p, u) == 0);  // nowhere near: not the bike
 }
 
+TEST(ride_bike_frame) {
+    // recorded: camera heading 120 deg, riding that way, leaning
+    const float m[12] = {0.21f, 0.82f, -0.54f, 0, -0.41f, 0.57f, 0.71f, 0, 0.89f, 0.08f, 0.46f, 0}, up[3] = {-0.41f, 0.57f, 0.71f};
+    float R[9];
+    CHECK(ride::bikeFrame(m, up, R));
+    const float h = 120.0f / 57.29578f;
+    CHECK(-R[6] * std::sin(h) + R[8] * std::cos(h) > 0.95f);        // forward = (sin h, -cos h)
+    for (int k = 0; k < 3; k++) CHECK(std::fabs(R[k] + m[k]) < 0.03f);  // right = minus the first column
+    const float cx = R[1] * R[5] - R[2] * R[4], cy = R[2] * R[3] - R[0] * R[5], cz = R[0] * R[4] - R[1] * R[3];
+    CHECK(cx * R[6] + cy * R[7] + cz * R[8] > 0.98f);
+    CHECK(ride::fallen(76.7f, 0.0f) && !ride::fallen(55.0f, 0.5f) && !ride::fallen(70.0f, 8.0f));
+}
+
 TEST(ride_view_level) {
     for (float yaw : {0.0f, 1.0f, -2.5f})
         for (float pitch : {0.0f, 0.4f, -0.7f}) {

@@ -137,6 +137,7 @@ inline float uprightFrame(const float (&cam)[9], float (&out)[9]) {
 // the eye ran into it and jerked (0.5 cm in one frame, 3.5 cm in the next), more often the longer the time was.
 // Sideways: the game's steps are uneven (4.4 cm, then 5.6 cm at a steady walk). A second-order follower evens them out; at a steady
 // speed it does not trail.
+constexpr float kWalkMost = 1.5f;       // s, the longest time that can be set
 constexpr float kWalkSoft = 0.40f;      // m of trailing at which the spring is twice as fast
 constexpr float kWalkFastest = 60.0f;   // 1/s
 constexpr float kWalkSideTime = 0.10f;  // s at most, sideways
