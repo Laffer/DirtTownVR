@@ -81,7 +81,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test8"
+#define VR_VERSION "v1.1.6-test9"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -505,7 +505,7 @@ static Uint64 g_vehEnterFrame = 0;
 static int g_vehFar = 0, g_onFootCnt = 0, g_fpMiss = 0;   // vehicle-detection counters (frames)
 static bool g_fpSeen = false;                          // the character has been seen since first person was switched on / resumed
 static Uint64 g_vehLastFrame = ~0ull;
-static float g_fpSmooth = 0.15f;  // ini fp_smooth_s: first person on foot: steps in the ground become a glide of about this time; 0 = off
+static float g_fpSmooth = 0.25f;  // ini fp_smooth_s: first person on foot: steps in the ground become a glide of about this time; 0 = off
 static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
 static bool g_aimHideCross = true;  // v1.0.29: erase the game's own crosshair (HUD centre) while the aim marker is up; ini aim_hide_crosshair
@@ -710,10 +710,10 @@ static float g_simSmoothMs = 100.0f;
 static float g_simRampS = 0.8f;                    // SimHub: how long the output eases after switching between cockpit / third person
 static float g_refWorld[3] = {0, 0, 0};            // world position of the tracked cab part
 // vehicle identity for SimHub (VehicleId / VehicleName): detected from the game's cockpit FOV (each vehicle has its own cab_fov) or chosen by hand
-static const int kVehN = 5;
-static const char *kVehId[kVehN] = {"truck", "loaders", "hauler", "dozer", "excavator"};
-static const char *kVehName[kVehN] = {"Truck", "Loaders", "Hauler", "Dozer", "Excavator"};
-static const char *kVehI18n[kVehN] = {"veh.truck", "veh.loaders", "veh.hauler", "veh.dozer", "veh.excavator"};
+static const int kVehN = 6;
+static const char *kVehId[kVehN] = {"truck", "loaders", "hauler", "dozer", "excavator", "hooklift"};
+static const char *kVehName[kVehN] = {"Truck", "Loaders", "Hauler", "Dozer", "Excavator", "Hooklift truck"};
+static const char *kVehI18n[kVehN] = {"veh.truck", "veh.loaders", "veh.hauler", "veh.dozer", "veh.excavator", "veh.hooklift"};
 static const char *trVehName(int i) { return (i >= 0 && i < kVehN) ? i18n::tr(kVehI18n[i], kVehName[i]) : ""; }
 static int g_vehSel = 0;                                     // 0 = auto (HUD panel), 1..4 = the vehicle chosen by hand
 static bool g_tpTrack = false;                               // SimHub motion in third person from the camera orbit pivot (experimental)
@@ -722,8 +722,8 @@ static int vehEffective();
 static int g_vehDet = -1;                                    // vehicle detected from the HUD panel (0..3), -1 = not decided yet
 static bool g_vehSure = false;                               // v1.0.21: recognised (cab parts or HUD panel), not the fallback "Truck"
 // v1.0.21: seat forward / back per vehicle, added to g_cabFwd (all vehicles). ini cockpit_forward_truck_m ...
-static float g_cabFwdVeh[kVehN] = {0, 0, 0, 0, 0};
-static float g_cabUpVeh[kVehN] = {0, 0, 0, 0, 0};            // v1.0.23: the same for the eye height, added to g_heightOff. ini cockpit_height_truck_m ...
+static float g_cabFwdVeh[kVehN] = {};
+static float g_cabUpVeh[kVehN] = {};            // v1.0.23: the same for the eye height, added to g_heightOff. ini cockpit_height_truck_m ...
 static int seatVehicle() { return g_vehSel > 0 ? g_vehSel - 1 : (g_inVeh && g_vehSure ? g_vehDet : -1); }
 static void seatOffset(float &fwd, float &up) {  // eased over a moment: the vehicle is recognised a second or two after the cockpit view starts
     static float cur[2] = {0.0f, 0.0f};
@@ -805,7 +805,7 @@ static int g_musSpotCur = -1;                  // the spot of the cab you sit in
 static ULONGLONG g_musPlaceUntil = 0;          // placing: the card follows your view until then
 static int g_musPlaceSlot = -1;
 static std::atomic<int> g_musPlaceSec{0};      // seconds left, shown on the card while placing
-static const char *kMusCabOldIni[kVehN + 1] = {"music_cab_truck", "music_cab_loaders", "music_cab_hauler", "music_cab_dozer", "music_cab_excavator", "music_cab_other"};
+static const char *kMusCabOldIni[] = {"music_cab_truck", "music_cab_loaders", "music_cab_hauler", "music_cab_dozer", "music_cab_excavator", "music_cab_other"};
 static void musicLog(const char *s) { logf("%s", s); }
 static std::wstring musicFolder() {
     if (!g_musFolder.empty()) return g_musFolder;
@@ -989,7 +989,7 @@ static void saveSettings() {
     iniPutI("music_cab_width_cm", (int)std::lround(g_musCabW * 100.0f));
     iniPutI("music_height_pct", (int)std::lround(g_musAsp * 100.0f));
     iniPutI("music_cab_place_cm", (int)std::lround(g_musPlaceD * 100.0f));
-    for (int v = 0; v <= kVehN; v++) iniPut(kMusCabOldIni[v], nullptr);  // v0.10.0 per-vehicle spots
+    for (const char *k : kMusCabOldIni) iniPut(k, nullptr);  // v0.10.0 per-vehicle spots
     {
         char k[32];
         for (int i = 0; i < 32; i++) {
@@ -1287,7 +1287,7 @@ static void loadSettings() {
     g_msSmoothMs = (int)clampf(iniF("mouse_smooth_ms", 0.0f), 0.0f, 100.0f);
     g_tpTrack = false;  // third person motion tracking is switched off for good (values are held in third person)
     g_fpFwd = clampf(iniF("fp_forward_m", 0.0f), -2.0f, 2.0f);
-    g_fpSmooth = clampf(iniF("fp_smooth_s", 0.15f), 0.0f, 0.5f);
+    g_fpSmooth = clampf(iniF("fp_smooth_s", 0.25f), 0.0f, 0.5f);
     g_fpPitch = clampf(iniF("fp_pitch_deg", 0.0f), -45.0f, 45.0f);
     g_diag = iniF("diagnostics", 1.0f) != 0.0f;
     g_fpHideR = clampf(iniF("fp_hide_radius_m", 0.5f), 0.1f, 3.0f);
@@ -2548,21 +2548,30 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
                 g_fpPiv[j] = g_fpWorld[j] - f[64 + j];
                 fpP[j] = g_fpPiv[j] + g_fpFw[j] * g_fpFwd;
             }
-            static cabmotion::WalkHeight walk;
+            static cabmotion::WalkEye walk;
             static unsigned long long walkF = ~0ull, walkLog = 0;
-            static float walkY = 0.0f, prevIn = 0.0f, prevOut = 0.0f, mostIn = 0.0f, mostOut = 0.0f;
+            static long long walkPdt = 0;
+            static double walkT = 0.0;
+            static float walkP[3] = {0, 0, 0}, wasIn = 0.0f, wasOut = 0.0f, vIn = 0.0f, vOut = 0.0f, mostIn = 0.0f, mostOut = 0.0f, mostOff = 0.0f;
             if (walkF != g_frame) {  // once per frame, the same for both eyes
-                const bool next = walkF + 1 == g_frame;
                 walkF = g_frame;
-                walkY = walk.update(g_fpWorld[1], g_fpSmooth, qpcSeconds());
-                if (next) { mostIn = std::fmax(mostIn, std::fabs(g_fpWorld[1] - prevIn)); mostOut = std::fmax(mostOut, std::fabs(walkY - prevOut)); }
-                prevIn = g_fpWorld[1]; prevOut = walkY;
+                const long long pdt = g_xrFrameValid ? vrxr::displayTimeNs() : 0;  // when the headset shows it: steady, unlike the time now
+                const double now = qpcSeconds(), dt = pdt > 0 && walkPdt > 0 ? (double)(pdt - walkPdt) * 1e-9 : now - walkT;
+                walkPdt = pdt; walkT = now;
+                const bool on = walk.update(g_fpWorld, g_fpSmooth, dt, walkP);
+                const float nIn = g_fpWorld[1] - wasIn, nOut = walkP[1] - wasOut;
+                if (on) {
+                    mostIn = std::fmax(mostIn, std::fabs(nIn - vIn)); mostOut = std::fmax(mostOut, std::fabs(nOut - vOut));
+                    mostOff = std::fmax(mostOff, std::fabs(walkP[1] - g_fpWorld[1]));
+                }
+                wasIn = g_fpWorld[1]; wasOut = walkP[1]; vIn = on ? nIn : 0.0f; vOut = on ? nOut : 0.0f;
                 if (g_frame - walkLog > 1800) {
-                    if (mostIn > 0.005f) logf("first person: height steps up to %.1f cm in a frame, smoothed to %.1f cm (%.2f s)", mostIn * 100.0f, mostOut * 100.0f, g_fpSmooth);
-                    walkLog = g_frame; mostIn = mostOut = 0.0f;
+                    if (mostIn > 0.005f) logf("first person: height jolts up to %.1f cm from one frame to the next, smoothed to %.1f cm (%.2f s, up to %.0f cm behind)", mostIn * 100.0f, mostOut * 100.0f, g_fpSmooth, mostOff * 100.0f);
+                    walkLog = g_frame; mostIn = mostOut = mostOff = 0.0f;
                 }
             }
-            fpP[1] += g_fpUp + walkY - g_fpWorld[1];
+            for (int j = 0; j < 3; j++) fpP[j] += walkP[j] - g_fpWorld[j];
+            fpP[1] += g_fpUp;
             g_fpValid = true;
         }
     }
@@ -6585,7 +6594,8 @@ static void vehDetect() {
     // (v0.9.61 drive-through): excavator 374x165, large loader 371x165, hauler 277x141, dozer 456x117, truck 281x75. The loader
     // and excavator differ by 3 px, so the closest size wins, not the first within the tolerance.
     static const int sz[][3] = {{627, 167, 3}, {400, 167, 1}, {385, 133, 2}, {374, 165, 4}, {371, 165, 1}, {277, 141, 2}, {456, 117, 3}, {281, 75, 0},
-                               {227, 196, 2}, {273, 196, 1}, {273, 136, 3}, {219, 114, 0}, {277, 196, 4}};  // game build 27366926 (v1.0.17: all five)
+                               {227, 196, 2}, {273, 196, 1}, {273, 136, 3}, {219, 114, 0}, {277, 196, 4},  // game build 27366926 (v1.0.17: all five)
+                               {335, 244, 1}, {335, 170, 3}, {339, 244, 4}, {412, 355, 5}};  // December 2026 update (hauler and pickup not seen yet)
     const int nSz = (int)(sizeof sz / sizeof sz[0]);
     const double sc = (double)(g_hudOwn && g_hudH ? g_hudH : g_fixW && g_realSwapH ? g_realSwapH : g_swapH) / 2160.0;  // the HUD keeps the size it got for the window
     const int tol = (int)std::fmax(2.0, 6.0 * sc + 0.5);
@@ -7275,7 +7285,7 @@ static DWORD WINAPI ffbThread(LPVOID) {
         const float G = g_ffbGain * 0.01f, inv = g_ffbInvert ? -1.0f : 1.0f;
         const int veh = sh.veh;
         const bool tracked = (veh == 3 || veh == 4);  // dozer, excavator
-        static const float base[kVehN] = {0.45f, 0.55f, 0.6f, 0.7f, 0.6f};
+        static const float base[kVehN] = {0.45f, 0.55f, 0.6f, 0.7f, 0.6f, 0.55f};
         const float b = (veh >= 0 && veh < kVehN) ? base[veh] : 0.5f;
         const float spd = live ? sh.speed * tpFade : 0.0f, sp01 = clampf(spd / 30.0f, 0.0f, 1.0f);
 
@@ -7961,7 +7971,7 @@ static int musAlign(const std::vector<float> &sv, const std::vector<float> &cu, 
     return best;
 }
 // v1.0.15: which vehicle this is, from the layout of its cab parts (positions in the cab's axes from the game camera, as in
-// musCabPoints). The five known ones were checked against the
+// musCabPoints). The first five were checked against the
 // machines in the game's own log (v1.0.17). An unknown cab is
 // logged once per entry so it can be added here. Called once per frame with the lock held; -1 = not known (yet).
 static int cabVehicle() {
@@ -7970,8 +7980,9 @@ static int cabVehicle() {
     static const float dozer[] = {0.266f, -0.361f, -0.531f, 0.066f, -0.001f, -0.898f, 0.946f, -0.001f, 0.306f, -0.293f, -0.726f, -0.629f, 0.066f, -0.001f, -1.139f, 1.095f, -0.261f, -0.347f, 0.126f, 0.359f, -1.139f, 0.126f, -0.361f, -1.139f, 0.906f, -0.201f, -0.839f, 0.866f, -0.001f, -1.139f, 1.066f, -0.001f, -1.139f, 1.166f, 0.649f, -1.359f, 1.166f, -0.651f, -1.359f};
     static const float truck[] = {-0.002f, -0.364f, 0.401f, -0.002f, -0.411f, 0.490f, -0.422f, 0.121f, 0.581f, 0.093f, -0.374f, 0.686f, 0.088f, -0.178f, 0.876f, 0.018f, -0.504f, 0.831f, -0.482f, -0.166f, 0.891f, -0.132f, -0.904f, 0.721f, -0.422f, -1.834f, -0.369f};
     static const float excavator[] = {-0.352f, -0.395f, 0.317f, -0.354f, -0.567f, 0.305f, 0.453f, -0.645f, 0.340f, 0.006f, -0.933f, 0.075f, 0.042f, 0.419f, 0.853f, 0.092f, 0.419f, 0.853f, 0.402f, -0.162f, 0.906f, -0.062f, -1.100f, 0.650f, 0.074f, -1.100f, 0.650f, -0.902f, -1.497f, -0.343f};
+    static const float hooklift[] = {-0.001f, -0.377f, 0.357f, 0.402f, -0.372f, -0.343f, 0.473f, -0.285f, -0.408f, 0.128f, -0.452f, 0.621f, 0.017f, 0.199f, -0.758f, -0.233f, 0.199f, -0.758f, 0.267f, 0.199f, -0.757f, 0.392f, 0.407f, -0.646f, -0.252f, -0.704f, 0.493f, -0.483f, 0.199f, -0.759f, 0.392f, 0.406f, -0.866f, -0.038f, -0.785f, 0.691f, -0.733f, 0.199f, -0.759f, 0.252f, -0.480f, 1.036f, -0.983f, 0.199f, -0.758f, -0.198f, -1.154f, 0.480f};  // v1.1.6-test9, vehicle model 7
     static const struct { int veh; const char *name; const float *p; int n; } known[] = {
-        {1, "large loader", loader, 10}, {2, "hauler", hauler, 12}, {3, "dozer", dozer, 13}, {0, "truck", truck, 9}, {4, "excavator", excavator, 10}};
+        {1, "large loader", loader, 10}, {2, "hauler", hauler, 12}, {3, "dozer", dozer, 13}, {0, "truck", truck, 9}, {4, "excavator", excavator, 10}, {5, "hooklift truck", hooklift, 16}};
     static ULONGLONG enter = 0, next = 0;
     static int found = -1;
     static bool logged = false;

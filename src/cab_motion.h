@@ -132,33 +132,49 @@ inline float uprightFrame(const float (&cam)[9], float (&out)[9]) {
     return std::asin(std::clamp(d, -1.0f, 1.0f));
 }
 
-// The eye's height when walking in first person (v1.1.6-test8): the character's feet jump up and down over rough ground, the eye
-// follows as a critically damped spring. On a steady slope it trails by about its speed times `time`; never by more than kWalkLimit.
-constexpr float kWalkLimit = 0.30f;  // m
-constexpr float kWalkCut = 1.2f;     // m in one frame: moved somewhere else, not a step
-class WalkHeight {
+// The eye's place when walking in first person (v1.1.6-test9), from the character's feet.
+// Height: a critically damped spring that gets stiffer the further it trails. test8 had a fixed limit of 30 cm instead: on a slope
+// the eye ran into it and jerked (0.5 cm in one frame, 3.5 cm in the next), more often the longer the time was.
+// Sideways: the game's steps are uneven (4.4 cm, then 5.6 cm at a steady walk). A second-order follower evens them out; at a steady
+// speed it does not trail.
+constexpr float kWalkSoft = 0.40f;      // m of trailing at which the spring is twice as fast
+constexpr float kWalkFastest = 60.0f;   // 1/s
+constexpr float kWalkSideTime = 0.10f;  // s at most, sideways
+constexpr float kWalkCut = 1.2f;        // m in one frame: moved somewhere else, not a step
+class WalkEye {
 public:
-    // Once per frame. y: the height now, time: seconds (0 = off), now: seconds. Returns the smoothed height.
-    float update(float y, float time, double now) {
-        const double dt = now - last_;
-        last_ = now;
-        if (!(time > 0.0f) || !have_ || !(dt > 0.0) || dt > kMaxGap || std::fabs(y - in_) > kWalkCut) {
-            have_ = true; in_ = out_ = y; v_ = 0.0f;
-            return y;
+    // Once per frame. in: the feet now, time: seconds (0 = off), dt: seconds this frame is shown after the last one.
+    // Returns false when it started over (out = in).
+    bool update(const float in[3], float time, double dt, float out[3]) {
+        float far2 = 0.0f;
+        for (int j = 0; j < 3; j++) far2 += (in[j] - in_[j]) * (in[j] - in_[j]);
+        if (!(time > 0.0f) || !have_ || !(dt > 0.0) || dt > kMaxGap || far2 > kWalkCut * kWalkCut) {
+            have_ = true;
+            for (int j = 0; j < 3; j++) { in_[j] = x_[j] = out[j] = in[j]; v_[j] = 0.0f; }
+            return false;
         }
-        in_ = y;
-        const float w = 2.0f / time, h = static_cast<float>(dt), e = std::exp(-w * h);  // exact for any frame rate
-        const float d = out_ - y, k = (v_ + w * d) * h;
-        out_ = y + (d + k) * e;
-        v_ = (v_ - w * k) * e;
-        out_ = std::clamp(out_, y - kWalkLimit, y + kWalkLimit);
-        return out_;
+        const float h = static_cast<float>(dt);
+        {
+            const float d = x_[1] - in[1], s = d / kWalkSoft;
+            const float w = std::fmin(2.0f / time * (1.0f + s * s), kWalkFastest), e = std::exp(-w * h);
+            const float k = (v_[1] + w * d) * h;
+            x_[1] = in[1] + (d + k) * e;
+            v_[1] = (v_[1] - w * k) * e;
+        }
+        const float w = 2.0f / std::fmin(time, kWalkSideTime), e = std::exp(-w * h);
+        for (int j = 0; j < 3; j += 2) {  // exact for feet that moved evenly since the last frame
+            const float s = (in[j] - in_[j]) / h, r0 = x_[j] - in_[j], c = (v_[j] - s) - w * r0;
+            const float r = (r0 + c * h) * e;
+            x_[j] = in[j] + r;
+            v_[j] = s + c * e + w * r;
+        }
+        for (int j = 0; j < 3; j++) { in_[j] = in[j]; out[j] = x_[j]; }
+        return true;
     }
 
 private:
     bool have_ = false;
-    float in_ = 0.0f, out_ = 0.0f, v_ = 0.0f;
-    double last_ = -1e9;
+    float in_[3] = {0, 0, 0}, x_[3] = {0, 0, 0}, v_[3] = {0, 0, 0};
 };
 
 }  // namespace cabmotion

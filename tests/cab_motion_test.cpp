@@ -133,29 +133,51 @@ TEST(cab_upright_frame_leaves_the_camera_tilt_out) {
     }
 }
 
-TEST(walk_height_smooths_steps) {
+TEST(walk_eye_smooths_steps) {
     for (double hz : {72.0, 90.0, 120.0}) {
-        cabmotion::WalkHeight w;
-        double t = 1.0;
-        float y = 0.0f, most = 0.0f;
-        CHECK(w.update(5.0f, 0.15f, t) == 5.0f);  // starts where the character is
-        y = 5.0f;
-        for (int i = 0; i < static_cast<int>(hz); i++) {  // a 15 cm step up
-            t += 1.0 / hz;
-            const float n = w.update(5.15f, 0.15f, t);
-            CHECK(n >= y - 1e-5f && n <= 5.15f + 1e-4f);  // no overshoot
-            most = std::fmax(most, n - y);
-            y = n;
+        const double dt = 1.0 / hz;
+        const float h = static_cast<float>(dt);
+        for (float time : {0.15f, 0.25f, 0.50f}) {
+            cabmotion::WalkEye w;
+            float in[3] = {1.0f, 5.0f, 2.0f}, o[3], y = 5.0f, most = 0.0f;
+            CHECK(!w.update(in, time, dt, o) && o[0] == 1.0f && o[1] == 5.0f && o[2] == 2.0f);  // starts where the character is
+            in[1] = 5.15f;
+            for (int i = 0; i < static_cast<int>(3 * hz); i++) {  // a 15 cm step up
+                CHECK(w.update(in, time, dt, o));
+                CHECK(o[1] >= y - 1e-5f && o[1] <= 5.15f + 1e-3f);  // no overshoot
+                most = std::fmax(most, o[1] - y);
+                y = o[1];
+            }
+            CHECK(most / h < 0.85f * 0.15f / time);  // m/s, against 15 cm at once
+            CHECK(std::fabs(y - 5.15f) < 2e-3f);
+            // from the flat onto a steep slope and off it again (test8 jerked by 3 cm in a frame here)
+            float v = 0.0f, jerk = 0.0f, trail = 0.0f;
+            for (int i = 0; i < static_cast<int>(4 * hz); i++) {
+                if (i < static_cast<int>(2 * hz)) in[1] -= 3.0f * h;
+                w.update(in, time, dt, o);
+                const float n = (o[1] - y) / h;
+                jerk = std::fmax(jerk, std::fabs(n - v));
+                trail = std::fmax(trail, std::fabs(o[1] - in[1]));
+                v = n; y = o[1];
+            }
+            CHECK(jerk < 0.60f);  // m/s from one frame to the next
+            CHECK(trail < 0.65f);
+            CHECK(std::fabs(y - in[1]) < 0.01f);
+            // uneven steps at a steady speed: evened out, and not behind
+            float px = in[0], lo = 1e9f, hi = -1e9f;
+            w.update(in, time, dt, o);
+            for (int i = 0; i < static_cast<int>(2 * hz); i++) {
+                in[0] += 4.5f * h * ((i & 1) ? 1.12f : 0.88f);
+                w.update(in, time, dt, o);
+                if (i > static_cast<int>(hz)) { lo = std::fmin(lo, o[0] - px); hi = std::fmax(hi, o[0] - px); }
+                px = o[0];
+            }
+            CHECK(hi - lo < 0.35f * 0.24f * 4.5f * h);
+            CHECK(std::fabs(o[0] - in[0]) < 0.01f);
+            in[2] += 3.0f;
+            CHECK(!w.update(in, time, dt, o) && o[2] == in[2]);  // moved elsewhere: at once
+            in[1] += 0.1f;
+            CHECK(!w.update(in, 0.0f, dt, o) && o[1] == in[1]);  // switched off
         }
-        CHECK(most * static_cast<float>(hz) < 0.80f);  // m/s, against 15 cm at once
-        CHECK(std::fabs(y - 5.15f) < 1e-3f);
-        float in = 5.15f;
-        for (int i = 0; i < static_cast<int>(hz); i++) { t += 1.0 / hz; in += 1.0f / static_cast<float>(hz); y = w.update(in, 0.15f, t); }
-        CHECK(in - y > 0.10f && in - y < 0.17f);  // 1 m/s uphill: trails a little
-        for (int i = 0; i < static_cast<int>(hz) / 2; i++) { t += 1.0 / hz; in -= 8.0f / static_cast<float>(hz); y = w.update(in, 0.15f, t); CHECK(std::fabs(in - y) <= cabmotion::kWalkLimit + 1e-4f); }
-        t += 1.0 / hz;
-        CHECK(w.update(in + 3.0f, 0.15f, t) == in + 3.0f);  // moved elsewhere: at once
-        t += 1.0 / hz;
-        CHECK(w.update(in + 3.1f, 0.0f, t) == in + 3.1f);  // switched off
     }
 }

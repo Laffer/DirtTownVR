@@ -21,7 +21,7 @@
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v1.1.6-test8"
+#define LAUNCHER_VERSION L"v1.1.6-test9"
 // v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same mod files,
 // started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback and the effects
 // (the game reloads vrprobe.ini while it runs).
@@ -1278,7 +1278,7 @@ static const FOpt kSimOpts[] = {
     {"flat.sim_tilt", "flat.sim_tilt_h", L"TILT LIMIT", L"The largest pitch / roll sent; steeper slopes are clipped.", "simhub_tilt_max_deg", K_INT, 60, 10, 90, 5, L" deg"},
     {"flat.sim_smooth", "flat.sim_smooth_h", L"MOTION SMOOTHING", L"Smooths the motion; more is softer but later.", "simhub_smooth_ms", K_INT, 100, 20, 500, 10, L" ms"},
     {"flat.sim_ramp", "flat.sim_ramp_h", L"VIEW SWITCH SMOOTHING", L"Easing when the view changes (cockpit / third person).", "simhub_ramp_s", K_F1, 0.8f, 0.1f, 3.0f, 0.1f, L" s"},
-    {"flat.sim_veh", "flat.sim_veh_h", L"VEHICLE FOR SIMHUB PROFILE", L"Auto follows the game; pick one if the wrong profile is used.", "simhub_vehicle", K_VEH, 0, 0, 5, 1, L""},
+    {"flat.sim_veh", "flat.sim_veh_h", L"VEHICLE FOR SIMHUB PROFILE", L"Auto follows the game; pick one if the wrong profile is used.", "simhub_vehicle", K_VEH, 0, 0, 6, 1, L""},
 };
 static const FOpt kFfbOpts[] = {
     {"flat.ffb_on", "flat.ffb_on_h", L"FORCE FEEDBACK", L"Close other FFB software first (Pit House, SimHub wheel FFB).", "ffb_on", K_TOG, 0, 0, 1, 1, L""},
@@ -1294,8 +1294,8 @@ static const wchar_t *kFxLabel[10] = {L"CENTRING SPRING", L"DAMPER", L"SLOPE PUL
 static const char *kFxI18n[10] = {"fx.spring", "fx.damper", "fx.slope", "fx.load", "fx.jolt", "fx.rumble", "fx.tstiff", "fx.tgrind", "fx.tthud", "fx.dump"};
 static const char *kFxIni[10] = {"ffb_fx_centring_pct", "ffb_fx_damper_pct", "ffb_fx_slope_pct", "ffb_fx_load_pct", "ffb_fx_jolts_pct", "ffb_fx_rumble_pct",
                                  "ffb_fx_tool_stiffness_pct", "ffb_fx_tool_grind_pct", "ffb_fx_tool_thud_pct", "ffb_fx_bucket_empty_pct"};
-static const wchar_t *kVehLabel[6] = {L"AUTO", L"TRUCK", L"LOADERS", L"HAULER", L"DOZER", L"EXCAVATOR"};
-static const char *kVehI18n[6] = {"val.auto", "veh.truck", "veh.loaders", "veh.hauler", "veh.dozer", "veh.excavator"};
+static const wchar_t *kVehLabel[7] = {L"AUTO", L"TRUCK", L"LOADERS", L"HAULER", L"DOZER", L"EXCAVATOR", L"HOOKLIFT TRUCK"};
+static const char *kVehI18n[7] = {"val.auto", "veh.truck", "veh.loaders", "veh.hauler", "veh.dozer", "veh.excavator", "veh.hooklift"};
 enum { B_TAB0 = 60, B_FFBTEST = 64, B_OPT0 = 100, B_FX0 = 300 };  // option controls: B_OPT0 + tab * 40 + row * 4 + part; effects: B_FX0 + fx * 8 + column * 4 + part
 
 static std::wstring iniGetW(const char *key, const wchar_t *def = L"") {
@@ -1352,7 +1352,7 @@ static std::wstring optText(const FOpt &o) {
     const float v = iniGetF(o.key, o.def);
     wchar_t b[64];
     if (o.kind == K_F1) swprintf(b, 64, L"%.1f%s", v, o.unit);
-    else if (o.kind == K_VEH) { int k = (int)v; if (k < 0 || k > 5) k = 0; return upper(i18n::trWS(kVehI18n[k], kVehLabel[k])); }
+    else if (o.kind == K_VEH) { int k = (int)v; if (k < 0 || k > 6) k = 0; return upper(i18n::trWS(kVehI18n[k], kVehLabel[k])); }
     else swprintf(b, 64, L"%d%s", (int)(v + 0.5f), wcscmp(o.unit, L" deg") == 0 ? (std::wstring(L" ") + i18n::trWS("unit.deg", L"deg")).c_str() : o.unit);
     return b;
 }
@@ -1361,7 +1361,7 @@ static void optStep(const FOpt &o, int dir) {
     if (o.kind == K_WHEEL || o.kind == K_STICK) { cycleDevice(o.kind == K_WHEEL, dir); return; }
     float v = iniGetF(o.key, o.def);
     if (o.kind == K_TOG) v = v != 0.0f ? 0.0f : 1.0f;
-    else if (o.kind == K_VEH) v = (float)(((int)v + 6 + dir) % 6);
+    else if (o.kind == K_VEH) v = (float)(((int)v + 7 + dir) % 7);
     else {
         v += dir * o.step;
         if (o.kind == K_F1) v = std::round(v * 10.0f) / 10.0f; else v = std::round(v / o.step) * o.step;
