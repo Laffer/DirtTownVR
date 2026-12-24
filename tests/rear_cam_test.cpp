@@ -301,3 +301,12 @@ TEST(rear_cam_frame) {
     CHECK(at(n / 2, 4)[0] > at(n / 2, n - 5)[0]);                                                         // lit from above
     if (const char *out = std::getenv("DTVR_FRAME_OUT")) if (FILE *f = std::fopen(out, "wb")) { std::fwrite(o.data(), 1, o.size(), f); std::fclose(f); }
 }
+
+TEST(rear_cam_never_upside_down) {
+    const float a = 0.8f, c = std::cos(a), s = std::sin(a);
+    float r[3] = {c, 0, -s}, u[3] = {0, 1, 0}, b[3] = {s, 0, c};
+    CHECK(!rearcam::keepUpright(r, u, b) && r[0] == c && u[1] == 1.0f);
+    float r2[3] = {-c, 0, s}, u2[3] = {0, -1, 0}, b2[3] = {s, 0, c};  // rolled over
+    CHECK(rearcam::keepUpright(r2, u2, b2));
+    for (int i = 0; i < 3; i++) CHECK(std::fabs(r2[i] - r[i]) < 1e-5f && std::fabs(u2[i] - u[i]) < 1e-5f && std::fabs(b2[i] - b[i]) < 1e-5f);
+}

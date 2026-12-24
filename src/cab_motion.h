@@ -179,4 +179,59 @@ private:
     float in_[3] = {0, 0, 0}, x_[3] = {0, 0, 0}, v_[3] = {0, 0, 0};
 };
 
+// Turning in first person (v1.1.6-test13). The game turns by whole mouse counts (0.14 deg), and the mouse's counts do not line up with
+// the frames: a steady turn comes as 1.8, 2.2, 2.8, 2.0 deg. A critically damped spring evens it out; it gets stiffer the further
+// the view trails, so fast turns do not swim.
+constexpr float kTurnSoft = 20.0f;   // deg of trailing at which the spring is twice as fast
+constexpr float kTurnMost = 0.30f;   // s, the longest time that can be set
+constexpr float kTurnCut = 40.0f;    // deg in one frame: the camera was put somewhere else
+class TurnEye {
+public:
+    void reset() { have_ = false; }
+    // Once per frame. in: heading, elevation (deg), time: seconds (0 = off). out: how far to turn the view from there.
+    void update(const float in[2], float time, double dt, float out[2]) {
+        const float jump = have_ ? std::fmax(std::fabs(wrap(in[0] - in_[0])), std::fabs(in[1] - in_[1])) : 0.0f;
+        if (!have_ || !(time > 0.0f) || !(dt > 0.0) || dt > kMaxGap || jump > kTurnCut) {
+            have_ = true;
+            for (int i = 0; i < 2; i++) { in_[i] = in[i]; d_[i] = v_[i] = out[i] = 0.0f; }
+            return;
+        }
+        const float h = static_cast<float>(dt);
+        d_[0] -= wrap(in[0] - in_[0]);
+        d_[1] -= in[1] - in_[1];
+        const float s2 = (d_[0] * d_[0] + d_[1] * d_[1]) / (kTurnSoft * kTurnSoft);
+        const float w = std::fmin(2.0f / time * (1.0f + s2), 2.0f * kWalkFastest), e = std::exp(-w * h);
+        for (int i = 0; i < 2; i++) {
+            const float k = (v_[i] + w * d_[i]) * h;
+            d_[i] = (d_[i] + k) * e;
+            v_[i] = (v_[i] - w * k) * e;
+            in_[i] = in[i];
+            out[i] = d_[i];
+        }
+    }
+
+private:
+    static float wrap(float a) { return a - 360.0f * std::floor((a + 180.0f) / 360.0f); }
+    bool have_ = false;
+    float in_[2] = {0, 0}, d_[2] = {0, 0}, v_[2] = {0, 0};
+};
+// Heading and elevation of a view (rows right, up, back), and turning it by so many degrees (heading about the world's up).
+inline void viewAngles(const float (&V)[3][3], float a[2]) {
+    a[0] = std::atan2(V[2][0], V[2][2]) * 57.29578f;
+    a[1] = std::asin(std::clamp(V[2][1], -1.0f, 1.0f)) * 57.29578f;
+}
+inline void turnView(float (&V)[3][3], const float a[2]) {
+    const float p = a[1] / 57.29578f, cp = std::cos(p), sp = std::sin(p), h = a[0] / 57.29578f, ch = std::cos(h), sh = std::sin(h);
+    for (int j = 0; j < 3; j++) {
+        const float u = V[1][j], b = V[2][j];
+        V[1][j] = u * cp - b * sp;
+        V[2][j] = b * cp + u * sp;
+    }
+    for (auto &r : V) {
+        const float x = r[0], z = r[2];
+        r[0] = x * ch + z * sh;
+        r[2] = z * ch - x * sh;
+    }
+}
+
 }  // namespace cabmotion

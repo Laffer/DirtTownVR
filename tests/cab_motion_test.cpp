@@ -182,3 +182,49 @@ TEST(walk_eye_smooths_steps) {
         }
     }
 }
+
+TEST(turn_eye_evens_out_mouse_steps) {
+    for (double hz : {72.0, 90.0, 120.0}) {
+        cabmotion::TurnEye t;
+        const float steps[] = {1.96f, 1.82f, 2.24f, 2.80f, 1.96f, 2.10f, 2.66f, 1.54f};  // recorded, deg per frame
+        float in[2] = {170.0f, 5.0f}, d[2], was = 0.0f, lo = 1e9f, hi = -1e9f;
+        t.update(in, 0.05f, 1.0 / hz, d);
+        CHECK(d[0] == 0.0f && d[1] == 0.0f);
+        for (int i = 0; i < 200; i++) {
+            const float s = steps[i % 8];
+            in[0] += s;
+            if (in[0] > 180.0f) in[0] -= 360.0f;  // across the back: no spin
+            t.update(in, 0.05f, 1.0 / hz, d);
+            CHECK(d[0] < 1e-3f && d[0] > -15.0f);
+            const float shown = s + d[0] - was;
+            was = d[0];
+            if (i > 40) { lo = std::fmin(lo, shown); hi = std::fmax(hi, shown); }
+        }
+        CHECK(hi - lo < 0.45f * (2.80f - 1.54f));
+        for (int i = 0; i < static_cast<int>(hz); i++) {  // stops without swinging past
+            t.update(in, 0.05f, 1.0 / hz, d);
+            CHECK(d[0] < 1e-3f);
+        }
+        CHECK(std::fabs(d[0]) < 0.01f);
+        in[0] += 90.0f;
+        t.update(in, 0.05f, 1.0 / hz, d);
+        CHECK(d[0] == 0.0f);  // put elsewhere: at once
+        in[0] += 2.0f;
+        t.update(in, 0.0f, 1.0 / hz, d);
+        CHECK(d[0] == 0.0f);  // switched off
+    }
+}
+
+TEST(turn_view_by_angles) {
+    const float h = 0.7f, p = 0.3f, ch = std::cos(h), sh = std::sin(h), cp = std::cos(p), sp = std::sin(p);
+    float V[3][3] = {{ch, 0, -sh}, {-sp * sh, cp, -sp * ch}, {cp * sh, sp, cp * ch}}, a[2], b[2];
+    cabmotion::viewAngles(V, a);
+    CHECK(std::fabs(a[0] - h * 57.29578f) < 1e-3f && std::fabs(a[1] - p * 57.29578f) < 1e-3f);
+    const float by[2] = {-12.0f, 4.0f};
+    cabmotion::turnView(V, by);
+    cabmotion::viewAngles(V, b);
+    CHECK(std::fabs(b[0] - a[0] + 12.0f) < 1e-2f && std::fabs(b[1] - a[1] - 4.0f) < 1e-2f);
+    CHECK(std::fabs(V[0][1]) < 1e-5f);  // still level
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) CHECK(std::fabs(V[i][0] * V[j][0] + V[i][1] * V[j][1] + V[i][2] * V[j][2] - (i == j ? 1.0f : 0.0f)) < 1e-5f);
+}

@@ -82,7 +82,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test12"
+#define VR_VERSION "v1.1.6-test13"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -510,6 +510,7 @@ static float g_fpSmooth = 0.25f;  // ini fp_smooth_s: first person on foot: step
 static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
 // v1.1.6-test10: first person on the dirt bike / snowmobile (src/ride_view.h)
+static float g_fpTurn = 0.05f;           // ini fp_turn_smooth_s: turning in first person, evens out the mouse's uneven steps; 0 = off
 static bool g_rideOn = true;            // ini ride_first_person
 static float g_rideUp = 1.30f, g_rideFwd = 0.0f, g_rideSmooth = 0.0f;  // ini ride_eye_up_m, ride_eye_forward_m, ride_height_smooth_s
 static float g_rideK = 0.0f, g_rideAhead[3] = {0, 0, 0};
@@ -1134,6 +1135,7 @@ static void saveRest() {
     iniPutI("fov_y_pct", g_fovY);
     iniPutF("fp_forward_m", g_fpFwd);
     iniPutF("fp_smooth_s", g_fpSmooth);
+    iniPutF("fp_turn_smooth_s", g_fpTurn);
     iniPutI("ride_first_person", g_rideOn ? 1 : 0);
     iniPutF("ride_eye_up_m", g_rideUp);
     iniPutF("ride_eye_forward_m", g_rideFwd);
@@ -1312,6 +1314,7 @@ static void loadSettings() {
     g_tpTrack = false;  // third person motion tracking is switched off for good (values are held in third person)
     g_fpFwd = clampf(iniF("fp_forward_m", 0.0f), -2.0f, 2.0f);
     g_fpSmooth = clampf(iniF("fp_smooth_s", 0.25f), 0.0f, cabmotion::kWalkMost);
+    g_fpTurn = clampf(iniF("fp_turn_smooth_s", 0.05f), 0.0f, cabmotion::kTurnMost);
     g_rideOn = iniF("ride_first_person", 1.0f) != 0.0f;
     g_rideUp = clampf(iniF("ride_eye_up_m", 1.30f), -1.0f, 3.0f);
     g_rideFwd = clampf(iniF("ride_eye_forward_m", 0.0f), -2.0f, 2.0f);
@@ -2702,6 +2705,39 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
         g_rotLockOn = false;
     }
     if (g_fpValid && g_rideK > 0.001f) ride::level(Vg, g_rideK);  // on the bike: the camera's heading, level
+    {   // turning, evened out: once per frame, the same for both eyes
+        static cabmotion::TurnEye turn;
+        static unsigned long long turnF = ~0ull, logF = 0;
+        static long long turnPdt = 0;
+        static double turnT = 0.0;
+        static float by[2] = {0, 0}, wasOut[2] = {0, 0}, sIn = 0.0f, sOut = 0.0f, most = 0.0f, was[2] = {0, 0};
+        static double jIn = 0.0, jOut = 0.0;
+        static int n = 0;
+        if (!g_fpValid) { if (eye == 0) turn.reset(); }
+        else {
+            if (turnF != g_frame) {
+                const bool next = turnF + 1 == g_frame;
+                turnF = g_frame;
+                const long long pdt = g_xrFrameValid ? vrxr::displayTimeNs() : 0;
+                const double now = qpcSeconds(), dt = pdt > 0 && turnPdt > 0 ? (double)(pdt - turnPdt) * 1e-9 : now - turnT;
+                turnPdt = pdt; turnT = now;
+                float a[2];
+                cabmotion::viewAngles(Vg, a);
+                turn.update(a, g_fpTurn, dt, by);
+                const float in = a[0] - was[0], out = in + by[0] - wasOut[0];  // this frame's step, as the game has it and as shown
+                if (next && std::fabs(in) > 0.3f && std::fabs(in) < 20.0f && std::fabs(sIn) > 0.3f && std::fabs(sIn) < 20.0f) {
+                    jIn += (in - sIn) * (in - sIn); jOut += (out - sOut) * (out - sOut); n++;
+                    most = std::fmax(most, std::fabs(by[0]));
+                }
+                sIn = in; sOut = out; was[0] = a[0]; wasOut[0] = by[0];
+                if (g_frame - logF > 1800) {
+                    if (n > 30) logf("first person: turning steps vary by %.2f deg from frame to frame, smoothed to %.2f (%.2f s, up to %.0f deg behind, %d frames)", std::sqrt(jIn / n), std::sqrt(jOut / n), g_fpTurn, most, n);
+                    logF = g_frame; jIn = jOut = 0.0; n = 0; most = 0.0f;
+                }
+            }
+            if (by[0] != 0.0f || by[1] != 0.0f) cabmotion::turnView(Vg, by);
+        }
+    }
     float Rcb[9];  // this frame's game camera (head coupling removed), world <- camera
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 3; j++) Rcb[i * 3 + j] = Vg[j][i];
@@ -3612,6 +3648,22 @@ static bool rcMake(float fov, rearcam::Cam &out, float G[3], float bk[3]) {
         up[i] = Rv[i * 3] * upA[0] + Rv[i * 3 + 1] * upA[1] + Rv[i * 3 + 2] * upA[2];
         bk[i] = Rv[i * 3] * back[0] + Rv[i * 3 + 1] * back[1] + Rv[i * 3 + 2] * back[2];
         pos[i] = G[i] + Rv[i * 3] * p[0] + Rv[i * 3 + 1] * p[1] + Rv[i * 3 + 2] * p[2];
+    }
+    {   // never upside down; what the pose was made of goes to the log
+        static float was[2][3] = {};
+        static Uint64 wasF = 0;
+        static int nLog = 0;
+        const float upWas = up[1];
+        const bool turned = g_frame - wasF <= 2 && (up[0] * was[0][0] + up[1] * was[0][1] + up[2] * was[0][2] < 0.0f || bk[0] * was[1][0] + bk[1] * was[1][1] + bk[2] * was[1][2] < 0.0f);
+        memcpy(was[0], up, sizeof was[0]); memcpy(was[1], bk, sizeof was[1]); wasF = g_frame;
+        const bool fixed = rearcam::keepUpright(rt, up, bk);
+        if (fixed) for (int i = 0; i < 3; i++) pos[i] = G[i] + rt[i] * p[0] + up[i] * p[1] + bk[i] * p[2];
+        if ((turned || fixed) && nLog < 40 && (nLog < 10 || g_frame % 90 == 0)) {
+            nLog++;
+            logf("reverse camera: %s (up %.2f; cab part axes %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f; calibration %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f; rear %.0f deg, rear frame %d, up in the cab %.2f %.2f %.2f, pitch %.0f, yaw %.0f)",
+                 fixed ? "would be upside down, set upright" : "turned over in one frame", upWas, R[0], R[1], R[2], R[3], R[4], R[5], R[6], R[7], R[8], g_simC[0], g_simC[1], g_simC[2], g_simC[3], g_simC[4], g_simC[5],
+                 g_simC[6], g_simC[7], g_simC[8], g_rcRear.angle * 57.2958f, g_rcFrameCur, upA[0], upA[1], upA[2], r.pitch, r.yaw);
+        }
     }
     const float side = std::fmax(r.W, r.H);
     out = rearcam::build(pos, rt, up, bk, r.pitch, fov, g_rcPz, g_rcPw, 0.0, r.W / side, r.H / side);
@@ -4742,7 +4794,7 @@ static int g_panelVis = 99;        // rows that fit on the current tab (set when
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 4, 9, 26, 157, 160, 40, 62, 166, 167, 170, 106, -1},  // pitch offset, world scale, desktop mirror, loading screen, render scale, headset projection
-    {3, 14, 15, 16, 199, 200, 201, 202, 203, 158, 159, 2, 163, 162, 80, 168, 169, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cab rotation lock, body sway, stay level, cockpit mouse lock, face cab forward on entering
+    {3, 14, 15, 16, 199, 204, 200, 201, 202, 203, 158, 159, 2, 163, 162, 80, 168, 169, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cab rotation lock, body sway, stay level, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, 164, 165, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
@@ -4835,6 +4887,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 11: snprintf(name, ns, "%s  [5]", tr("item.recenter_now", "Recenter now")); break;
         case 12: snprintf(name, ns, "%s  [5 = rebind]", tr("item.fp_key", "First person key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyFp) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyFp).c_str()); break;
         case 199: snprintf(name, ns, "%s", tr("item.fp_smooth", "First person: smooth rough ground")); if (g_fpSmooth > 0.0f) snprintf(val, vs, "%.2f s", g_fpSmooth); else snprintf(val, vs, "%s", sOff); break;
+        case 204: snprintf(name, ns, "%s", tr("item.fp_turn", "First person: smooth turning")); if (g_fpTurn > 0.0f) snprintf(val, vs, "%.2f s", g_fpTurn); else snprintf(val, vs, "%s", sOff); break;
         case 200: snprintf(name, ns, "%s  [5]", tr("item.ride_fp", "First person on the dirt bike")); snprintf(val, vs, "%s", g_rideOn ? sOn : sOff); break;
         case 201: snprintf(name, ns, "%s", tr("item.ride_up", "Dirt bike: eye height")); snprintf(val, vs, "%+.2f m", g_rideUp); break;
         case 202: snprintf(name, ns, "%s", tr("item.ride_fwd", "Dirt bike: eye forward")); snprintf(val, vs, "%+.2f m", g_rideFwd); break;
@@ -5136,6 +5189,7 @@ static void panelAdjust(int i, int d) {
         case 8: g_cursorHide = clampf(g_cursorHide + 0.5f * d, 0.3f, 30.0f); break;
         case 9: g_mirror = (g_mirror + 3 + d) % 3; break;
         case 199: { const float g = fine ? 100.0f : 20.0f; g_fpSmooth = clampf(std::round(g_fpSmooth * g + d) / g, 0.0f, cabmotion::kWalkMost); break; }
+        case 204: g_fpTurn = clampf(std::round(g_fpTurn * 100.0f + d) / 100.0f, 0.0f, cabmotion::kTurnMost); break;
         case 200: g_rideOn = !g_rideOn; break;
         case 201: { const float g = fine ? 100.0f : 20.0f; g_rideUp = clampf(std::round(g_rideUp * g + d) / g, -1.0f, 3.0f); break; }
         case 202: { const float g = fine ? 100.0f : 20.0f; g_rideFwd = clampf(std::round(g_rideFwd * g + d) / g, -2.0f, 2.0f); break; }
@@ -8529,6 +8583,14 @@ static bool rcScreenPose(float X[3], float q[4]) {
     camRelToXr(e, Pr, X);
     quatToMat(g_rcCabs[g_rcCabCur].spot.Q, Rl);
     m3mul(Rc, Rl, Rw);
+    if (Rw[4] < -0.1f) {  // the screen's up points down: turned round its middle
+        for (int i = 0; i < 3; i++) { Rw[i * 3] = -Rw[i * 3]; Rw[i * 3 + 1] = -Rw[i * 3 + 1]; }
+        static int nLog = 0;
+        if (nLog < 20 && (nLog < 5 || g_frame % 90 == 0)) {
+            nLog++;
+            logf("reverse camera: the screen would be upside down, turned (cab %d; cab part axes %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f)", g_rcCabCur + 1, Rc[0], Rc[1], Rc[2], Rc[3], Rc[4], Rc[5], Rc[6], Rc[7], Rc[8]);
+        }
+    }
     worldRotToXr(e, Rw, Rx);
     matToQuat(Rx, q);
     quatNormalize(q);

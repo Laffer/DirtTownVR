@@ -354,6 +354,18 @@ struct RearFrameFinder {
     }
 };
 
+// Whatever goes wrong with the vehicle's pose, the picture must not stand on its head: camera axes (world, y up) whose up points
+// down are set level again, looking the same way. True: it had to be done.
+inline bool keepUpright(float right[3], float up[3], float back[3]) {
+    if (up[1] > -0.1f) return false;
+    const float l = std::sqrt(back[0] * back[0] + back[2] * back[2]);
+    if (l < 0.1f) return false;
+    back[0] /= l; back[1] = 0.0f; back[2] /= l;
+    up[0] = 0.0f; up[1] = 1.0f; up[2] = 0.0f;
+    right[0] = back[2]; right[1] = 0.0f; right[2] = -back[0];
+    return true;
+}
+
 // Turns the camera's level axes about the up axis; + = towards the vehicle's left (to the right in the picture as built).
 inline void turn(float right[3], float back[3], float yawDeg) {
     const float a = yawDeg * 0.0174532925f, c = std::cos(a), s = std::sin(a);
