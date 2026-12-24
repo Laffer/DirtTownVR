@@ -32,6 +32,7 @@
 #include <smmintrin.h>
 #include "mirror_math.h"
 #include "cab_motion.h"
+#include "ride_view.h"
 #include "aim_math.h"
 #include "outline_math.h"
 #include "rear_cam.h"
@@ -81,7 +82,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test9"
+#define VR_VERSION "v1.1.6-test10"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -508,6 +509,15 @@ static Uint64 g_vehLastFrame = ~0ull;
 static float g_fpSmooth = 0.25f;  // ini fp_smooth_s: first person on foot: steps in the ground become a glide of about this time; 0 = off
 static float g_fpUp = 1.8f, g_fpFwd = 0.0f, g_fpPitch = 0.0f, g_fpHideR = 0.5f;
 static bool g_fpValid = false, g_fpSkip = false;
+// v1.1.6-test10: first person on the dirt bike / snowmobile (src/ride_view.h)
+static bool g_rideOn = true;            // ini ride_first_person
+static float g_rideUp = 1.30f, g_rideFwd = 0.0f, g_rideSmooth = 0.10f;  // ini ride_eye_up_m, ride_eye_forward_m, ride_smooth_s
+static float g_rideK = 0.0f, g_rideAhead[3] = {0, 0, 0};
+static bool g_riding = false;           // the character rides something
+static float g_rideAxes[12] = {}, g_rideCandAxes[12] = {}, g_ride240[12] = {};  // the character's model matrix (3 columns of 4): now, this frame's best, the last draw's
+static float g_rideUpAx[3] = {0, 1, 0}; // the character's own up axis
+static float g_rideTilt = 0.0f, g_rideSpeed = 0.0f;
+static int g_rideDump = 0;              // skeletons to write for the next frame's draws
 static bool g_aimHideCross = true;  // v1.0.29: erase the game's own crosshair (HUD centre) while the aim marker is up; ini aim_hide_crosshair
 static bool g_hideTabSim = false, g_hideTabFfb = false;  // v1.0.31: set in the launcher: SimHub / FFB + FFB fx tabs left out of the VR menu; ini menu_hide_simhub / menu_hide_ffb
 // v1.1.0: one VR loading screen while the game loads a site (the menu backdrop or a save): from the run log's start line until the
@@ -1114,6 +1124,10 @@ static void saveRest() {
     iniPutI("fov_y_pct", g_fovY);
     iniPutF("fp_forward_m", g_fpFwd);
     iniPutF("fp_smooth_s", g_fpSmooth);
+    iniPutI("ride_first_person", g_rideOn ? 1 : 0);
+    iniPutF("ride_eye_up_m", g_rideUp);
+    iniPutF("ride_eye_forward_m", g_rideFwd);
+    iniPutF("ride_smooth_s", g_rideSmooth);
     iniPutF("fp_pitch_deg", g_fpPitch);
     iniPutF("fp_hide_radius_m", g_fpHideR);
     iniPutF("pitch_offset_deg", g_pitchOff);
@@ -1288,6 +1302,10 @@ static void loadSettings() {
     g_tpTrack = false;  // third person motion tracking is switched off for good (values are held in third person)
     g_fpFwd = clampf(iniF("fp_forward_m", 0.0f), -2.0f, 2.0f);
     g_fpSmooth = clampf(iniF("fp_smooth_s", 0.25f), 0.0f, 0.5f);
+    g_rideOn = iniF("ride_first_person", 1.0f) != 0.0f;
+    g_rideUp = clampf(iniF("ride_eye_up_m", 1.30f), -1.0f, 3.0f);
+    g_rideFwd = clampf(iniF("ride_eye_forward_m", 0.0f), -2.0f, 2.0f);
+    g_rideSmooth = clampf(iniF("ride_smooth_s", 0.10f), 0.0f, 0.5f);
     g_fpPitch = clampf(iniF("fp_pitch_deg", 0.0f), -45.0f, 45.0f);
     g_diag = iniF("diagnostics", 1.0f) != 0.0f;
     g_fpHideR = clampf(iniF("fp_hide_radius_m", 0.5f), 0.1f, 3.0f);
@@ -2473,7 +2491,41 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
             const bool hi = f[27] > 6.0f;
             g_vehCount = hi ? (g_vehCount < 1000 ? g_vehCount + 1 : g_vehCount) : 0;
             g_onFootCnt = hi ? 0 : (g_onFootCnt < 1000 ? g_onFootCnt + 1 : g_onFootCnt);
-            g_vehFar = (g_fpHave && dist > 9.0f) ? (g_vehFar < 1000 ? g_vehFar + 1 : g_vehFar) : 0;
+            {   // riding or walking
+                static ride::Detector det;
+                static ride::UpAxis axis;
+                static float was[3] = {0, 0, 0}, mostTilt = 0.0f, mostSpeed = 0.0f;
+                static double wasT = 0.0;
+                static bool had = false;
+                static unsigned long long logF = 0;
+                const double now = qpcSeconds();
+                const float dt = (float)(now - wasT);
+                wasT = now;
+                const bool tr = g_fpHave && g_fpMiss == 0 && !g_inVeh;
+                float up[3];
+                if (tr && axis.update(g_rideAxes, up)) { memcpy(g_rideUpAx, up, sizeof up); g_rideTilt = ride::tiltDeg(up); }
+                if (tr && had && dt > 0.0f && dt < 0.25f) {
+                    const float dx = g_fpWorld[0] - was[0], dz = g_fpWorld[2] - was[2], v = std::sqrt(dx * dx + dz * dz) / dt;
+                    if (v < 80.0f) g_rideSpeed += (v - g_rideSpeed) * (1.0f - std::exp(-dt / 0.15f));
+                } else if (!tr) g_rideSpeed = 0.0f;
+                had = tr;
+                memcpy(was, g_fpWorld, sizeof was);
+                if (g_inVeh) det.reset();
+                const bool r = det.update(tr, g_rideTilt, g_rideSpeed, dt);
+                if (tr) { mostTilt = std::fmax(mostTilt, g_rideTilt); mostSpeed = std::fmax(mostSpeed, g_rideSpeed); }
+                if (r != g_riding) {
+                    g_riding = r;
+                    logf("riding: %s (tilt %.1f deg, %.1f m/s, camera %.1f m from the character, f[27]=%.2f, first person %s)", r ? "on a bike or snowmobile" : "no longer", g_rideTilt, g_rideSpeed, dist, f[27], g_rideOn ? "on" : "off");
+                }
+                if (tr && g_frame - logF > (g_riding ? 450u : 1800u)) {
+                    logF = g_frame;
+                    logf("riding: %s, tilt up to %.2f deg, up to %.1f m/s, camera %.1f m away; model axes %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f, camera heading %.0f deg", g_riding ? "yes" : "no", mostTilt, mostSpeed, dist,
+                         g_rideAxes[0], g_rideAxes[1], g_rideAxes[2], g_rideAxes[4], g_rideAxes[5], g_rideAxes[6], g_rideAxes[8], g_rideAxes[9], g_rideAxes[10], std::atan2(-f[50], f[58]) * 57.2958f);
+                    mostTilt = mostSpeed = 0.0f;
+                    g_rideDump = 3;
+                }
+            }
+            g_vehFar = (g_fpHave && dist > 9.0f && !g_riding) ? (g_vehFar < 1000 ? g_vehFar + 1 : g_vehFar) : 0;
             bool inVeh = g_inVeh;
             const char *why = "";
             if (!inVeh) {
@@ -2489,7 +2541,7 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
                 logf("vehicle: %s (%s, camera f[27]=%.2f, character distance %.1f m)", inVeh ? "entered" : "left", inVeh ? why : "back on foot", f[27], dist);
             }
         }
-        g_fpAct = g_fpOn && !g_inVeh;
+        g_fpAct = !g_inVeh && (g_riding ? g_rideOn : g_fpOn);
         {   // How far does the game camera swing sideways when the injected yaw turns it? (orbit radius around a pivot straight ahead of the camera)
             float fh[2] = {-f[50], -f[58]};
             const float hl = std::sqrt(fh[0] * fh[0] + fh[1] * fh[1]);
@@ -2546,19 +2598,27 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
                          // so it stays right even though the game camera moves with the mouse
             for (int j = 0; j < 3; j++) {
                 g_fpPiv[j] = g_fpWorld[j] - f[64 + j];
-                fpP[j] = g_fpPiv[j] + g_fpFw[j] * g_fpFwd;
             }
             static cabmotion::WalkEye walk;
             static unsigned long long walkF = ~0ull, walkLog = 0;
             static long long walkPdt = 0;
             static double walkT = 0.0;
-            static float walkP[3] = {0, 0, 0}, wasIn = 0.0f, wasOut = 0.0f, vIn = 0.0f, vOut = 0.0f, mostIn = 0.0f, mostOut = 0.0f, mostOff = 0.0f;
+            static float rideK = 0.0f, eyeUp[3] = {0, 1, 0}, walkP[3] = {0, 0, 0}, wasIn = 0.0f, wasOut = 0.0f, vIn = 0.0f, vOut = 0.0f, mostIn = 0.0f, mostOut = 0.0f, mostOff = 0.0f;
             if (walkF != g_frame) {  // once per frame, the same for both eyes
                 walkF = g_frame;
                 const long long pdt = g_xrFrameValid ? vrxr::displayTimeNs() : 0;  // when the headset shows it: steady, unlike the time now
                 const double now = qpcSeconds(), dt = pdt > 0 && walkPdt > 0 ? (double)(pdt - walkPdt) * 1e-9 : now - walkT;
                 walkPdt = pdt; walkT = now;
-                const bool on = walk.update(g_fpWorld, g_fpSmooth, dt, walkP);
+                const bool on = walk.update(g_fpWorld, g_riding ? g_rideSmooth : g_fpSmooth, dt, walkP);
+                {   // on and off the bike in about half a second; at once when first person starts with it
+                    const float t = g_riding ? 1.0f : 0.0f, h = clampf((float)dt, 0.0f, 0.1f);
+                    rideK = on ? rideK + (t - rideK) * (1.0f - std::exp(-h / 0.15f)) : t;
+                    const float s = on ? 1.0f - std::exp(-h / 0.10f) : 1.0f;
+                    for (int j = 0; j < 3; j++) eyeUp[j] += (g_rideUpAx[j] - eyeUp[j]) * s;
+                    g_rideK = rideK;
+                }
+                const float ahead = on ? rideK * clampf((float)dt, 0.0f, 0.05f) : 0.0f;  // the place is last frame's: 20 cm at 20 m/s
+                for (int j = 0; j < 3; j++) g_rideAhead[j] = walk.speed(j) * ahead;
                 const float nIn = g_fpWorld[1] - wasIn, nOut = walkP[1] - wasOut;
                 if (on) {
                     mostIn = std::fmax(mostIn, std::fabs(nIn - vIn)); mostOut = std::fmax(mostOut, std::fabs(nOut - vOut));
@@ -2570,8 +2630,12 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
                     walkLog = g_frame; mostIn = mostOut = mostOff = 0.0f;
                 }
             }
-            for (int j = 0; j < 3; j++) fpP[j] += walkP[j] - g_fpWorld[j];
-            fpP[1] += g_fpUp;
+            const float fl = std::fmax(std::sqrt(g_fpFw[0] * g_fpFw[0] + g_fpFw[2] * g_fpFw[2]), 0.05f);
+            for (int j = 0; j < 3; j++) {
+                const float foot = g_fpFw[j] * g_fpFwd + (j == 1 ? g_fpUp : 0.0f);
+                const float bike = (j == 1 ? 0.0f : g_fpFw[j] / fl * g_rideFwd) + eyeUp[j] * g_rideUp;
+                fpP[j] = walkP[j] + g_rideAhead[j] - f[64 + j] + foot + (bike - foot) * rideK;
+            }
             g_fpValid = true;
         }
     }
@@ -2619,6 +2683,7 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
         g_simNew = true;
         g_rotLockOn = false;
     }
+    if (g_fpValid && g_rideK > 0.001f) ride::level(Vg, g_rideK);  // on the bike: the camera's heading, level
     float Rcb[9];  // this frame's game camera (head coupling removed), world <- camera
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 3; j++) Rcb[i * 3 + j] = Vg[j][i];
@@ -4281,6 +4346,25 @@ static bool driverDraw(const float *r, bool scene) {
     for (int j = 0; j < 3; j++) { const float d = r[j] - g_drv.rel[j]; d2 += d * d; }
     return d2 < 2.25f;
 }
+// Test build: a few skeletons of the character (walking and riding), to find its head for the first person view. Records of
+// 4 + 3 + 12 floats (frame, riding, tilt, speed; place from the camera; model matrix) and the palette's 1280.
+static void rideDump(const void *pal) {
+    static int left = 240;
+    static FILE *f = nullptr;
+    if (g_rideDump <= 0 || left <= 0 || !pal) return;
+    if (!f) {
+        char path[MAX_PATH + 40];
+        snprintf(path, sizeof path, "%svrprobe_rider.bin", g_dir);
+        f = fopen(path, "wb");
+        if (!f) { left = 0; return; }
+    }
+    g_rideDump--; left--;
+    const float head[7] = {(float)g_frame, g_riding ? 1.0f : 0.0f, g_rideTilt, g_rideSpeed, g_last240Any[0], g_last240Any[1], g_last240Any[2]};
+    fwrite(head, 4, 7, f);
+    fwrite(g_ride240, 4, 12, f);
+    fwrite(pal, 1, 5120, f);
+    if (g_rideDump == 0) fflush(f);
+}
 static void fpOnSkinned(SDL_GPUCommandBuffer *cmd) {
     auto it = g_cmd.find(cmd);
     if (it == g_cmd.end() || it->second.curPass < 0 || it->second.curPass >= (int)g_passes.size()) return;
@@ -4310,6 +4394,7 @@ static void fpOnSkinned(SDL_GPUCommandBuffer *cmd) {
     if (score < g_fpCandScore) {
         g_fpCandScore = score; g_fpCandOk = true; g_fpCandAlong = along; g_fpCandLat = lat;
         for (int j = 0; j < 3; j++) g_fpCand[j] = r[j] + g_fpCam[j];  // world coordinates
+        memcpy(g_rideCandAxes, g_ride240, sizeof g_rideCandAxes);
     }
     g_fpCandN++;
     if (hide && g_fpAct) g_fpSkip = true;
@@ -4319,6 +4404,7 @@ static void fpOnSkinned(SDL_GPUCommandBuffer *cmd) {
 static void fpCommit() {
     if (g_fpCandOk) {
         for (int j = 0; j < 3; j++) g_fpWorld[j] = g_fpCand[j];
+        memcpy(g_rideAxes, g_rideCandAxes, sizeof g_rideAxes);
         g_fpHave = true;
         g_fpSeen = true;
         g_fpLost = 0;
@@ -4553,7 +4639,7 @@ static int g_panelVis = 99;        // rows that fit on the current tab (set when
 static int g_panelSelShown = -1, g_panelTabShown = -1;  // selection at the last draw: the list follows the selection only when it moves
 static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {1, 4, 9, 26, 157, 160, 40, 62, 166, 167, 170, 106, -1},  // pitch offset, world scale, desktop mirror, loading screen, render scale, headset projection
-    {3, 14, 15, 16, 199, 158, 159, 2, 163, 162, 80, 168, 169, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cab rotation lock, body sway, stay level, cockpit mouse lock, face cab forward on entering
+    {3, 14, 15, 16, 199, 200, 201, 202, 203, 158, 159, 2, 163, 162, 80, 168, 169, 64, 103, -1},     // first person toggle/eye height/forward/pitch, cab rotation lock, body sway, stay level, cockpit mouse lock, face cab forward on entering
     {17, 27, 19, 70, 71, 105, 104, 102, -1}, // head coupling on, axes, recalibrate, vignette mode / strength / turn threshold, steady game clock, performance overlay
     {5, 6, 7, 8, 11, 20, 21, 79, 164, 165, -1},         // UI width/distance, cursor, recenter now, auto-recenter, mouse smoothing
     {22, 23, 24, 42, 43, 74, 76, 77, -1, -1, -1},     // SimHub output on, port, smoothing, view switch smoothing, vehicle, motion strength, tilt limit, test sweep
@@ -4646,6 +4732,10 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 11: snprintf(name, ns, "%s  [5]", tr("item.recenter_now", "Recenter now")); break;
         case 12: snprintf(name, ns, "%s  [5 = rebind]", tr("item.fp_key", "First person key")); snprintf(val, vs, "%s", (g_rebind && g_rebindPtr == &g_keyFp) ? tr("val.press_key", "press a key...") : vkDisplay(g_keyFp).c_str()); break;
         case 199: snprintf(name, ns, "%s", tr("item.fp_smooth", "First person: smooth rough ground")); if (g_fpSmooth > 0.0f) snprintf(val, vs, "%.2f s", g_fpSmooth); else snprintf(val, vs, "%s", sOff); break;
+        case 200: snprintf(name, ns, "%s  [5]", tr("item.ride_fp", "First person on the dirt bike")); snprintf(val, vs, "%s", g_rideOn ? sOn : sOff); break;
+        case 201: snprintf(name, ns, "%s", tr("item.ride_up", "Dirt bike: eye height")); snprintf(val, vs, "%+.2f m", g_rideUp); break;
+        case 202: snprintf(name, ns, "%s", tr("item.ride_fwd", "Dirt bike: eye forward")); snprintf(val, vs, "%+.2f m", g_rideFwd); break;
+        case 203: snprintf(name, ns, "%s", tr("item.ride_smooth", "Dirt bike: smooth bumps")); if (g_rideSmooth > 0.0f) snprintf(val, vs, "%.2f s", g_rideSmooth); else snprintf(val, vs, "%s", sOff); break;
         case 14: snprintf(name, ns, "%s", tr("item.fp_eye_height", "First person: eye height")); snprintf(val, vs, "%+.2f m", g_fpUp); break;
         case 158: snprintf(name, ns, "%s", tr("item.cab_seat_all", "Cockpit seat: all vehicles")); snprintf(val, vs, "%+.0f cm", g_cabFwd * 100.0f); break;
         case 165: snprintf(name, ns, "%s  [5]", tr("item.hide_crosshair", "Hide the game's crosshair with the marker")); snprintf(val, vs, "%s", g_aimHideCross ? sOn : sOff); break;
@@ -4943,6 +5033,10 @@ static void panelAdjust(int i, int d) {
         case 8: g_cursorHide = clampf(g_cursorHide + 0.5f * d, 0.3f, 30.0f); break;
         case 9: g_mirror = (g_mirror + 3 + d) % 3; break;
         case 199: { const float g = fine ? 100.0f : 20.0f; g_fpSmooth = clampf(std::round(g_fpSmooth * g + d) / g, 0.0f, 0.5f); break; }
+        case 200: g_rideOn = !g_rideOn; break;
+        case 201: { const float g = fine ? 100.0f : 20.0f; g_rideUp = clampf(std::round(g_rideUp * g + d) / g, -1.0f, 3.0f); break; }
+        case 202: { const float g = fine ? 100.0f : 20.0f; g_rideFwd = clampf(std::round(g_rideFwd * g + d) / g, -2.0f, 2.0f); break; }
+        case 203: { const float g = fine ? 100.0f : 20.0f; g_rideSmooth = clampf(std::round(g_rideSmooth * g + d) / g, 0.0f, 0.5f); break; }
         case 14: g_fpUp = clampf(g_fpUp + 0.05f * d, -2.0f, 3.0f); break;
         case 158: g_cabFwd = clampf(std::round((g_cabFwd + 0.01f * d) * 100.0f) / 100.0f, -0.5f, 0.5f); break;
         case 159: {
@@ -5117,6 +5211,7 @@ static void panelAction(int i) {
     else if (i == 131) g_musAutoplay = !g_musAutoplay;
     else if (i == 106) { if (g_xrOk) { g_flatReq = true; logf("flat mode: on requested (VR menu)"); } }
     else if (i == 3) g_fpOn = !g_fpOn;
+    else if (i == 200) g_rideOn = !g_rideOn;
     else if (i == 17) g_couple = !g_couple;
     else if (i == 19) {  // recalibrate the mouse sensitivity (also forgets the adapted per-mode values)
         g_kY = g_kP = 0.0f;
@@ -6104,6 +6199,12 @@ static bool musicPopupWanted() {
     return !g_panelOpen && (g_musPinned || GetTickCount64() < g_musShowUntil);
 }
 
+static void fpToggle(const char *by) {  // on the bike the key and the button switch the bike's first person
+    bool &on = g_riding ? g_rideOn : g_fpOn;
+    on = !on;
+    g_panelDirty = true;
+    logf("first person %s: %s (%s)", g_riding ? "on the bike" : "on foot", on ? "ON" : "OFF", by);
+}
 static void panelKeys() {
     if (!g_flatOnly) {  // not in the flat edition: these keys belong to VR (and the music player)
     {   // Shift + the physical key left of "1" (tilde on US layouts, section sign on Finnish): dump the eye images for the log
@@ -6113,9 +6214,7 @@ static void panelKeys() {
         if (vk && shift && vk == g_keyFp) g_keyFpState = true;  // the same key is the default first-person key: do not toggle it with Shift held
     }
     if (g_keyFp && !g_rebind && keyEdge(g_keyFp, g_keyFpState)) {
-        g_fpOn = !g_fpOn;
-        g_panelDirty = true;
-        logf("first person on foot: %s", g_fpOn ? "ON" : "OFF");
+        fpToggle("key");
     }
     if (g_keyMouseBlk && !g_rebind && keyEdge(g_keyMouseBlk, g_keyMouseBlkState)) {
         g_mouseBlock = !g_mouseBlock;
@@ -6277,7 +6376,7 @@ static void fireBind(int a) {
     switch (a) {
         case 0: togglePanelFromPad(); break;
         case 1: g_recenter = true; g_arDone = true; g_panelDirty = true; logf("recenter (button binding)"); break;
-        case 2: g_fpOn = !g_fpOn; g_panelDirty = true; logf("first person on foot: %s (button binding)", g_fpOn ? "ON" : "OFF"); break;
+        case 2: fpToggle("button binding"); break;
         case 3: g_mouseBlock = !g_mouseBlock; g_panelDirty = true; logf("mouse motion block: %s (button binding)", g_mouseBlock ? "ON" : "OFF"); break;
         case 7: case 8: case 9: case 10: case 11: logf("music: %s (button binding)", kBindName[a]); musicCmd(a - 7); g_panelDirty = true; break;
         case 6: if (g_xrOk) { g_flatReq = !g_flat; logf("flat mode: %s requested (button binding)", g_flatReq ? "on" : "off"); } break;
@@ -10280,9 +10379,9 @@ static void SDLCALL H_SDL_PushGPUVertexUniformData(SDL_GPUCommandBuffer *a, Uint
     { Lock l; if (c) { if (g_collect) scanUniform("VERT", a, b, c, d); if (g_dual) recPush(a, 0, b, c, d); 
         if (b == 0) {  // the next object: the hiding ends
             g_fpSkip = false;
-            if (d == 240) memcpy(g_last240Any, (const float *)c + 28, sizeof g_last240Any);
+            if (d == 240) { memcpy(g_last240Any, (const float *)c + 28, sizeof g_last240Any); memcpy(g_ride240, (const float *)c + 16, sizeof g_ride240); }
         }
-        if (b == 1 && d == 5120 && !g_flat) fpOnSkinned(a);
+        if (b == 1 && d == 5120 && !g_flat) { fpOnSkinned(a); rideDump(c); }
         use = maybePatch(a, c, d, buf, 0, b);
         if (g_rcCapFrom != ~0ull && b < 4 && d <= 65536) g_cmd[a].sent[0][b].assign((const unsigned char *)use, (const unsigned char *)use + d); } }
     g_real.SDL_PushGPUVertexUniformData(a, b, use, d);

@@ -171,6 +171,7 @@ public:
         for (int j = 0; j < 3; j++) { in_[j] = in[j]; out[j] = x_[j]; }
         return true;
     }
+    float speed(int j) const { return v_[j]; }  // of the smoothed place, m/s
 
 private:
     bool have_ = false;
