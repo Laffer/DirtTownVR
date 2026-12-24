@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <vector>
 #include "rear_cam.h"
+#include "rear_cam_defaults.h"
 #include "test.h"
 
 namespace {
@@ -356,4 +357,22 @@ TEST(rear_cam_hooklift_place_on_every_entry) {
     v[1].p[1] = -1.45f;
     CHECK(std::fabs(rearcam::lowestPlace(v) + 1.30f) < 1e-5f);
     CHECK(rearcam::lowestPlace({}) < -1e6f);
+}
+
+TEST(rear_cam_default_vehicles) {
+    int n = 0;
+    for (const char *d : rearcam::kDefaultCabs) {
+        n++;
+        float v[21];
+        int at = 0, used = 0, commas = 0, points = 0;
+        const char *p = d;
+        for (; at < 21 && std::sscanf(p, "%f%n", &v[at], &used) == 1; at++) p += used + (p[used] == ',' ? 1 : 0);
+        CHECK(at == 21);
+        CHECK(v[0] > 0.0f && v[0] < 15.0f && v[5] > 60.0f && v[5] <= 150.0f && v[10] > 0.05f && v[11] > 0.05f);
+        const float q = v[17] * v[17] + v[18] * v[18] + v[19] * v[19] + v[20] * v[20];
+        CHECK(std::fabs(q - 1.0f) < 1e-3f);
+        for (const char *c = d; *c; c++) { if (*c == ';') points++; if (*c == ',') commas++; }
+        CHECK(points >= 6 && commas == 21 + 2 * points);
+    }
+    CHECK(n == 6);
 }

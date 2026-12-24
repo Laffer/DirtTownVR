@@ -95,9 +95,11 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 
 ### First person on foot
 - Moves the eye from the chase camera into the character's head and hides the character. Eye height, forward offset and pitch can be tuned. It pauses automatically inside vehicles.
+- **Smooth rough ground** (0 to 1.5 s, default 0.25 s): steps and bumps in the ground become a glide. **Smooth turning** (0 to 0.3 s, default 0.05 s): evens out the uneven steps of turning with the mouse; a longer time is smoother but trails a little. Your own head movement is never delayed.
+- **First person on the dirt bike** (on by default): with first person on, the view sits at the rider's eyes, stays level and moves with the bike. Eye height, eye forward and an extra smoothing for bumps can be set.
 
 ### Vehicles
-- **Cockpit seat** (1st pers. tab, 1 cm steps, up to 50 cm each way): moves your eye forward or back along the cab, only in the cockpit view. One row for all vehicles, and one for the vehicle you are in (truck, loaders, hauler, dozer, excavator) that is added to it.
+- **Cockpit seat** (1st pers. tab, 1 cm steps, up to 50 cm each way): moves your eye forward or back along the cab, only in the cockpit view. One row for all vehicles, and one for the vehicle you are in (truck, loaders, hauler, dozer, excavator, hooklift truck) that is added to it.
 - **Cockpit eye height** (1st pers. tab, 1 cm steps, up to 50 cm each way): the same for up and down, also with one row for all vehicles and one for the vehicle you are in.
 - **Hide your character in vehicles** (1st pers. tab, default off): the driver is not drawn in the cab, from outside, in the mirrors or in shadows.
 - **Cab position lock** (always on): the camera is locked to the cab, so the world does not sway when you move your head or the vehicle bounces.
@@ -108,6 +110,15 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 - **Head-coupled camera** (used when the camera hook is off or cannot find the renderer): the mod feeds small mouse movements to the game so the game's own camera follows your head. This keeps the game's culling (what it draws) matching where you look, so objects do not pop out. It calibrates the mouse sensitivity the first time (about a second of wobble, keep the mouse still). Default: horizontal only.
 - **Camera Hook (Patrix)** (on by default, ini `camera_hook`): instead of mouse movements, the mod gives the game's renderer a camera that points where you look and covers both eyes, so there is no calibration and no lag. The game's own direction then follows only the mouse and stick, so walking direction and tools may no longer follow your head. The log says `gamecam: camera hook on` when it works; if the renderer is not found, the head-coupled camera stays in use. By Patrick Veilleux ([fork](https://github.com/patrix87/DirtTownVR)).
 - The game's camera field of view also matters for culling. Set the game's own FOV slider as wide as it goes (the game maximum is 110).
+
+### Parking camera (Parking tab)
+- A camera behind your vehicle with its picture on a screen in the cab. It is **off by default**: set **Parking camera** in the VR menu's Parking tab to *When reversing* or *Always*.
+- Six vehicles come set up, each with its own camera and screen place. Any other vehicle starts with general values and a screen above the view.
+- Everything is kept **per vehicle**: camera distance, height, left / right, tilt, turn, field of view, the screen's size, and whether the camera is used in it at all. "Reset this vehicle's settings" brings back how it came.
+- **Place screen in this cab**: look at the spot for 3 seconds. Then move, turn and resize it with the rows below, as with the music player.
+- **Stay on after moving forward** (default 3 s) and **Fade out** (default 3 s). The picture is mirrored left to right like a rear-view mirror; "Mirror the picture" turns that off.
+- On articulated vehicles the camera follows the rear section.
+- It draws one more view of the world, so it costs some GPU time while it is on.
 
 ### Mouse block while driving
 - **F1** (rebindable, Bindings tab) blocks the real mouse's motion and wheel in the game, so a bumped mouse does not turn the cab. Mouse buttons still work, head coupling and gamepads are unaffected, and menus that show a cursor still get the mouse. It only acts in the vehicle cockpit view and is **on** by default (1st pers. tab, "Lock mouse look in the cockpit"; the launcher has the same switch). The key only switches it until the game closes. The key is not passed on to the game.
@@ -184,7 +195,8 @@ output and the force feedback (wheel and FFB joystick).
 | Tab | Contents |
 |---|---|
 | View | pitch offset, world scale, desktop mirror, loading screen, resolution from, game HUD shape, render scale, headset projection, field of view horizontal / vertical, outline width, play flat on the monitor |
-| 1st person | first person on foot, eye height / forward / pitch, cockpit seat forward / back and cockpit eye height (all vehicles / this vehicle), hide your character in vehicles, cockpit rotation lock, body sway in the cab, stay level on slopes, cockpit mouse lock, face cab forward on entering |
+| 1st person | first person on foot, eye height / forward / pitch, smooth rough ground, smooth turning, first person on the dirt bike (eye height, eye forward, smooth bumps), cockpit seat forward / back and cockpit eye height (all vehicles / this vehicle), hide your character in vehicles, cockpit rotation lock, body sway in the cab, stay level on slopes, cockpit mouse lock, face cab forward on entering |
+| Parking | parking camera (off, when reversing, always), stay-on time, fade out, camera on / off and all settings per vehicle, place / size / move the screen, save camera picture |
 | Comfort | head-coupled camera, axes, recalibrate mouse sensitivity (these three only show when the camera hook is off or not found), comfort vignette, steady game clock, performance overlay |
 | UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing, spray can aim marker, hide the game's crosshair with the marker |
 | SimHub | motion output on/off, UDP port, motion smoothing, view switch smoothing, vehicle for SimHub profile, live values and status |
@@ -225,6 +237,14 @@ tabs out of the VR menu from the next game start (the monitor menu in flat mode 
 | `cockpit_forward_truck_m`, `_loaders_m`, `_hauler_m`, `_dozer_m`, `_excavator_m` | 0 | the same per vehicle, added to `cockpit_forward_m` |
 | `height_offset_m` | 0 | cockpit view: eye higher (+) or lower (-), metres |
 | `cockpit_height_truck_m`, `_loaders_m`, `_hauler_m`, `_dozer_m`, `_excavator_m` | 0 | the same per vehicle, added to `height_offset_m` |
+| `fp_smooth_s`, `fp_turn_smooth_s` | 0.25, 0.05 | first person: smooth rough ground (0-1.5 s), smooth turning (0-0.3 s); 0 = off |
+| `ride_first_person` | 1 | first person on the dirt bike |
+| `ride_eye_up_m`, `ride_eye_forward_m`, `ride_height_smooth_s` | 1.3, 0, 0 | dirt bike: eye height, eye forward, smooth bumps |
+| `rear_cam` | 0 | parking camera: 0 off, 1 when reversing, 2 always |
+| `rear_cam_stay_s`, `rear_cam_fade_s` | 3, 3 | how long the picture stays after moving forward, and its fade-out time |
+| `rear_cam_brightness`, `rear_cam_gamma`, `rear_cam_contrast`, `rear_cam_saturation` | 100, 1, 100, 100 | the picture, for vehicles not set up yet (each vehicle's own are in its `rear_cam_cab_N`) |
+| `rear_cam_resolution`, `rear_cam_water`, `rear_cam_frame` | 512, 1, 1 | picture size in pixels, water in the picture, frame around the picture |
+| `rear_cam_cab_1` .. `rear_cam_cab_32` | set-up vehicles | each vehicle's camera, screen and the cab's part layout (written by the Parking tab) |
 | `cab_rot_lock` | 1 | cockpit rotation lock (view rotation from the cab) |
 | `cab_sway_pct` | 0 | body sway and bounce in the cab, 0-200 % |
 | `cab_horizon_pct` | 0 | how much of the cab's tilt the view does not follow (stay level on slopes), 0-100 % |
@@ -256,7 +276,7 @@ tabs out of the VR menu from the next game start (the monitor menu in flat mode 
 | `vignette_mode`, `vignette_pct`, `vignette_turn_deg` | 0, 50, 8 | comfort vignette: 0 off, 1 dynamic (follows how fast the game camera turns), 2 always; strength 10..300 (100 = the old maximum); dynamic mode starts at this camera turning rate (deg/s, 0..360) and is full 52 deg/s above it; hidden while the VR menu is open |
 | `game_clock_steady` | 1 | 1 = the game's clock moves in headset frame steps, so turning vehicles rotate evenly |
 | `recenter_on_vehicle` | 0 | 1 = 1.5 s after getting into a vehicle, turn the cockpit view to face the cab's forward from the seat (your head direction at that moment does not matter) |
-| `simhub_vehicle` | 0 | 0 = automatic, 1..4 = truck, loaders, hauler, dozer |
+| `simhub_vehicle` | 0 | 0 = automatic, 1..7 = truck, loaders, hauler, dozer, excavator, hooklift truck, dirt bike |
 | `screenshot_size_pct` | 50 | screenshot size: 100, 50 or 25 % |
 | `bindN_dev`, `bindN_btn`, `bindN_hold_s` | empty | button bindings (N = 0 menu, 1 recenter, 2 first person, 3 mouse block, 4 motion output, 5 bucket dump, 6 VR / flat switch, 7-11 music play / pause, next, previous, source switch, show player) |
 | `music_folder` | empty | music folder (empty = your Windows Music folder) |

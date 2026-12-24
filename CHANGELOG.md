@@ -1586,3 +1586,16 @@ Performance work from a user's report (fast turns while digging miss frames; tha
 - The log report (COLLECT LOGS in the launcher) no longer holds device serial numbers (headset, base stations, controllers, radios) or your
   Windows user name in folder paths: they are replaced with `<serial 1>`, `<serial 2>`... and `<user>`. Hardware models, drivers
   and settings stay in, as they are needed to find problems.
+
+## v1.1.7
+- New: **parking camera**. A camera behind the vehicle with its picture on a screen in the cab, when reversing or always. It is off at
+  first: turn it on in the new **Parking** tab of the VR menu. Six vehicles come with the camera and the screen already placed; everything
+  can be changed per vehicle, and the camera can be switched off in the ones where you do not want it. Place the screen by looking at
+  the spot, like the music player. On articulated vehicles the camera follows the rear section. The picture fades out a few seconds after you
+  drive forward again. It draws one more view of the world, so it costs some GPU time while it is on.
+- New: **first person on the dirt bike**, on by default when first person is on (backslash-area key). The view stays level and moves with the
+  bike. Eye height, eye forward and smooth bumps are in the 1st person tab.
+- First person on foot is smoother: the view no longer jumps on uneven ground (**Smooth rough ground**), and turning with the mouse is evened
+  out (**Smooth turning**). Both are in the 1st person tab, with 0 to turn them off.
+- The hooklift truck and the dirt bike are recognised as vehicles of their own, for the per vehicle settings and SimHub. The dirt bike now
+  sends motion to SimHub.

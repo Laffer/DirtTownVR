@@ -36,6 +36,7 @@
 #include "aim_math.h"
 #include "outline_math.h"
 #include "rear_cam.h"
+#include "rear_cam_defaults.h"
 #include "aim_depth_dxil.h"
 #include "core/SDL_core_unsupported.h"
 #include "video/SDL_video_unsupported.h"
@@ -82,7 +83,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.6-test15"
+#define VR_VERSION "v1.1.7"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -459,20 +460,20 @@ static int effScale() { if (g_flat || g_flatOnly) return 100; return g_renderSca
 static int g_rcMode = 0;  // 0 off, 1 when reversing, 2 always; ini rear_cam
 // v1.1.6-test3: every vehicle has its own settings (RcCab below); g_rcDef is what a vehicle starts with (ini rear_cam_back ...).
 struct RcSet {
-    float back = 3.0f, side = 0.0f, up = 1.5f, pitch = 30.0f, yaw = 0.0f, fov = 110.0f;  // m, m, m, deg, deg, deg
+    float back = 7.0f, side = 0.0f, up = 0.5f, pitch = 30.0f, yaw = 0.0f, fov = 130.0f;  // m, m, m, deg, deg, deg
     float bright = 100.0f, gamma = 1.0f, contrast = 100.0f, sat = 100.0f;                // %, 1 = as the game shows it, %, %
     float W = 0.30f, H = 0.30f;                                                          // the screen, m
     int flip = 1;                                                                        // picture turned left-right, like a mirror
     int on = 1;                                                                          // the camera is used in this vehicle
 };
 static RcSet g_rcDef;
-static float g_rcPlaceD = 0.60f;  // how far ahead of your eyes the screen is placed (m); ini rear_cam_place_cm
+static float g_rcPlaceD = 0.75f;  // how far ahead of your eyes the screen is placed (m); ini rear_cam_place_cm
 static rearcam::Tone g_rcTone;    // the game's exposure and colour grade, from the scene's camera block
 static int g_rcRes = 512;     // picture size (square), ini rear_cam_resolution (read at start)
 static float g_rcPz[4] = {0, 0, 0, 0}, g_rcPw[4] = {0, 0, 0, 0};  // depth rows of the scene's projection
 static bool g_rcHaveP = false;
 static float g_rcStayS = 3.0f;  // ini rear_cam_stay_s: how long the picture stays after moving forward again
-static float g_rcFadeS = 1.0f;  // ini rear_cam_fade_s: then it fades out over this time (0 = off)
+static float g_rcFadeS = 3.0f;  // ini rear_cam_fade_s: then it fades out over this time (0 = off)
 static float g_rcShow = 1.0f;   // how strongly it shows now
 static bool g_rcFrameOn = true;  // ini rear_cam_frame: frame with rounded corners around the picture
 static bool g_rcWaterOn = true;  // ini rear_cam_water: water in the picture
@@ -526,7 +527,6 @@ static std::vector<RidePart> g_ridePartsNow;
 static unsigned long long g_ridePartsF = ~0ull, g_ridePredF = ~0ull;
 static float g_ridePred[3] = {0, 0, 0}, g_rideOld[3] = {0, 0, 0};  // where the rider was expected: from the bike, from its speed
 static int g_rideSrc = 0;                         // 0 none, 1 rows, 2 parts
-static int g_rideDump = 0;              // skeletons to write for the next frame's draws
 static bool g_aimHideCross = true;  // v1.0.29: erase the game's own crosshair (HUD centre) while the aim marker is up; ini aim_hide_crosshair
 static bool g_hideTabSim = false, g_hideTabFfb = false;  // v1.0.31: set in the launcher: SimHub / FFB + FFB fx tabs left out of the VR menu; ini menu_hide_simhub / menu_hide_ffb
 // v1.1.0: one VR loading screen while the game loads a site (the menu backdrop or a save): from the run log's start line until the
@@ -1206,6 +1206,30 @@ static void loadSimFfb() {  // v0.10.3: also on a change of vrprobe.ini while th
     g_simStrength = (int)clampf(iniF("simhub_strength_pct", 100.0f), 0.0f, 200.0f);
     g_simTiltMax = (int)clampf(iniF("simhub_tilt_max_deg", 60.0f), 10.0f, 90.0f);
 }
+static int musAlign(const std::vector<float> &sv, const std::vector<float> &cu, float T[3]);
+// One vehicle's parking camera from its ini text. False: not usable.
+static bool rcParseCab(const char *b, bool oldFlip, RcCab &q) {
+    RcSet &r = q.s;
+    int placed = 0;
+    if (sscanf(b, "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%d,%d,%f,%f,%f,%f,%f,%f,%f,%d", &r.back, &r.side, &r.up, &r.pitch, &r.yaw, &r.fov, &r.bright, &r.gamma, &r.contrast, &r.sat, &r.W, &r.H,
+               &r.flip, &placed, &q.spot.A[0], &q.spot.A[1], &q.spot.A[2], &q.spot.Q[0], &q.spot.Q[1], &q.spot.Q[2], &q.spot.Q[3], &r.on) < 21) return false;  // the last value came with v1.1.6-test8; without it: on
+    q.placed = placed != 0;
+    if (oldFlip) r.flip = 1;
+    rcClamp(r);
+    for (const char *c = strchr(b, ';'); c; c = strchr(c + 1, ';')) {
+        float x, y, z;
+        if (sscanf(c + 1, "%f,%f,%f", &x, &y, &z) == 3) { q.spot.pts.push_back(x); q.spot.pts.push_back(y); q.spot.pts.push_back(z); }
+    }
+    return q.spot.pts.size() >= 18;
+}
+static int rcSameCab(const RcCab &q, const std::vector<RcCab> &in) {  // which of them is the same cab (by its parts), -1: none
+    for (size_t i = 0; i < in.size(); i++) {
+        float T[3];
+        const std::vector<float> &p = in[i].spot.pts;
+        if (musAlign(p, q.spot.pts, T) >= (std::max)(6, (int)(0.4f * (float)(std::min)(p.size(), q.spot.pts.size()) / 3.0f))) return (int)i;
+    }
+    return -1;
+}
 static void loadSettings() {
     {
         char lang[32] = "";
@@ -1380,7 +1404,7 @@ static void loadSettings() {
         const bool oldFlip = iniF("rear_cam_flip_v2", 0.0f) < 0.5f;  // from a build where not mirrored was the default: mirror them all once
         if (oldFlip) g_rcDef.flip = 1;
         rcClamp(g_rcDef);
-        g_rcPlaceD = clampf(iniF("rear_cam_place_cm", 60.0f), 25.0f, 150.0f) / 100.0f;
+        g_rcPlaceD = clampf(iniF("rear_cam_place_cm", 75.0f), 25.0f, 150.0f) / 100.0f;
         g_rcAnchors.clear();
         for (int i = 0; i < 16; i++) {
             char ak[32], ab[128];
@@ -1391,8 +1415,11 @@ static void loadSettings() {
         }
         {   // the hooklift truck: its camera place was set with the lock on a part 1.6 m above the one it usually takes
             bool have = false;
-            for (const auto &a : g_rcAnchors) have = have || (a.model == 7 && a.count == 78);
+            for (const auto &a : g_rcAnchors) have = have || a.count == 78;
             if (!have) { rearcam::CabAnchor a; a.model = 7; a.count = 78; a.index = 36; a.ref[0] = 0.43f; a.ref[1] = -1.20f; a.ref[2] = -1.55f; g_rcAnchors.push_back(a); }
+            have = false;
+            for (const auto &a : g_rcAnchors) have = have || a.count == 103;
+            if (!have) { rearcam::CabAnchor a; a.model = 7; a.count = 103; a.index = 61; g_rcAnchors.push_back(a); }  // the loader
         }
         g_rcFrames.clear();
         for (int i = 0; i < 16; i++) {
@@ -1401,6 +1428,11 @@ static void loadSettings() {
             GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
             rearcam::RearFrame f;
             if (sscanf(b, "%d,%d,%d,%d,%d,%d,%d,%f,%f,%f", &f.model, &f.count, &f.index, &f.run, &f.map[0], &f.map[1], &f.map[2], &f.ref[0], &f.ref[1], &f.ref[2]) == 10 && f.usable()) g_rcFrames.push_back(f);
+        }
+        {   // the hauler's rear frame
+            bool have = false;
+            for (const auto &f : g_rcFrames) have = have || f.count == 122;
+            if (!have) { rearcam::RearFrame f; f.model = 6; f.count = 122; f.index = 36; f.run = 6; f.map[0] = -1; f.map[1] = 2; f.map[2] = -3; f.ref[0] = 0.0226f; f.ref[1] = -1.5491f; f.ref[2] = 1.1319f; g_rcFrames.push_back(f); }
         }
         g_rcCabs.clear();
         g_rcCabCur = -1;
@@ -1411,24 +1443,17 @@ static void loadSettings() {
             snprintf(k, sizeof k, "rear_cam_cab_%d", i + 1);
             GetPrivateProfileStringA("vr", k, "", b, sizeof b, iniPath().c_str());
             RcCab q;
-            RcSet &r = q.s;
-            int placed = 0;
-            if (sscanf(b, "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%d,%d,%f,%f,%f,%f,%f,%f,%f,%d", &r.back, &r.side, &r.up, &r.pitch, &r.yaw, &r.fov, &r.bright, &r.gamma, &r.contrast, &r.sat, &r.W, &r.H,
-                       &r.flip, &placed, &q.spot.A[0], &q.spot.A[1], &q.spot.A[2], &q.spot.Q[0], &q.spot.Q[1], &q.spot.Q[2], &q.spot.Q[3], &r.on) < 21) continue;  // the last value came with v1.1.6-test8; without it: on
-            q.placed = placed != 0;
-            if (oldFlip) r.flip = 1;
-            rcClamp(r);
-            for (char *c = strchr(b, ';'); c; c = strchr(c + 1, ';')) {
-                float x, y, z;
-                if (sscanf(c + 1, "%f,%f,%f", &x, &y, &z) == 3) { q.spot.pts.push_back(x); q.spot.pts.push_back(y); q.spot.pts.push_back(z); }
-            }
-            if (q.spot.pts.size() >= 18) g_rcCabs.push_back(q);
+            if (rcParseCab(b, oldFlip, q)) g_rcCabs.push_back(q);
+        }
+        for (const char *d : rearcam::kDefaultCabs) {  // the vehicles that come set up, unless you have your own settings for them
+            RcCab q;
+            if (g_rcCabs.size() < 32 && rcParseCab(d, false, q) && rcSameCab(q, g_rcCabs) < 0) g_rcCabs.push_back(q);
         }
     }
     g_rcWaterOn = iniF("rear_cam_water", 1.0f) != 0.0f;
     g_rcFrameOn = iniF("rear_cam_frame", 1.0f) != 0.0f;
     g_rcStayS = clampf(iniF("rear_cam_stay_s", 3.0f), 0.0f, 60.0f);
-    g_rcFadeS = clampf(iniF("rear_cam_fade_s", 1.0f), 0.0f, 10.0f);
+    g_rcFadeS = clampf(iniF("rear_cam_fade_s", 3.0f), 0.0f, 10.0f);
     if (!g_rcRes || g_frame == 0) g_rcRes = ((int)clampf(iniF("rear_cam_resolution", 512.0f), 128.0f, 1024.0f) + 15) / 16 * 16;
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
     g_seatStill = iniF("seat_still", 1.0f) > 0.5f;
@@ -2558,7 +2583,6 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
                     logf("riding: %s, tilt up to %.2f deg, up to %.1f m/s, camera %.1f m away; model axes %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f, camera heading %.0f deg", g_riding ? "yes" : "no", mostTilt, mostSpeed, dist,
                          g_rideAxes[0], g_rideAxes[1], g_rideAxes[2], g_rideAxes[4], g_rideAxes[5], g_rideAxes[6], g_rideAxes[8], g_rideAxes[9], g_rideAxes[10], std::atan2(-f[50], f[58]) * 57.2958f);
                     mostTilt = mostSpeed = 0.0f;
-                    g_rideDump = 3;
                 }
             }
             g_vehFar = (g_fpHave && dist > 9.0f && !g_riding) ? (g_vehFar < 1000 ? g_vehFar + 1 : g_vehFar) : 0;
@@ -3755,6 +3779,7 @@ static void rcRearSection(const gamedata::MirrorScene &sc) {
         const int model = raw[0].model;
         int an = -1;
         for (size_t i = 0; i < g_rcAnchors.size(); i++) if (g_rcAnchors[i].model == model && g_rcAnchors[i].count == (int)g_rcParts.size()) an = (int)i;
+        for (size_t i = 0; an < 0 && i < g_rcAnchors.size(); i++) if (g_rcAnchors[i].count == (int)g_rcParts.size()) an = (int)i;  // the model number depends on the world
         if (an < 0 && g_rcAnchors.size() < 16) {
             an = (int)g_rcAnchors.size();
             g_rcAnchors.push_back(rearcam::CabAnchor::learn(model, g_rcParts));
@@ -3767,6 +3792,7 @@ static void rcRearSection(const gamedata::MirrorScene &sc) {
         }
         int at = -1;
         for (size_t i = 0; i < g_rcFrames.size(); i++) if (g_rcFrames[i].model == model && g_rcFrames[i].count == (int)g_rcParts.size()) at = (int)i;
+        for (size_t i = 0; at < 0 && i < g_rcFrames.size(); i++) if (g_rcFrames[i].pose(g_rcParts, g_rcFrameO, g_rcFrameF)) at = (int)i;
         if (at < 0 && known && g_rcFrames.size() < 16) {
             rearcam::RearFrame f;
             f.model = model;
@@ -4469,25 +4495,6 @@ static bool driverDraw(const float *r, bool scene) {
     float d2 = 0.0f;
     for (int j = 0; j < 3; j++) { const float d = r[j] - g_drv.rel[j]; d2 += d * d; }
     return d2 < 2.25f;
-}
-// Test build: a few skeletons of the character (walking and riding), to find its head for the first person view. Records of
-// 4 + 3 + 12 floats (frame, riding, tilt, speed; place from the camera; model matrix) and the palette's 1280.
-static void rideDump(const void *pal) {
-    static int left = 240;
-    static FILE *f = nullptr;
-    if (g_rideDump <= 0 || left <= 0 || !pal) return;
-    if (!f) {
-        char path[MAX_PATH + 40];
-        snprintf(path, sizeof path, "%svrprobe_rider.bin", g_dir);
-        f = fopen(path, "wb");
-        if (!f) { left = 0; return; }
-    }
-    g_rideDump--; left--;
-    const float head[7] = {(float)g_frame, g_riding ? 1.0f : 0.0f, g_rideTilt, g_rideSpeed, g_last240Any[0], g_last240Any[1], g_last240Any[2]};
-    fwrite(head, 4, 7, f);
-    fwrite(g_ride240, 4, 12, f);
-    fwrite(pal, 1, 5120, f);
-    if (g_rideDump == 0) fflush(f);
 }
 static void fpOnSkinned(SDL_GPUCommandBuffer *cmd) {
     auto it = g_cmd.find(cmd);
@@ -8547,7 +8554,13 @@ static RcSet &rcEdit() {
 static void rcReset() {
     if (g_rcCabCur >= 0 && g_rcCabCur < (int)g_rcCabs.size()) {
         logf("reverse camera: cab %d back to the defaults", g_rcCabCur + 1);
+        const std::vector<RcCab> old(1, g_rcCabs[g_rcCabCur]);
         g_rcCabs.erase(g_rcCabs.begin() + g_rcCabCur);
+        for (const char *d : rearcam::kDefaultCabs) {  // as this vehicle comes
+            RcCab q;
+            if (rcParseCab(d, false, q) && rcSameCab(q, old) >= 0) { g_rcCabs.push_back(q); break; }
+        }
+        g_rcCabNeed = true;
         g_rcCabCur = -1;
         g_rcApartOk = false;
     }
@@ -10607,7 +10620,7 @@ static void SDLCALL H_SDL_PushGPUVertexUniformData(SDL_GPUCommandBuffer *a, Uint
             g_fpSkip = false;
             if (d == 240) { memcpy(g_last240Any, (const float *)c + 28, sizeof g_last240Any); memcpy(g_ride240, (const float *)c + 16, sizeof g_ride240); }
         }
-        if (b == 1 && d == 5120 && !g_flat) { fpOnSkinned(a); rideDump(c); }
+        if (b == 1 && d == 5120 && !g_flat) { fpOnSkinned(a); }
         use = maybePatch(a, c, d, buf, 0, b);
         if (g_rcCapFrom != ~0ull && b < 4 && d <= 65536) g_cmd[a].sent[0][b].assign((const unsigned char *)use, (const unsigned char *)use + d); } }
     g_real.SDL_PushGPUVertexUniformData(a, b, use, d);
