@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iterator>
 #include <vector>
+#include "gamedata/machine_name.h"
 #include "gamedata/mirror_list.h"
 #include "test.h"
 
@@ -44,4 +45,22 @@ TEST(mirror_entry_layout) {
     CHECK(at(0x50) == 100.0f && at(0x90) == 200.0f && at(0xD0) == 300.0f && at(0x10C) == 315.0f && at(0x118) == 7.0f);
     for (std::size_t i = 0x120; i < gamedata::kMirrorBytes; i++) CHECK(entry[i] == 0);  // the game's draw counts start at 0
     CHECK(entry[gamedata::kMirrorBytes] == 0xCC);
+}
+
+TEST(machine_code_in_the_real_game) {
+    const char *path = std::getenv("DTVR_GAME_EXE");
+    if (path == nullptr) {
+        return;
+    }
+    std::ifstream file(path, std::ios::binary);
+    const std::vector<unsigned char> exe((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const auto code = gamedata::findMachineCode(exe.data(), exe.size(), 0);
+    CHECK(code.has_value());
+    if (code) {
+        std::printf("  machine code: file offset 0x%x, mode 0x%x, seat 0x%x, table 0x%x\n", code->function, code->mode, code->seat, code->table);
+        CHECK(code->count == code->table + 8 && code->mode == code->seat + 4);
+    }
+    const std::vector<unsigned char> none(0x4000, 0x90);
+    CHECK(!gamedata::findMachineCode(none.data(), none.size(), 0x1000).has_value());
+    CHECK(!gamedata::findMachineCode(none.data(), 8, 0).has_value());
 }

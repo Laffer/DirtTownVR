@@ -136,7 +136,8 @@ add_library(dtvr_gamecam STATIC
 target_include_directories(dtvr_gamecam PUBLIC "${VR_SRC_DIR}/gamecam")
 target_link_libraries(dtvr_gamecam PRIVATE minhook)
 # v1.0.18: the game's machine data as it loads (src/gamedata, by Patrick Veilleux): driver seats are held still
-add_library(dtvr_gamedata STATIC "${VR_SRC_DIR}/gamedata/seat_travel.cpp" "${VR_SRC_DIR}/gamedata/mirror_list.cpp" "${VR_SRC_DIR}/gamedata/mirror_code.cpp")
+add_library(dtvr_gamedata STATIC "${VR_SRC_DIR}/gamedata/seat_travel.cpp" "${VR_SRC_DIR}/gamedata/mirror_list.cpp" "${VR_SRC_DIR}/gamedata/mirror_code.cpp"
+            "${VR_SRC_DIR}/gamedata/machine_name.cpp" "${VR_SRC_DIR}/gamedata/machine_code.cpp")
 target_include_directories(dtvr_gamedata PUBLIC "${VR_SRC_DIR}/gamedata")
 target_link_libraries(dtvr_gamedata PRIVATE minhook)
 set_target_properties(dtvr_gamecam dtvr_gamedata minhook PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")

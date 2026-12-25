@@ -48,6 +48,7 @@
 #include "gamecam/gamecam.h"
 #include "gamedata/gamedata.h"
 #include "gamedata/mirror_list.h"
+#include "gamedata/machine_name.h"
 #include <shlobj.h>
 
 #include <cmath>
@@ -83,7 +84,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.7"
+#define VR_VERSION "v1.1.8-test1"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -3831,7 +3832,9 @@ static void rcRearSection(const gamedata::MirrorScene &sc) {
 }
 // Game thread, while the game picks its mirrors: adds our camera as one more view. A little wider than shown, as the picture is
 // drawn with the pose of a moment later.
+static std::atomic<unsigned> g_machOwner{0};  // the drawn vehicle's number, for the log
 static bool rcFillMirror(const gamedata::MirrorScene &sc, gamedata::ExtraMirror &m) {
+    g_machOwner = sc.owner;
     if (!g_rcWant) return false;
     rcRearSection(sc);
     rearcam::Cam c;
@@ -4595,7 +4598,42 @@ static bool rideSolve(const float *f, float at[3], float up[3]) {
     return true;
 }
 // Game thread, before the frame is drawn: the game's parts around the rider.
+// v1.1.8-test1: the game's own name for the vehicle you are in, in the log next to what the mod makes of it (once per change, after
+// the mod's own detection had time to settle). Nothing uses it yet.
+static int vehEffective();
+static void machineLog() {
+    static unsigned known = 0;
+    static ULONGLONG due = 0;
+    static int nLog = 0;
+    static std::vector<std::string> listed;
+    const ULONGLONG now = GetTickCount64();
+    if (gamedata::seatChanged(known)) {
+        const gamedata::SeatInfo s = gamedata::seatInfo();
+        known = s.change;
+        if (nLog < 300) { nLog++; logf("machine: the game says mode %d, number %d, name '%s'", s.mode, s.seat, s.name.c_str()); }
+        if (s.all != listed && !s.all.empty()) {
+            listed = s.all;
+            std::string line;
+            for (size_t i = 0; i < s.all.size(); i++) {
+                line += " " + std::to_string(i) + "=" + (s.all[i].empty() ? "-" : s.all[i]);
+                if (line.size() > 300 || i + 1 == s.all.size()) { if (nLog < 300) { nLog++; logf("machine: this world has%s", line.c_str()); } line.clear(); }
+            }
+        }
+        due = now + 4000;
+    }
+    if (due && now >= due) {
+        due = 0;
+        const gamedata::SeatInfo s = gamedata::seatInfo();
+        const int v = vehEffective();
+        if (nLog < 300) {
+            nLog++;
+            logf("machine: '%s' (number %d, mode %d) is '%s' for the mod (in a cab %d, on a bike %d, drawn vehicle number %u, %u parts)", s.name.c_str(), s.seat, s.mode,
+                 v >= 0 ? kVehName[v] : "none", g_inVeh ? 1 : 0, g_riding ? 1 : 0, g_machOwner.load(), (unsigned)g_rcParts.size());
+        }
+    }
+}
 static void rideParts(const gamedata::MirrorScene &sc) {
+    machineLog();
     if (!g_riding || !sc.parts) return;
     g_ridePartsF = g_frame;
     g_ridePartsNow.clear();
@@ -11465,6 +11503,7 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     gamedata::setLogger(xrLogSink);
     if (g_seatStill && !g_flatOnly) gamedata::holdSeatsStill();  // before the game loads its vehicles
     if (!g_flatOnly) gamedata::hookMirrors(&rcFillMirror, &rcPlaced, &rideParts);
+    if (!g_flatOnly) gamedata::hookMachines();
     return 0;
 }
 
