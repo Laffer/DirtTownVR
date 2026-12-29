@@ -21,17 +21,16 @@
 
 using namespace Gdiplus;
 
-#define LAUNCHER_VERSION L"v1.1.8-test5"
+#define LAUNCHER_VERSION L"v1.1.8-test6"
 // v0.10.3: built twice. DT_FLAT = "DirtTown SimHub FFB.exe", the flat edition for players without a headset: the same mod files,
 // started without VR (DTVR_FLAT=1), and this window is its settings menu for SimHub motion, force feedback and the effects
 // (the game reloads vrprobe.ini while it runs).
 #ifdef DT_FLAT
 #define APP_TITLE L"Dirt Town: Flat Earth Edition"
-static const float W = 760.0f, H = 1000.0f;  // logical window size (scaled by the system DPI)
 #else
 #define APP_TITLE L"Dirt Town VR"
-static const float W = 760.0f, H = 1314.0f;  // logical window size (scaled by the system DPI)
 #endif
+static const float W = 960.0f, H = 790.0f;  // logical window size (scaled by the system DPI)
 
 // ---------------------------------------------------------------- state
 struct KeyRow { const char *i18nKey; const wchar_t *label; const char *ini; int def; int vk; };
@@ -45,7 +44,7 @@ static KeyRow g_keys[NKEYS] = {
     {"lc.key_flat", L"VR / FLAT SWITCH", "flat_key", VK_F10, VK_F10},
 };
 static const wchar_t *keyRowLabel(const KeyRow &k) { return i18n::trW(k.i18nKey, k.label); }
-struct Check { std::wstring label, hint; int state; bool isXr = false; };  // 0 ok, 1 warning, 2 missing
+struct Check { std::wstring label, hint; int state; int btn = 0; bool path = false; };  // state: 0 ok, 1 warning, 2 missing; btn: button that puts it right; path: the hint is a folder
 static std::vector<Check> g_checks;
 
 static HWND g_hwnd;
@@ -68,13 +67,10 @@ static bool g_useOvr = false;       // vrprobe.ini backend=openvr: talk to Steam
 static bool g_forceXr = true;       // start the game with XR_RUNTIME_JSON = SteamVR's OpenXR runtime
 static std::wstring g_steamXr;      // steamxr_win64.json of the SteamVR install
 
-#ifdef DT_FLAT
 static bool g_gameRun = false;
 static std::vector<std::pair<std::string, std::string>> g_live;  // vrprobe_status.txt of the running game (empty: not running the flat edition)
-static int g_tab = 0;                                              // 0 SimHub, 1 force feedback, 2 effects
 static std::string liveVal(const char *k) { for (auto &p : g_live) if (p.first == k) return p.second; return std::string(); }
-#endif
-enum { B_BROWSE = 1, B_INSTALL, B_LOG, B_LAUNCH, B_RESET, B_UNINSTALL, B_XRFORCE, B_COLLECT, B_MATCH, B_OVR, B_NEWS, B_SIMDEF, B_DIAG, B_FFB, B_FFBSTR, B_FFBWHEEL, B_FFBSTICK, B_FFBSTR2, B_MLOCK, B_KEY0 = 22, B_MUSDIR = 40, B_RADIO, B_LAUNCHFLAT, B_HIDESIM, B_HIDEFFB, B_UPDATE, B_LANG };
+enum { B_BROWSE = 1, B_INSTALL, B_LOG, B_LAUNCH, B_RESET, B_UNINSTALL, B_XRFORCE, B_COLLECT, B_MATCH, B_OVR, B_NEWS, B_SIMDEF, B_DIAG, B_MLOCK, B_KEY0 = 22, B_MUSDIR = 40, B_RADIO, B_LAUNCHFLAT, B_HIDESIM, B_HIDEFFB, B_UPDATE, B_LANG, B_FFBTEST, B_TAB0 = 60 };  // B_TAB0 + T_...
 struct Btn { int id; RectF r; };
 static std::vector<Btn> g_btns;
 
@@ -223,9 +219,9 @@ static int textToVk(const char *s, int def) {
 static std::wstring keyName(int vk) {
     if (vk >= VK_F1 && vk <= VK_F24) { wchar_t b[8]; swprintf(b, 8, L"F%d", vk - VK_F1 + 1); return b; }
     if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) { wchar_t b[12]; swprintf(b, 12, L"NUM %d", vk - VK_NUMPAD0); return b; }
-    UINT sc = MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC);
+    UINT sc = vk == VK_SNAPSHOT ? 0x37u : MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC);
     LONG lp = (LONG)(sc << 16);
-    if (vk == VK_INSERT || vk == VK_DELETE || vk == VK_HOME || vk == VK_END || vk == VK_PRIOR || vk == VK_NEXT || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN)
+    if (vk == VK_INSERT || vk == VK_DELETE || vk == VK_HOME || vk == VK_END || vk == VK_PRIOR || vk == VK_NEXT || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN || vk == VK_SNAPSHOT)
         lp |= (1 << 24);
     wchar_t b[64] = L"";
     if (GetKeyNameTextW(lp, b, 64) > 0) { std::wstring s = b; for (auto &c : s) c = (wchar_t)towupper(c); return s; }
@@ -385,7 +381,7 @@ static void refresh() {
 
     g_checks.clear();
     const bool game = !g_gameDir.empty() && fileExists(g_gameDir + L"dirttown.exe");
-    g_checks.push_back({i18n::trWS("lc.chk_game", L"DIRT TOWN FOUND"), game ? L"" : i18n::trWS("lc.chk_game_hint", L"Press BROWSE and pick the Dirt Town folder."), game ? 0 : 2});
+    g_checks.push_back({i18n::trWS("lc.chk_game", L"DIRT TOWN FOUND"), game ? g_gameDir : i18n::trWS("lc.chk_game_hint", L"Press BROWSE and pick the Dirt Town folder."), game ? 0 : 2, B_BROWSE, game});
 
     {
         const std::wstring pkgVer = hasModFiles(g_pkgDir) ? dllVersion(g_pkgDir + L"vrprobe.dll") : L"";
@@ -402,8 +398,10 @@ static void refresh() {
             else
                 g_checks.push_back({label, L"", 0});
         }
+        g_checks.back().btn = B_INSTALL;
     }
 
+    g_gameRun = processRunning(L"dirttown.exe");
 #ifdef DT_FLAT
     {
         const std::wstring ini = modIni();
@@ -415,7 +413,6 @@ static void refresh() {
             const bool dl = fileExists(workDir() + L"vrprobe_ffb_devices.txt");
             g_checks.push_back({i18n::trWS("lc.chk_ffb_dev", L"FORCE FEEDBACK DEVICES"), dl ? L"" : i18n::trWS("lc.chk_ffb_dev_hint", L"Start the game once: the mod lists your devices, then pick them on the FORCE FEEDBACK tab."), dl ? 0 : 1});
         }
-        g_gameRun = processRunning(L"dirttown.exe");
         g_live.clear();
         WIN32_FILE_ATTRIBUTE_DATA ad;
         const std::wstring st = workDir() + L"vrprobe_status.txt";
@@ -448,11 +445,11 @@ static void refresh() {
     if (xr.steam || vrInstalled) g_checks.push_back({i18n::trWS("lc.chk_steamvr", L"STEAMVR INSTALLED"), vrInstalled ? L"" : i18n::trWS("lc.chk_steamvr_hint", L"Install SteamVR from Steam (Library > Tools)."), vrInstalled ? 0 : 2});
     else g_checks.push_back({i18n::trWS("lc.chk_steamvr", L"STEAMVR INSTALLED"), i18n::trFmtW("lc.chk_steamvr_not_needed", L"Not needed: the game uses {0}.", {xr.name}), 0});
 
-    if (g_useOvr) g_checks.push_back({i18n::trWS("lc.chk_xr_not_used", L"OPENXR RUNTIME: NOT USED"), i18n::trWS("lc.chk_xr_ovr_hint", L"The OpenVR backend is on (USE OPENVR below): the game talks to SteamVR directly."), 0, true});
-    else if (xr.steam && xr.systemSteam) g_checks.push_back({i18n::trWS("lc.chk_xr_steamvr", L"OPENXR RUNTIME: STEAMVR"), L"", 0, true});
-    else if (xr.steam) g_checks.push_back({i18n::trWS("lc.chk_xr_steamvr", L"OPENXR RUNTIME: STEAMVR"), (xr.system.empty() ? i18n::trWS("lc.xr_no_sys_def", L"No system default") : i18n::trFmtW("lc.xr_sys_def", L"System default: {0}", {xr.system})) + L". " + i18n::trWS("lc.xr_force_steamvr", L"FORCE starts the game with SteamVR's."), 0, true});
-    else if (!xr.name.empty()) g_checks.push_back({i18n::trFmtW("lc.chk_xr_named", L"OPENXR RUNTIME: {0}", {upper(xr.name)}), i18n::trWS("lc.xr_force_off_hint", L"FORCE is off, so the game uses it. SteamVR is not needed."), 0, true});
-    else g_checks.push_back({i18n::trWS("lc.chk_xr", L"OPENXR RUNTIME"), i18n::trWS("lc.xr_none_hint", L"No OpenXR runtime is set: turn FORCE on to use SteamVR, or make your headset's app the OpenXR runtime."), 2, true});
+    if (g_useOvr) g_checks.push_back({i18n::trWS("lc.chk_xr_not_used", L"OPENXR RUNTIME: NOT USED"), i18n::trWS("lc.chk_xr_ovr_hint", L"The OpenVR backend is on (HEADSET tab): the game talks to SteamVR directly."), 0, B_TAB0 + 2});
+    else if (xr.steam && xr.systemSteam) g_checks.push_back({i18n::trWS("lc.chk_xr_steamvr", L"OPENXR RUNTIME: STEAMVR"), L"", 0, B_TAB0 + 2});
+    else if (xr.steam) g_checks.push_back({i18n::trWS("lc.chk_xr_steamvr", L"OPENXR RUNTIME: STEAMVR"), (xr.system.empty() ? i18n::trWS("lc.xr_no_sys_def", L"No system default") : i18n::trFmtW("lc.xr_sys_def", L"System default: {0}", {xr.system})) + L". " + i18n::trWS("lc.xr_force_steamvr", L"FORCE starts the game with SteamVR's."), 0, B_TAB0 + 2});
+    else if (!xr.name.empty()) g_checks.push_back({i18n::trFmtW("lc.chk_xr_named", L"OPENXR RUNTIME: {0}", {upper(xr.name)}), i18n::trWS("lc.xr_force_off_hint", L"FORCE is off, so the game uses it. SteamVR is not needed."), 0, B_TAB0 + 2});
+    else g_checks.push_back({i18n::trWS("lc.chk_xr", L"OPENXR RUNTIME"), i18n::trWS("lc.xr_none_hint", L"No OpenXR runtime is set: turn FORCE on (HEADSET tab) to use SteamVR, or make your headset's app the OpenXR runtime."), 2, B_TAB0 + 2});
 
     if (xr.steam || xr.name.empty()) {
         const bool run = processRunning(L"vrserver.exe") || processRunning(L"vrmonitor.exe");
@@ -1197,7 +1194,7 @@ static void doLaunch(bool flat = false) {
         setStatus(i18n::trFmtW(flat ? "lc.st_started_flat_vr" : "lc.st_started_vr",
                                flat ? L"Game started in flat mode (the VR / flat key switches to VR) with {0}{1}. Log: {2}vrprobe.log"
                                     : L"Game started with {0}{1}. Log: {2}vrprobe.log",
-                               {xrRuntime().name, g_useOvr ? L" (OpenVR)" : i18n::trWS("lc.as_openxr_rt", L" as the OpenXR runtime"), g_modDir}));
+                               {xrRuntime().name, g_useOvr ? L" (OpenVR)" : (L" " + i18n::trWS("lc.as_openxr_rt", L"as the OpenXR runtime")), g_modDir}));
 #endif
     } else {
         setStatus(i18n::trFmtW("lc.st_start_err", L"Could not start dirttown.exe (error {0}).", {std::to_wstring(GetLastError())}), true);
@@ -1216,6 +1213,9 @@ static Color cPaper(255, 238, 231, 208), cInk(255, 38, 34, 30), cGrey(255, 118, 
 
 static FontFamily *g_fam, *g_mono;
 
+#ifdef LAUNCHER_TEST
+static std::vector<std::wstring> g_clipped;  // texts that did not fit (tools/launcher_shots.cpp)
+#endif
 static void text(Graphics &g, const std::wstring &s, FontFamily *fam, float px, int style, const Color &c, float x, float y, float w, StringAlignment al = StringAlignmentNear, bool path = false) {
     Font f(fam, px, style, UnitPixel);
     SolidBrush b(c);
@@ -1224,16 +1224,29 @@ static void text(Graphics &g, const std::wstring &s, FontFamily *fam, float px, 
     sf.SetTrimming(path ? StringTrimmingEllipsisPath : StringTrimmingEllipsisCharacter);
     sf.SetFormatFlags(StringFormatFlagsNoWrap);
     g.DrawString(s.c_str(), -1, &f, RectF(x, y, w, px * 1.6f), &sf, &b);
+#ifdef LAUNCHER_TEST
+    INT n = 0;
+    RectF box;
+    g.MeasureString(s.c_str(), -1, &f, RectF(0, 0, w, px * 1.6f), &sf, &box, &n);
+    if (!path && n < (INT)s.size()) g_clipped.push_back(s);
+#endif
 }
 
-// Small option hint: wraps onto at most two lines inside its box (clipped there), so a long hint never runs past the window.
-static void hint(Graphics &g, const std::wstring &s, const Color &c, float x, float y, float w, bool bold = false) {
-    Font f(g_fam, 11.5f, bold ? FontStyleBold : FontStyleRegular, UnitPixel);
+// Wraps onto at most `lines` lines.
+static void wrapped(Graphics &g, const std::wstring &s, FontFamily *fam, float px, int style, const Color &c, float x, float y, float w, int lines) {
+    Font f(fam, px, style, UnitPixel);
     SolidBrush b(c);
     StringFormat sf;
     sf.SetTrimming(StringTrimmingEllipsisWord);
     sf.SetFormatFlags(StringFormatFlagsLineLimit);
-    g.DrawString(s.c_str(), -1, &f, RectF(x, y, w, 11.5f * 2.6f), &sf, &b);
+    const RectF r(x, y, w, px * 1.2f * lines + 2.0f);
+    g.DrawString(s.c_str(), -1, &f, r, &sf, &b);
+#ifdef LAUNCHER_TEST
+    INT n = 0;
+    RectF box;
+    g.MeasureString(s.c_str(), -1, &f, r, &sf, &box, &n);
+    if (n < (INT)s.size()) g_clipped.push_back(s);
+#endif
 }
 
 static void roundRect(GraphicsPath &p, float x, float y, float w, float h, float r) {
@@ -1261,14 +1274,11 @@ static void stampButton(Graphics &g, int id, const wchar_t *label, float x, floa
     Pen pen(cRed, filled ? 3.0f : 2.4f);
     g.DrawPath(&pen, &p);
     if (!filled) { GraphicsPath p2; roundRect(p2, x + 4, y + 4, w - 8, h - 8, 3); Pen p3(cRed, 1.0f); g.DrawPath(&p3, &p2); }
-    const float px = fitPx(g, label, filled ? 20.0f : 15.0f, w);
-    text(g, label, g_fam, px, FontStyleBold, solid ? cPaper : cRed, x, y + (h - px * 1.25f) / 2, w, StringAlignmentCenter);
+    const float px = fitPx(g, label, filled ? 20.0f : 15.0f, w > 40 ? w - 12 : w);
+    text(g, label, g_fam, px, FontStyleBold, solid ? cPaper : cRed, x, y + (h - px * 1.0f) / 2, w, StringAlignmentCenter);
 }
 
-static void label(Graphics &g, const wchar_t *s, float x, float y) { text(g, s, g_fam, 13.0f, FontStyleBold, cRed, x, y, 300); }
-
-#ifdef DT_FLAT
-// ---------------------------------------------------------------- flat edition: options (vrprobe.ini keys of the VR menu's SimHub and FFB tabs)
+// ---------------------------------------------------------------- the settings of the SIMHUB, FORCE FEEDBACK and EFFECTS tabs (vrprobe.ini, as in the VR menu)
 enum { K_TOG, K_INT, K_F1, K_WHEEL, K_STICK, K_VEH };
 struct FOpt { const char *i18nL, *i18nH; const wchar_t *label, *hint; const char *key; int kind; float def, lo, hi, step; const wchar_t *unit; };
 static const FOpt kSimOpts[] = {
@@ -1296,7 +1306,7 @@ static const char *kFxIni[10] = {"ffb_fx_centring_pct", "ffb_fx_damper_pct", "ff
                                  "ffb_fx_tool_stiffness_pct", "ffb_fx_tool_grind_pct", "ffb_fx_tool_thud_pct", "ffb_fx_bucket_empty_pct"};
 static const wchar_t *kVehLabel[8] = {L"AUTO", L"TRUCK", L"LOADERS", L"HAULER", L"DOZER", L"EXCAVATOR", L"HOOKLIFT TRUCK", L"DIRT BIKE"};
 static const char *kVehI18n[8] = {"val.auto", "veh.truck", "veh.loaders", "veh.hauler", "veh.dozer", "veh.excavator", "veh.hooklift", "veh.dirtbike"};
-enum { B_TAB0 = 60, B_FFBTEST = 64, B_OPT0 = 100, B_FX0 = 300 };  // option controls: B_OPT0 + tab * 40 + row * 4 + part; effects: B_FX0 + fx * 8 + column * 4 + part
+enum { B_OPT0 = 100, B_FX0 = 300 };  // option controls: B_OPT0 + tab * 40 + row * 4 + part; effects: B_FX0 + fx * 8 + column * 4 + part
 
 static std::wstring iniGetW(const char *key, const wchar_t *def = L"") {
     wchar_t b[256];
@@ -1348,8 +1358,13 @@ static const FOpt *tabOpts(int tab, int &n) {
     n = (int)(sizeof kFfbOpts / sizeof kFfbOpts[0]);
     return kFfbOpts;
 }
+static float optGet(const FOpt &o) {
+    float def = o.def;
+    if (strcmp(o.key, "ffb_stick_strength_pct") == 0) def = std::round(iniGetF("ffb_strength_pct", 70.0f) * iniGetF("ffb_stick_pct", 100.0f) / 100.0f);  // settings from before it had its own strength, as the mod
+    return iniGetF(o.key, def);
+}
 static std::wstring optText(const FOpt &o) {
-    const float v = iniGetF(o.key, o.def);
+    const float v = optGet(o);
     wchar_t b[64];
     if (o.kind == K_F1) swprintf(b, 64, L"%.1f%s", v, o.unit);
     else if (o.kind == K_VEH) { int k = (int)v; if (k < 0 || k > 7) k = 0; return upper(i18n::trWS(kVehI18n[k], kVehLabel[k])); }
@@ -1359,7 +1374,7 @@ static std::wstring optText(const FOpt &o) {
 // One step of an option: dir +1 / -1 (toggles and device lists ignore the sign of a click on their button).
 static void optStep(const FOpt &o, int dir) {
     if (o.kind == K_WHEEL || o.kind == K_STICK) { cycleDevice(o.kind == K_WHEEL, dir); return; }
-    float v = iniGetF(o.key, o.def);
+    float v = optGet(o);
     if (o.kind == K_TOG) v = v != 0.0f ? 0.0f : 1.0f;
     else if (o.kind == K_VEH) v = (float)(((int)v + 8 + dir) % 8);
     else {
@@ -1381,6 +1396,58 @@ static void fxStep(int i, int col, int dir) {
     iniSetF(fxKey(i, col).c_str(), v, false);
     setStatus(upper(i18n::trWS(kFxI18n[i], kFxLabel[i])) + (col ? i18n::trWS("flat.col_stick_sep", L", joystick: ") : i18n::trWS("flat.col_wheel_sep", L", wheel: ")) + std::to_wstring((int)v) + L" %  " + (g_live.empty() ? i18n::trWS("flat.applies_start", L"(applies when the game starts)") : i18n::trWS("flat.applied_live", L"(applied in game)")));
 }
+// ---------------------------------------------------------------- the window: index tabs on the left, one sheet per tab, launch buttons always in view
+enum { T_START, T_KEYS, T_HEADSET, T_SIM, T_FFB, T_FX, T_MUSIC, T_TOOLS };
+struct TabDef { int id; const char *i18nL, *i18nH; const wchar_t *label, *hint; };
+static const TabDef kTabs[] = {
+    {T_START, "ltab.start", "ltab.start_h", L"START", L"Everything the game needs, checked. Then launch."},
+#ifndef DT_FLAT
+    {T_KEYS, "ltab.keys", "ltab.keys_h", L"CONTROLS", L"Keys of the mod, and the mouse in the cab."},
+    {T_HEADSET, "ltab.headset", "ltab.headset_h", L"HEADSET", L"How the game reaches your headset."},
+#endif
+    {T_SIM, "flat.tab_simhub", "ltab.sim_h", L"SIMHUB", L"Vehicle motion for SimHub and a motion rig."},
+    {T_FFB, "flat.tab_ffb", "ltab.ffb_h", L"FORCE FEEDBACK", L"Forces on your wheel and joystick."},
+    {T_FX, "flat.tab_effects", "ltab.fx_h", L"EFFECTS", L"How strong each force is, 0 to 300 %."},
+#ifndef DT_FLAT
+    {T_MUSIC, "ltab.music", "ltab.music_h", L"MUSIC", L"The music player and radio in the cab."},
+#endif
+    {T_TOOLS, "ltab.tools", "ltab.tools_h", L"TOOLS", L"Logs for a problem report, what is new, and removing the mod."},
+};
+static const int NTABS = (int)(sizeof kTabs / sizeof kTabs[0]);
+static int g_tab = T_START;
+static const TabDef &curTab() { for (auto &t : kTabs) if (t.id == g_tab) return t; return kTabs[0]; }
+static void setTab(int id) { g_tab = id; g_capture = -1; g_hover = -1; }
+static void stepTab(int dir) {
+    int k = 0;
+    for (int i = 0; i < NTABS; i++) if (kTabs[i].id == g_tab) k = i;
+    setTab(kTabs[(k + NTABS + dir) % NTABS].id);
+}
+
+static const float PX = 206.0f, PY = 34.0f;           // the sheet of paper
+static const float CX = PX + 28.0f, CR = W - 18.0f - 28.0f, CW = CR - CX;  // its content, left / right / width
+static const float FY = H - 104.0f;                   // the rule above the status text and the launch buttons
+static const float ROW = 56.0f;
+
+static void dotLine(Graphics &g, float y) {
+    Pen dots(cDot, 1.4f);
+    dots.SetDashStyle(DashStyleDot);
+    g.DrawLine(&dots, CX, y, CR, y);
+}
+// One setting: name and explanation on the left, room for a control of width cw on the right. Returns the next row's y.
+static float row(Graphics &g, float y, float cw, const std::wstring &name, const std::wstring &expl, bool warn = false) {
+    text(g, name, g_fam, fitPx(g, name, 15.0f, CW - cw - 16), FontStyleBold, cInk, CX, y + 2, CW - cw - 12);
+    wrapped(g, expl, g_fam, 12.5f, warn ? FontStyleBold : FontStyleRegular, warn ? cRed : cGrey, CX, y + 20, CW - cw - 16, 2);
+    dotLine(g, y + ROW - 3);
+    return y + ROW;
+}
+static float toggleRow(Graphics &g, float y, int id, bool on, const std::wstring &name, const std::wstring &expl, bool warn = false) {
+    stampButton(g, id, on ? i18n::trW("lc.btn_on", L"ON") : i18n::trW("lc.btn_off", L"OFF"), CR - 90, y + 12, 90, 28, on);
+    return row(g, y, 90, name, expl, warn);
+}
+static float buttonRow(Graphics &g, float y, int id, const wchar_t *btn, const std::wstring &name, const std::wstring &expl, bool filled = false) {
+    stampButton(g, id, btn, CR - 190, y + 12, 190, 28, filled);
+    return row(g, y, 190, name, expl);
+}
 // a value with - and + buttons; the value box takes the mouse wheel
 static void stepper(Graphics &g, int idBase, const std::wstring &val, float x, float y, float w) {
     stampButton(g, idBase + 1, L"\x2212", x, y, 28, 26, false);
@@ -1394,74 +1461,159 @@ static void stepper(Graphics &g, int idBase, const std::wstring &val, float x, f
     text(g, val, g_mono, 14.0f, FontStyleBold, cInk, x + 32, y + 4, w - 64, StringAlignmentCenter);
     stampButton(g, idBase + 2, L"+", x + w - 28, y, 28, 26, false);
 }
-static void paintFlatTabs(Graphics &g, float y0) {
-    const wchar_t *tabs[3] = {i18n::trW("flat.tab_simhub", L"SIMHUB"), i18n::trW("flat.tab_ffb", L"FORCE FEEDBACK"), i18n::trW("flat.tab_effects", L"EFFECTS")};
-    const float tw = (W - 104) / 3.0f;
-    for (int t = 0; t < 3; t++) stampButton(g, B_TAB0 + t, tabs[t], 52 + t * tw + (t ? 4 : 0), y0, tw - 4, 32, g_tab == t);
-    float y = y0 + 44;
-    {   // live status line
-        std::wstring st;
-        Color c = cGrey;
-        if (!g_gameRun) st = i18n::trWS("flat.game_not_run", L"Game not running: changes apply when it starts.");
-        else if (g_live.empty()) st = i18n::trWS("flat.game_not_flat", L"Game running, but not the Flat Earth Edition (started from the VR launcher or Steam?): changes apply on the next start.");
-        else if (g_tab == 0) {
-            const std::string sh = liveVal("simhub"), veh = liveVal("vehicle");
-            st = i18n::trWS("flat.in_game_prefix", L"In game: ") + (sh == "2" ? i18n::trWS("val.sim_sending", L"sending motion") : (sh == "1" ? i18n::trWS("val.sim_idle", L"idle, not in a vehicle") : i18n::trWS("flat.sim_off", L"SimHub output off"))) + (veh != "-" && !veh.empty() ? L" (" + widen(veh) + L")" : L"");
-            c = sh == "2" ? cGreen : cGrey;
-        } else {
-            const std::string f = liveVal("ffb");
-            const bool isOff = f == "Off";
-            const bool dev = !isOff && !f.empty() && f.find(':') != std::string::npos;
-            st = i18n::trWS("flat.in_game_ffb_prefix", L"In game: force feedback ") + (isOff ? i18n::trWS("val.off", L"Off") : widen(f));
-            c = dev ? cGreen : (isOff ? cGrey : cAmber);
+
+static void paintStart(Graphics &g, float y) {
+    for (auto &c : g_checks) {
+        const Color col = c.state == 0 ? cGreen : (c.state == 1 ? cAmber : cRed);
+        const std::wstring st = c.state == 0 ? i18n::trWS("lc.st_ok", L"OK") : (c.state == 1 ? i18n::trWS("lc.st_check", L"CHECK") : i18n::trWS("lc.st_missing", L"MISSING"));
+        GraphicsState gs = g.Save();
+        g.TranslateTransform(CX + 38, y + 26);
+        g.RotateTransform(c.state == 0 ? -3.0f : 2.5f);
+        Pen sp(col, 2.0f);
+        GraphicsPath p;
+        roundRect(p, -38, -11, 76, 22, 3);
+        g.DrawPath(&sp, &p);
+        const float px = fitPx(g, st, 13.0f, 74);
+        text(g, st, g_fam, px, FontStyleBold, col, -38, -px * 0.55f, 76, StringAlignmentCenter);
+        g.Restore(gs);
+        const float tx = CX + 92, tw = CR - tx - (c.btn ? 182.0f : 0.0f);
+        const float ny = c.hint.empty() ? y + 16 : y + 4;
+        text(g, c.label, g_fam, fitPx(g, c.label, 15.0f, tw), FontStyleBold, cInk, tx, ny, tw + 4);
+        if (!c.hint.empty()) {
+            if (c.path) text(g, c.hint, g_mono, 12.0f, FontStyleRegular, cGrey, tx, y + 23, tw, StringAlignmentNear, true);
+            else wrapped(g, c.hint, g_fam, 12.5f, FontStyleRegular, cGrey, tx, y + 22, tw, 2);
         }
-        text(g, st, g_fam, 12.5f, FontStyleBold, c, 52, y, W - 104 - (g_tab == 1 ? 130 : 0));
-        if (g_tab == 1) stampButton(g, B_FFBTEST, liveVal("test") == "1" ? i18n::trW("flat.btn_testing", L"TESTING...") : i18n::trW("flat.btn_test_forces", L"TEST FORCES"), W - 52 - 124, y - 4, 124, 24, false);
-        y += 28;
+        if (c.btn) {
+            const wchar_t *bl = c.btn == B_BROWSE ? i18n::trW("lc.btn_browse", L"BROWSE") : c.btn == B_INSTALL ? i18n::trW("lc.btn_install_update", L"INSTALL AND UPDATE") : L"";
+            for (auto &t : kTabs) if (c.btn == B_TAB0 + t.id) bl = i18n::trW(t.i18nL, t.label);
+            stampButton(g, c.btn, bl, CR - 170, y + 12, 170, 28, c.state != 0 && (c.btn == B_BROWSE || c.btn == B_INSTALL));
+        }
+        y += ROW;
+        dotLine(g, y - 3);
     }
-    Pen dots(cDot, 1.4f);
-    dots.SetDashStyle(DashStyleDot);
-    if (g_tab < 2) {
-        int n = 0;
-        const FOpt *o = tabOpts(g_tab, n);
-        for (int r = 0; r < n; r++) {
-            const int id = B_OPT0 + g_tab * 40 + r * 4;
-            text(g, i18n::trWS(o[r].i18nL, o[r].label), g_fam, 15.0f, FontStyleBold, cInk, 52, y + 2, 420);
-            hint(g, i18n::trWS(o[r].i18nH, o[r].hint), cGrey, 52, y + 21, 430);
-            const float cx = W - 52 - 214;
-            if (o[r].kind == K_TOG) {
-                const bool on = iniGetF(o[r].key, o[r].def) != 0.0f;
-                stampButton(g, id, on ? i18n::trW("lc.btn_on", L"ON") : i18n::trW("lc.btn_off", L"OFF"), W - 52 - 90, y + 4, 90, 28, on);
-            } else if (o[r].kind == K_WHEEL || o[r].kind == K_STICK) {
-                std::wstring v = iniGetW(o[r].key);
-                v = v.empty() ? upper(i18n::trWS("val.auto", L"AUTO")) : (v == L"none" ? upper(i18n::trWS("val.none", L"NONE")) : v);
-                if (v.size() > 24) v = v.substr(0, 23) + L"\x2026";
-                stampButton(g, id, v.c_str(), cx, y + 4, 214, 28, false);
-            } else stepper(g, id, optText(o[r]), cx, y + 5, 214);
-            y += 52;
-            g.DrawLine(&dots, 52.0f, y - 6, W - 52.0f, y - 6);
-        }
-        if (g_tab == 0) {
-            stampButton(g, B_SIMDEF, i18n::trW("lc.btn_install_short", L"INSTALL"), W - 52 - 90, y + 4, 90, 28, false);
-            text(g, i18n::trWS("lc.opt_simdef", L"INSTALL SIMHUB DEFINITION"), g_fam, 15.0f, FontStyleBold, cInk, 52, y + 2, 420);
-            hint(g, i18n::trWS("flat.simdef_hint", L"Copies the definition and icon to SimHub's ExternalSims folder."), cGrey, 52, y + 21, 430);
-        }
-        return;
+#ifndef DT_FLAT
+    wrapped(g, i18n::trWS("lc.launch_flat_hint", L"LAUNCH FLAT starts the game in flat mode on the monitor (the VR menu key shows the SimHub / FFB menu). The VR / flat key or button switches to VR."), g_fam, 12.0f, FontStyleRegular, cGrey, CX, y + 10, CW, 3);
+#endif
+}
+
+#ifndef DT_FLAT
+static void paintKeys(Graphics &g, float y) {
+    text(g, i18n::trWS("lc.keybinds_hint", L"click a key, then press the new one  (Esc cancels)"), g_mono, 11.5f, FontStyleRegular, cGrey, CX, y, CW - 140);
+    stampButton(g, B_RESET, i18n::trW("lc.btn_reset_keys", L"RESET KEYS"), CR - 130, y - 6, 130, 26, false);
+    y += 30;
+    for (int i = 0; i < NKEYS; i++, y += 36) {
+        const std::wstring nm = keyRowLabel(g_keys[i]);
+        const float kw = 190, kx = CR - kw, kh = 26;
+        text(g, nm, g_fam, fitPx(g, nm, 15.0f, CW - kw - 16), FontStyleBold, cInk, CX, y + 4, CW - kw - 12);
+        g_btns.push_back({B_KEY0 + i, RectF(kx, y, kw, kh)});
+        const bool armed = g_capture == i, hot = g_hover == B_KEY0 + i;
+        GraphicsPath p;
+        roundRect(p, kx, y, kw, kh, 5);
+        SolidBrush fb(armed ? Color(255, 248, 226, 220) : (hot ? Color(255, 250, 244, 226) : Color(255, 246, 240, 222)));
+        g.FillPath(&fb, &p);
+        Pen kp(armed ? cRed : cInk, armed ? 2.4f : 1.8f);
+        g.DrawPath(&kp, &p);
+        text(g, armed ? i18n::trWS("lc.press_a_key", L"PRESS A KEY...") : keyName(g_keys[i].vk), g_mono, 14.0f, FontStyleBold, armed ? cRed : cInk, kx, y + 4, kw, StringAlignmentCenter);
+        dotLine(g, y + 31);
     }
-    text(g, upper(i18n::trWS("val.wheel", L"WHEEL")), g_fam, 13.0f, FontStyleBold, cRed, W - 52 - 290, y, 140, StringAlignmentCenter);
-    text(g, upper(i18n::trWS("val.joystick", L"JOYSTICK")), g_fam, 13.0f, FontStyleBold, cRed, W - 52 - 140, y, 140, StringAlignmentCenter);
-    hint(g, i18n::trWS("flat.fx_share_hint", L"Each effect's share, 0..300 %."), cGrey, 52, y, 260);
+    wrapped(g, i18n::trWS("lc.keybinds_pad_note", L"Controller, joystick and wheel buttons: set them in the VR menu (F4), Buttons tab (VR / flat switch: Bindings tab)."), g_fam, 12.0f, FontStyleRegular, cGrey, CX, y + 4, CW, 2);
+    y += 50;
+    dotLine(g, y - 3);
+    toggleRow(g, y, B_MLOCK, g_mouseLock, i18n::trWS("lc.opt_mlock", L"LOCK MOUSE LOOK IN THE COCKPIT"), i18n::trWS("lc.opt_mlock_h", L"The mouse does not turn the view while driving in the cockpit (from the start; the mouse block key still toggles it)."));
+}
+static void paintHeadset(Graphics &g, float y) {
+    std::wstring rt;
+    bool ok = true;
+    for (auto &c : g_checks) if (c.btn == B_TAB0 + T_HEADSET) { rt = c.label + (c.state ? L": " + i18n::trWS("lc.st_missing", L"MISSING") : L""); ok = c.state == 0; }
+    if (!rt.empty()) { text(g, rt, g_fam, 13.0f, FontStyleBold, ok ? cGreen : cRed, CX, y, CW); y += 28; }
+    y = toggleRow(g, y, B_XRFORCE, g_forceXr, i18n::trWS("lc.opt_force", L"FORCE STEAMVR AS THE OPENXR RUNTIME"), i18n::trWS("lc.opt_force_h", L"On: the game always uses SteamVR. Off: it uses your system's own OpenXR runtime, for example Virtual Desktop's."));
+    y = toggleRow(g, y, B_MATCH, g_matchFov, i18n::trWS("lc.opt_match_fov", L"MATCH HEADSET PROJECTION"), i18n::trWS("lc.opt_match_fov_h", L"Use if you have double vision in-game."));
+    toggleRow(g, y, B_OVR, g_useOvr, i18n::trWS("lc.opt_openvr", L"USE OPENVR INSTEAD OF OPENXR"), i18n::trWS("lc.opt_openvr_h", L"EXPERIMENTAL: no eye tracking (foveation stays centred). Menus, UI and loading screen are SteamVR overlays and may look off."), true);
+}
+static void paintMusic(Graphics &g, float y) {
+    y = buttonRow(g, y, B_MUSDIR, i18n::trW("lc.btn_folder", L"FOLDER"), i18n::trWS("lc.opt_music", L"MUSIC PLAYER"),
+                  (g_musFolder.empty() ? i18n::trWS("lc.opt_music_win_dir", L"Music: your Windows Music folder") : i18n::trFmtW("lc.opt_music_dir_fmt", L"Music: {0}", {g_musFolder})) + L". " + i18n::trWS("lc.opt_music_h", L"Media keys play / skip; more in the VR menu, Music tab."));
+    buttonRow(g, y, B_RADIO, i18n::trW("lc.btn_edit", L"EDIT"), i18n::trWS("lc.btn_radio_stations", L"RADIO STATIONS"), i18n::trWS("lc.opt_radio_h", L"Opens your list of internet radio stations in Notepad, one per line."));
+}
+#endif
+
+static void paintTools(Graphics &g, float y) {
+    y = buttonRow(g, y, B_COLLECT, i18n::trW("lc.btn_collect_logs", L"COLLECT LOGS"), i18n::trWS("lc.opt_collect", L"REPORT A PROBLEM"), i18n::trWS("lc.opt_collect_h", L"Puts all logs in one zip on your desktop. Serial numbers and your Windows user name are left out."));
+    y = buttonRow(g, y, B_LOG, i18n::trW("lc.btn_show_log", L"SHOW LOG"), i18n::trWS("lc.opt_log", L"LOG OF THE LAST GAME"), i18n::trWS("lc.opt_log_h", L"Opens vrprobe.log."));
+#ifndef DT_FLAT
+    y = toggleRow(g, y, B_DIAG, g_diagOff, i18n::trWS("lc.opt_diag", L"DISABLE DIAGNOSTICS"), i18n::trWS("lc.opt_diag_h", L"Stops the debug CSV traces and frame reports; vrprobe.log is still written. Keep this OFF when reporting a problem."));
+#endif
+    y = buttonRow(g, y, B_NEWS, i18n::trW("lc.btn_update_log", L"UPDATE LOG"), i18n::trWS("lc.opt_news", L"WHAT IS NEW"), i18n::trWS("lc.opt_news_h", L"What changed in every version."));
+    buttonRow(g, y, B_UNINSTALL, i18n::trW("lc.btn_uninstall", L"UNINSTALL"), i18n::trWS("lc.opt_uninst", L"REMOVE THE MOD"), i18n::trWS("lc.opt_uninst_h", L"Takes the mod files out of the game folder. The game itself is not touched; you are asked about your settings."));
+}
+
+// what the game is doing, above the SimHub and force feedback settings
+static float paintLive(Graphics &g, float y) {
+    std::wstring st;
+    Color c = cGrey;
+    if (!g_gameRun) st = i18n::trWS("flat.game_not_run", L"Game not running: changes apply when it starts.");
+#ifndef DT_FLAT
+    else if (g_live.empty()) { st = i18n::trWS("lc.game_run_vr", L"Game running: change this in the VR menu now, it can overwrite changes made here."); c = cAmber; }
+#endif
+    else if (g_live.empty()) st = i18n::trWS("flat.game_not_flat", L"Game running, but not the Flat Earth Edition (started from the VR launcher or Steam?): changes apply on the next start.");
+    else if (g_tab == T_SIM) {
+        const std::string sh = liveVal("simhub"), veh = liveVal("vehicle");
+        st = i18n::trWS("flat.in_game_prefix", L"In game: ") + (sh == "2" ? i18n::trWS("val.sim_sending", L"sending motion") : (sh == "1" ? i18n::trWS("val.sim_idle", L"idle, not in a vehicle") : i18n::trWS("flat.sim_off", L"SimHub output off"))) + (veh != "-" && !veh.empty() ? L" (" + widen(veh) + L")" : L"");
+        c = sh == "2" ? cGreen : cGrey;
+    } else {
+        const std::string f = liveVal("ffb");
+        const bool isOff = f == "Off";
+        const bool dev = !isOff && !f.empty() && f.find(':') != std::string::npos;
+        st = i18n::trWS("flat.in_game_ffb_prefix", L"In game: force feedback ") + (isOff ? i18n::trWS("val.off", L"Off") : widen(f));
+        c = dev ? cGreen : (isOff ? cGrey : cAmber);
+    }
+    float w = CW;
+#ifdef DT_FLAT
+    if (g_tab == T_FFB) {
+        stampButton(g, B_FFBTEST, liveVal("test") == "1" ? i18n::trW("flat.btn_testing", L"TESTING...") : i18n::trW("flat.btn_test_forces", L"TEST FORCES"), CR - 140, y - 4, 140, 26, false);
+        w -= 152;
+    }
+#endif
+    wrapped(g, st, g_fam, 12.0f, FontStyleBold, c, CX, y - 4, w, 2);
+    return y + 32;
+}
+static void paintOpts(Graphics &g, float y, int set) {
+    int n = 0;
+    const FOpt *o = tabOpts(set, n);
+    for (int r = 0; r < n; r++) {
+        const int id = B_OPT0 + set * 40 + r * 4;
+        const std::wstring name = i18n::trWS(o[r].i18nL, o[r].label), expl = i18n::trWS(o[r].i18nH, o[r].hint);
+        if (o[r].kind == K_TOG) { y = toggleRow(g, y, id, iniGetF(o[r].key, o[r].def) != 0.0f, name, expl); continue; }
+        const float cw = 230;
+        if (o[r].kind == K_WHEEL || o[r].kind == K_STICK) {
+            std::wstring v = iniGetW(o[r].key);
+            v = v.empty() ? upper(i18n::trWS("val.auto", L"AUTO")) : (v == L"none" ? upper(i18n::trWS("val.none", L"NONE")) : v);
+            if (v.size() > 26) v = v.substr(0, 25) + L"\x2026";
+            stampButton(g, id, v.c_str(), CR - cw, y + 12, cw, 28, false);
+        } else stepper(g, id, optText(o[r]), CR - cw, y + 13, cw);
+        y = row(g, y, cw, name, expl);
+    }
+    if (set == 0) y = buttonRow(g, y, B_SIMDEF, i18n::trW("lc.btn_install_short", L"INSTALL"), i18n::trWS("lc.opt_simdef", L"INSTALL SIMHUB DEFINITION"), i18n::trWS("lc.opt_simdef_h", L"Copies the Dirt Town SimHub definition and icon to a folder you choose. The SimHub profiles are placeholders."));
+#ifndef DT_FLAT
+    if (set == 0) toggleRow(g, y, B_HIDESIM, g_hideSim, i18n::trWS("lc.opt_hide_sim", L"HIDE SIMHUB TAB"), i18n::trWS("lc.opt_hide_sim_h", L"Leaves the SimHub tab out of the VR menu (applies next time the game starts; the monitor menu in flat play keeps it)."));
+    else toggleRow(g, y, B_HIDEFFB, g_hideFfb, i18n::trWS("lc.opt_hide_ffb", L"HIDE FFB AND FFB FX TABS"), i18n::trWS("lc.opt_hide_ffb_h", L"Leaves both force feedback tabs out of the VR menu (applies next time the game starts; the monitor menu in flat play keeps them)."));
+#endif
+}
+static void paintFx(Graphics &g, float y) {
+    text(g, upper(i18n::trWS("val.wheel", L"WHEEL")), g_fam, 13.0f, FontStyleBold, cRed, CR - 290, y, 140, StringAlignmentCenter);
+    text(g, upper(i18n::trWS("val.joystick", L"JOYSTICK")), g_fam, 13.0f, FontStyleBold, cRed, CR - 140, y, 140, StringAlignmentCenter);
     y += 24;
-    for (int i = 0; i < 10; i++) {
-        text(g, upper(i18n::trWS(kFxI18n[i], kFxLabel[i])), g_fam, 14.0f, FontStyleBold, cInk, 52, y + 5, W - 104 - 300);
-        for (int col = 0; col < 2; col++) stepper(g, B_FX0 + i * 8 + col * 4, std::to_wstring((int)(fxGet(i, col) + 0.5f)) + L" %", W - 52 - 290 + col * 150, y + 2, 140);
-        y += 36;
-        g.DrawLine(&dots, 52.0f, y - 4, W - 52.0f, y - 4);
+    for (int i = 0; i < 10; i++, y += 38) {
+        const std::wstring nm = upper(i18n::trWS(kFxI18n[i], kFxLabel[i]));
+        text(g, nm, g_fam, fitPx(g, nm, 14.0f, CW - 306), FontStyleBold, cInk, CX, y + 5, CW - 300);
+        for (int col = 0; col < 2; col++) stepper(g, B_FX0 + i * 8 + col * 4, std::to_wstring((int)(fxGet(i, col) + 0.5f)) + L" %", CR - 290 + col * 150, y + 2, 140);
+        dotLine(g, y + 33);
     }
 }
-// a click (dir +1, right click -1) or a wheel notch on a flat edition control; false: not one of them
-static bool flatClick(int id, int dir) {
-    if (id >= B_TAB0 && id < B_TAB0 + 3) { g_tab = id - B_TAB0; return true; }
+
+// a click (dir +1, right click -1) or a wheel notch on a tab or a setting of the tables above; false: not one of them
+static bool optClick(int id, int dir) {
+    if (id >= B_TAB0 && id <= B_TAB0 + T_TOOLS) { setTab(id - B_TAB0); return true; }
     if (id == B_FFBTEST) {
         if (g_live.empty()) { setStatus(i18n::trWS("flat.st_start_first", L"Start the game from this launcher first: the test runs in the game."), true); return true; }
         if (FILE *f = _wfopen((workDir() + L"vrprobe_ffbtest.req").c_str(), L"wb")) fclose(f);
@@ -1474,16 +1626,26 @@ static bool flatClick(int id, int dir) {
         return true;
     }
     if (id >= B_OPT0 && id < B_OPT0 + 80) {
-        const int k = id - B_OPT0, tab = k / 40, r = (k % 40) / 4, part = k % 4;
+        const int k = id - B_OPT0, set = k / 40, r = (k % 40) / 4, part = k % 4;
         int n = 0;
-        const FOpt *o = tabOpts(tab, n);
+        const FOpt *o = tabOpts(set, n);
         if (r >= n) return false;
         optStep(o[r], part == 1 ? -1 : (part == 2 ? 1 : dir));
         return true;
     }
     return false;
 }
-#endif
+
+// a small card on the board (language, update log)
+static void boardButton(Graphics &g, int id, const std::wstring &label, float y) {
+    g_btns.push_back({id, RectF(18, y, PX - 34, 28)});
+    GraphicsPath p;
+    roundRect(p, 18, y, PX - 34, 28, 4);
+    SolidBrush b(g_hover == id ? cPaper : Color(255, 200, 189, 163));
+    g.FillPath(&b, &p);
+    const float px = fitPx(g, label, 13.0f, PX - 44);
+    text(g, label, g_fam, px, FontStyleBold, cInk, 18, y + (28 - px * 1.0f) / 2, PX - 34, StringAlignmentCenter);
+}
 
 static void paint(HDC hdc) {
     const int pw = (int)(W * g_scale), ph = (int)(H * g_scale);
@@ -1494,192 +1656,112 @@ static void paint(HDC hdc) {
     g.ScaleTransform(g_scale, g_scale);
     g_btns.clear();
 
-    // clipboard board, paper sheet, metal clip
-    SolidBrush board(cBoard);
+    // clipboard board, paper sheet
+    SolidBrush board(cBoard), shadow(Color(90, 0, 0, 0)), paper(cPaper);
     g.FillRectangle(&board, 0.0f, 0.0f, W, H);
-    SolidBrush shadow(Color(90, 0, 0, 0)), paper(cPaper), ink(cInk);
-    g.FillRectangle(&shadow, 34.0f, 48.0f, W - 56.0f, H - 54.0f);
-    g.FillRectangle(&paper, 28.0f, 40.0f, W - 56.0f, H - 54.0f);
+    g.FillRectangle(&shadow, PX + 6, PY + 8, W - 18 - PX, H - 14 - PY);
+
+    // name, version and the index tabs
+    const Color cream(255, 238, 231, 208), dim(255, 190, 178, 152);
+    text(g, L"DIRT TOWN", g_fam, 30.0f, FontStyleBold, cream, 18, 24, PX - 20);
+#ifdef DT_FLAT
+    const std::wstring sub = i18n::trWS("lc.sub_flat", L"SIMHUB & FORCE FEEDBACK");
+#else
+    const std::wstring sub = L"VR  \x00B7  " + i18n::trWS("lc.sub_vr", L"LAUNCHER & SETUP");
+#endif
+    text(g, sub, g_fam, fitPx(g, sub, 13.0f, PX - 38), FontStyleBold, cream, 20, 60, PX - 26);
+    text(g, std::wstring(LAUNCHER_VERSION) + L" \x00B7 " + i18n::trWS("panel.mod_by_laffer", L"MOD BY LAFFER"), g_mono, 10.5f, FontStyleRegular, dim, 20, 80, PX - 22);
+    int worst = 0;
+    for (auto &c : g_checks) if (c.state > worst) worst = c.state;
+    for (int pass = 0; pass < 2; pass++) {  // the open tab last, on top of the sheet
+        float y = 112;
+        for (auto &t : kTabs) {
+            const bool on = g_tab == t.id;
+            const int id = B_TAB0 + t.id;
+            if (on == (pass == 1)) {
+                g_btns.push_back({id, RectF(on ? 14.0f : 22.0f, y, PX - (on ? 14.0f : 22.0f), 40)});
+                const float x = on ? 14.0f : 22.0f;
+                GraphicsPath p;
+                p.AddArc(x, y, 12.0f, 12.0f, 180, 90);
+                p.AddLine(PX + 4, y, PX + 4, y + 40);
+                p.AddArc(x, y + 28, 12.0f, 12.0f, 90, 90);
+                p.CloseFigure();
+                SolidBrush b(on ? cPaper : (g_hover == id ? Color(255, 222, 212, 186) : Color(255, 200, 189, 163)));
+                g.FillPath(&b, &p);
+                if (on) { SolidBrush mark(cRed); g.FillRectangle(&mark, x + 6, y + 9, 4.0f, 22.0f); }
+                const std::wstring nm = i18n::trWS(t.i18nL, t.label);
+                const float px = fitPx(g, nm, 15.0f, PX - x - 34);
+                text(g, nm, g_fam, px, FontStyleBold, cInk, x + 16, y + (40 - px * 1.0f) / 2, PX - x - 28);
+                if (t.id == T_START && worst) { SolidBrush dot(worst == 2 ? cRed : cAmber); g.FillEllipse(&dot, PX - 20, y + 15, 10.0f, 10.0f); }
+            }
+            y += 46;
+        }
+        if (!pass) g.FillRectangle(&paper, PX, PY, W - 18 - PX, H - 14 - PY);
+    }
+    if (g_updReady) stampButton(g, B_UPDATE, i18n::trFmtW("lc.btn_update_to", L"UPDATE TO {0}", {g_updTag}).c_str(), 18, H - 96, PX - 34, 34, true);
+    boardButton(g, B_LANG, i18n::trWS("lc.btn_lang_prefix", L"LANG: ") + i18n::upperW(i18n::curName()), H - 48);
+
+    // metal clip
+    const float mx = PX + (W - 18 - PX) / 2;
     GraphicsPath clip;
-    roundRect(clip, W / 2 - 66, 12, 132, 46, 8);
+    roundRect(clip, mx - 66, 10, 132, 40, 8);
     SolidBrush clipB(Color(255, 150, 148, 142)), clipD(Color(255, 96, 94, 90));
     g.FillPath(&clipB, &clip);
     Pen clipP(Color(255, 96, 94, 90), 2.0f);
     g.DrawPath(&clipP, &clip);
-    g.FillRectangle(&clipD, W / 2 - 40, 26.0f, 80.0f, 8.0f);
+    g.FillRectangle(&clipD, mx - 40, 23.0f, 80.0f, 7.0f);
 
-    // title
+    // heading of the tab
+    const TabDef &t = curTab();
+    text(g, i18n::trWS(t.i18nL, t.label), g_fam, 30.0f, FontStyleBold, cInk, CX - 2, 54, CW - 170);
+    text(g, i18n::trWS(t.i18nH, t.hint), g_fam, 13.0f, FontStyleRegular, cGrey, CX, 92, CW - 150);
 #ifdef DT_FLAT
-    text(g, L"DIRT TOWN", g_fam, 40.0f, FontStyleBold, cInk, 52, 62, 480);
-    text(g, i18n::trWS("lc.sub_flat", L"SIMHUB & FORCE FEEDBACK") + L"  \x00B7  " + LAUNCHER_VERSION + L"  \x00B7  " + i18n::trWS("panel.mod_by_laffer", L"MOD BY LAFFER"), g_mono, 12.0f, FontStyleRegular, cGrey, 54, 112, 560);
+    const bool stamp = true;
+    const std::wstring s1 = i18n::trWS("lc.stamp_flat_1", L"FLAT EARTH"), s2 = i18n::trWS("lc.stamp_flat_2", L"EDITION");
 #else
-    text(g, L"DIRT TOWN VR", g_fam, 40.0f, FontStyleBold, cInk, 52, 62, 480);
-    text(g, i18n::trWS("lc.sub_vr", L"LAUNCHER & SETUP") + L"  \x00B7  " + LAUNCHER_VERSION + L"  \x00B7  " + i18n::trWS("panel.mod_by_laffer", L"MOD BY LAFFER"), g_mono, 12.0f, FontStyleRegular, cGrey, 54, 112, 560);
+    const bool stamp = g_tab == T_START && worst == 0;  // stamped once everything on the list is in order
+    const std::wstring s1 = i18n::trWS("lc.stamp_vr", L"VR READY"), s2;
 #endif
-    {   // red stamp, a little crooked
+    if (stamp) {  // red, a little crooked
         GraphicsState st = g.Save();
-#ifdef DT_FLAT
-        g.TranslateTransform(W - 178, 106);  // the bigger stamp clears the UPDATE LOG button
-#else
-        g.TranslateTransform(W - 150, 96);
-#endif
+        g.TranslateTransform(CR - 66, 82);
         g.RotateTransform(-6.0f);
         Pen sp(cRed, 3.0f);
         GraphicsPath p;
-#ifdef DT_FLAT
-        roundRect(p, -78, -25, 156, 50, 5);
+        roundRect(p, -64, -22, 128, 44, 5);
         g.DrawPath(&sp, &p);
-        text(g, i18n::trWS("lc.stamp_flat_1", L"FLAT EARTH"), g_fam, 21.0f, FontStyleBold, cRed, -78, -23, 156, StringAlignmentCenter);
-        text(g, i18n::trWS("lc.stamp_flat_2", L"EDITION"), g_fam, 14.0f, FontStyleBold, cRed, -78, 2, 156, StringAlignmentCenter);
-#else
-        roundRect(p, -62, -22, 124, 44, 5);
-        g.DrawPath(&sp, &p);
-        const std::wstring vrStamp = i18n::trWS("lc.stamp_vr", L"VR READY");
-        text(g, vrStamp, g_fam, fitPx(g, vrStamp, 22.0f, 120), FontStyleBold, cRed, -62, -15, 124, StringAlignmentCenter);
-#endif
+        const float px = fitPx(g, s1, s2.empty() ? 22.0f : 18.0f, 122);
+        text(g, s1, g_fam, px, FontStyleBold, cRed, -64, s2.empty() ? -px * 0.55f : -20.0f, 128, StringAlignmentCenter);
+        if (!s2.empty()) text(g, s2, g_fam, 13.0f, FontStyleBold, cRed, -64, 1, 128, StringAlignmentCenter);
         g.Restore(st);
     }
     Pen rule1(cInk, 2.5f), rule2(cInk, 1.0f);
-    g.DrawLine(&rule1, 52.0f, 142.0f, W - 52.0f, 142.0f);
-    g.DrawLine(&rule2, 52.0f, 147.0f, W - 52.0f, 147.0f);
+    g.DrawLine(&rule1, CX, 116.0f, CR, 116.0f);
+    g.DrawLine(&rule2, CX, 121.0f, CR, 121.0f);
 
-    // language selector (right of the title) + update log / update buttons (top right)
-    {
-        const std::wstring langBtn = i18n::trWS("lc.btn_lang_prefix", L"LANG: ") + i18n::upperW(i18n::curName());
-#ifdef DT_FLAT
-        stampButton(g, B_LANG, langBtn.c_str(), 316, 80, 174, 22, false);
-#else
-        stampButton(g, B_LANG, langBtn.c_str(), 356, 80, 174, 22, false);
+    const float y = 132;
+    switch (g_tab) {
+#ifndef DT_FLAT
+        case T_KEYS: paintKeys(g, y + 6); break;
+        case T_HEADSET: paintHeadset(g, y + 2); break;
+        case T_MUSIC: paintMusic(g, y); break;
 #endif
+        case T_SIM: paintOpts(g, paintLive(g, y + 4), 0); break;
+        case T_FFB: paintOpts(g, paintLive(g, y + 4), 1); break;
+        case T_FX: paintFx(g, paintLive(g, y + 4)); break;
+        case T_TOOLS: paintTools(g, y); break;
+        default: paintStart(g, y); break;
     }
 
-    // game folder
-    label(g, i18n::trW("lc.sec_game_folder", L"GAME FOLDER"), 52, 158);
-    text(g, g_gameDir.empty() ? i18n::trWS("lc.game_not_found", L"(not found - press BROWSE)") : g_gameDir, g_mono, 13.0f, FontStyleRegular, g_gameDir.empty() ? cRed : cInk, 52, 180, 520, StringAlignmentNear, true);
-    stampButton(g, B_BROWSE, i18n::trW("lc.btn_browse", L"BROWSE"), W - 52 - 124, 170, 124, 32, false);
-    stampButton(g, B_NEWS, i18n::trW("lc.btn_update_log", L"UPDATE LOG"), W - 52 - 118, 44, 118, 22, false);
-    if (g_updReady) stampButton(g, B_UPDATE, i18n::trFmtW("lc.btn_update_to", L"UPDATE TO {0}", {g_updTag}).c_str(), W - 52 - 118 - 10 - 170, 44, 170, 22, true);
-
-    // checklist
-    label(g, i18n::trW("lc.sec_checklist", L"CHECKLIST"), 52, 222);
-    Pen dots(cDot, 1.4f);
-    dots.SetDashStyle(DashStyleDot);
-    float y = 246;
-    for (auto &c : g_checks) {
-        const Color col = c.state == 0 ? cGreen : (c.state == 1 ? cAmber : cRed);
-        const wchar_t *st = c.state == 0 ? i18n::trW("lc.st_ok", L"OK") : (c.state == 1 ? i18n::trW("lc.st_check", L"CHECK") : i18n::trW("lc.st_missing", L"MISSING"));
-        GraphicsState gs = g.Save();
-        g.TranslateTransform(52 + 36, y + 11);
-        g.RotateTransform(c.state == 0 ? -3.0f : 2.5f);
-        Pen sp(col, 2.0f);
-        GraphicsPath p;
-        roundRect(p, -36, -10, 72, 20, 3);
-        g.DrawPath(&sp, &p);
-        text(g, st, g_fam, wcslen(st) > 6 ? 11.0f : 13.0f, FontStyleBold, col, -36, wcslen(st) > 6 ? -8.0f : -9.0f, 72, StringAlignmentCenter);
-        g.Restore(gs);
-        text(g, c.label, g_fam, 15.0f, FontStyleBold, cInk, 140, y + 1, W - 140 - 52 - 132);
-        if (c.isXr) stampButton(g, B_XRFORCE, g_forceXr ? i18n::trW("lc.btn_force_on", L"FORCE: ON") : i18n::trW("lc.btn_force_off", L"FORCE: OFF"), W - 52 - 124, y - 1, 124, 24, false);
-        if (!c.hint.empty()) text(g, c.hint, g_fam, 12.0f, FontStyleRegular, cGrey, 140, y + 20, W - 140 - 52);
-        y += c.hint.empty() ? 28.0f : 42.0f;
-        g.DrawLine(&dots, 52.0f, y - 3, W - 52.0f, y - 3);
-    }
-
-#ifdef DT_FLAT
-    paintFlatTabs(g, y + 12.0f);
-#else
-    // keybinds
-    const float ky = y + 10.0f;  // worst case (every check with a hint) still ends above the buttons
-    label(g, i18n::trW("lc.sec_keybinds", L"KEYBINDS"), 52, ky);
-    text(g, i18n::trWS("lc.keybinds_hint", L"click a key, then press the new one  (Esc cancels)"), g_mono, 11.0f, FontStyleRegular, cGrey, 210, ky + 1, W - 210 - 52, StringAlignmentFar);
-    for (int i = 0; i < NKEYS; i++) {
-        const float ry = ky + 26 + i * 32.0f;
-        text(g, keyRowLabel(g_keys[i]), g_fam, 15.0f, FontStyleBold, cInk, 52, ry + 4, 268);
-        const float kx = 330, kw = 170, kh = 26;
-        g_btns.push_back({B_KEY0 + i, RectF(kx, ry, kw, kh)});
-        const bool armed = g_capture == i, hot = g_hover == B_KEY0 + i;
-        GraphicsPath p;
-        roundRect(p, kx, ry, kw, kh, 5);
-        SolidBrush fb(armed ? Color(255, 248, 226, 220) : (hot ? Color(255, 250, 244, 226) : Color(255, 246, 240, 222)));
-        g.FillPath(&fb, &p);
-        Pen kp(armed ? cRed : cInk, armed ? 2.4f : 1.8f);
-        g.DrawPath(&kp, &p);
-        Pen kb(Color(120, 38, 34, 30), 3.0f);
-        g.DrawLine(&kb, kx + 6, ry + kh + 1, kx + kw - 6, ry + kh + 1);
-        text(g, armed ? i18n::trWS("lc.press_a_key", L"PRESS A KEY...") : keyName(g_keys[i].vk), g_mono, 14.0f, FontStyleBold, armed ? cRed : cInk, kx, ry + 4, kw, StringAlignmentCenter);
-    }
-    stampButton(g, B_RESET, i18n::trW("lc.btn_reset_keys", L"RESET KEYS"), W - 52 - 124, ky + 26, 124, 32, false);
-    text(g, i18n::trWS("lc.keybinds_pad_note", L"Controller, joystick and wheel buttons: set them in the VR menu (F4), Buttons tab (VR / flat switch: Bindings tab)."), g_fam, 12.0f, FontStyleRegular, cGrey, 52, ky + 26 + NKEYS * 32.0f + 2, W - 104);
-
-    // option: match the headset projection (fixes double vision on some drivers)
-    {
-        const wchar_t *bOn = i18n::trW("lc.btn_on", L"ON"), *bOff = i18n::trW("lc.btn_off", L"OFF");
-        const float oy = ky + 26 + NKEYS * 32.0f + 26.0f;
-        stampButton(g, B_MATCH, g_matchFov ? bOn : bOff, 52, oy, 70, 28, g_matchFov);
-        text(g, i18n::trWS("lc.opt_match_fov", L"MATCH HEADSET PROJECTION"), g_fam, 15.0f, FontStyleBold, cInk, 136, oy + 1, 460);
-        hint(g, i18n::trWS("lc.opt_match_fov_h", L"Use if you have double vision in-game."), cGrey, 136, oy + 20, W - 136 - 52);
-        const float oy2 = oy + 50.0f;
-        stampButton(g, B_OVR, g_useOvr ? bOn : bOff, 52, oy2, 70, 28, g_useOvr);
-        text(g, i18n::trWS("lc.opt_openvr", L"USE OPENVR INSTEAD OF OPENXR"), g_fam, 15.0f, FontStyleBold, cInk, 136, oy2 + 1, 520);
-        hint(g, i18n::trWS("lc.opt_openvr_h", L"EXPERIMENTAL: no eye tracking (foveation stays centred). Menus, UI and loading screen are SteamVR overlays and may look off."), cRed, 136, oy2 + 20, W - 136 - 52, true);
-
-        const float oy3 = ky + 26 + NKEYS * 32.0f + 26.0f + 100.0f;
-        stampButton(g, B_SIMDEF, i18n::trW("lc.btn_install_short", L"INSTALL"), 52, oy3, 70, 28, false);
-        text(g, i18n::trWS("lc.opt_simdef", L"INSTALL SIMHUB DEFINITION"), g_fam, 15.0f, FontStyleBold, cInk, 136, oy3 + 1, 520);
-        hint(g, i18n::trWS("lc.opt_simdef_h", L"Copies the Dirt Town SimHub definition and icon to a folder you choose. The SimHub profiles are placeholders."), cGrey, 136, oy3 + 20, W - 136 - 52);
-        const float oy4 = oy3 + 50.0f;
-        stampButton(g, B_DIAG, g_diagOff ? bOn : bOff, 52, oy4, 70, 28, g_diagOff);
-        text(g, i18n::trWS("lc.opt_diag", L"DISABLE DIAGNOSTICS"), g_fam, 15.0f, FontStyleBold, cInk, 136, oy4 + 1, 520);
-        hint(g, i18n::trWS("lc.opt_diag_h", L"Stops the debug CSV traces and frame reports; vrprobe.log is still written. Keep this OFF when reporting a problem."), cGrey, 136, oy4 + 20, W - 136 - 52);
-        const float oy5 = oy4 + 50.0f;
-        stampButton(g, B_FFB, g_ffbOn ? bOn : bOff, 52, oy5, 70, 28, g_ffbOn);
-        text(g, i18n::trWS("lc.opt_ffb", L"FORCE FEEDBACK (WHEEL / FFB JOYSTICK)"), g_fam, 15.0f, FontStyleBold, cInk, 136, oy5 + 1, 520);
-        auto devLabel = [](const std::wstring &pre, const std::wstring &v) {
-            std::wstring n = v.empty() ? upper(i18n::trWS("val.auto", L"AUTO")) : (v == L"none" ? upper(i18n::trWS("val.none", L"NONE")) : v);
-            if (n.size() > 18) n = n.substr(0, 17) + L"\x2026";
-            return pre + n;
-        };
-        const std::wstring sl = std::to_wstring(g_ffbStr) + L"%", sl2 = std::to_wstring(g_ffbStr2) + L"%",
-                           wl = devLabel(i18n::trWS("lc.btn_wheel_prefix", L"WHEEL: "), g_ffbWheel),
-                           jl = devLabel(i18n::trWS("lc.btn_stick_prefix", L"STICK: "), g_ffbStick);
-        stampButton(g, B_FFBWHEEL, wl.c_str(), 136, oy5 + 24, 214, 22, false);
-        stampButton(g, B_FFBSTR, sl.c_str(), 354, oy5 + 24, 60, 22, false);
-        stampButton(g, B_FFBSTICK, jl.c_str(), 428, oy5 + 24, 214, 22, false);
-        stampButton(g, B_FFBSTR2, sl2.c_str(), 646, oy5 + 24, W - 52 - 646, 22, false);
-        const float oy6 = oy5 + 56.0f;
-        stampButton(g, B_MLOCK, g_mouseLock ? bOn : bOff, 52, oy6, 70, 28, g_mouseLock);
-        text(g, i18n::trWS("lc.opt_mlock", L"LOCK MOUSE LOOK IN THE COCKPIT"), g_fam, 15.0f, FontStyleBold, cInk, 136, oy6 + 1, 520);
-        hint(g, i18n::trWS("lc.opt_mlock_h", L"The mouse does not turn the view while driving in the cockpit (from the start; the mouse block key still toggles it)."), cGrey, 136, oy6 + 20, W - 136 - 52);
-        const float oy7 = oy6 + 50.0f;  // v0.9.99 music player
-        stampButton(g, B_MUSDIR, i18n::trW("lc.btn_folder", L"FOLDER"), 52, oy7, 70, 28, false);
-        text(g, i18n::trWS("lc.opt_music", L"MUSIC PLAYER"), g_fam, 15.0f, FontStyleBold, cInk, 136, oy7 + 1, 300);
-        stampButton(g, B_RADIO, i18n::trW("lc.btn_radio_stations", L"RADIO STATIONS"), W - 52 - 154, oy7, 154, 28, false);
-        hint(g, (g_musFolder.empty() ? i18n::trWS("lc.opt_music_win_dir", L"Music: your Windows Music folder") : i18n::trFmtW("lc.opt_music_dir_fmt", L"Music: {0}", {g_musFolder})) + L". " + i18n::trWS("lc.opt_music_h", L"Media keys play / skip; more in the VR menu, Music tab."), cGrey, 136, oy7 + 20, W - 136 - 52 - 154 - 8);
-        const float oy8 = oy7 + 50.0f;  // v1.0.31: VR menu tabs you do not use
-        stampButton(g, B_HIDESIM, g_hideSim ? bOn : bOff, 52, oy8, 70, 28, g_hideSim);
-        text(g, i18n::trWS("lc.opt_hide_sim", L"HIDE SIMHUB TAB"), g_fam, 15.0f, FontStyleBold, cInk, 136, oy8 + 1, 460);
-        hint(g, i18n::trWS("lc.opt_hide_sim_h", L"Leaves the SimHub tab out of the VR menu (applies next time the game starts; the monitor menu in flat play keeps it)."), cGrey, 136, oy8 + 20, W - 136 - 52);
-        const float oy9 = oy8 + 50.0f;
-        stampButton(g, B_HIDEFFB, g_hideFfb ? bOn : bOff, 52, oy9, 70, 28, g_hideFfb);
-        text(g, i18n::trWS("lc.opt_hide_ffb", L"HIDE FFB AND FFB FX TABS"), g_fam, 15.0f, FontStyleBold, cInk, 136, oy9 + 1, 460);
-        hint(g, i18n::trWS("lc.opt_hide_ffb_h", L"Leaves both force feedback tabs out of the VR menu (applies next time the game starts; the monitor menu in flat play keeps them)."), cGrey, 136, oy9 + 20, W - 136 - 52);
-    }
+    // status and launch, on every tab
+    g.DrawLine(&rule2, CX, FY, CR, FY);
+    float bx = CR - 160;
+    stampButton(g, B_LAUNCH, i18n::trW("lc.btn_launch", L"LAUNCH"), bx, FY + 18, 160, 50, true);
+#ifndef DT_FLAT
+    bx -= 158;
+    stampButton(g, B_LAUNCHFLAT, i18n::trW("lc.btn_launch_flat", L"LAUNCH FLAT"), bx, FY + 18, 148, 50, false);
 #endif
-
-    // buttons
-    const float by = H - 14 - 24 - 56;
-    stampButton(g, B_INSTALL, i18n::trW("lc.btn_install_update", L"INSTALL AND UPDATE"), 52, by, 176, 46, false);
-    stampButton(g, B_UNINSTALL, i18n::trW("lc.btn_uninstall", L"UNINSTALL"), 234, by, 120, 46, false);
-    stampButton(g, B_LOG, i18n::trW("lc.btn_show_log", L"SHOW LOG"), 360, by, 98, 46, false);
-    stampButton(g, B_COLLECT, i18n::trW("lc.btn_collect_logs", L"COLLECT LOGS"), 464, by, 126, 46, false);
-#ifdef DT_FLAT
-    stampButton(g, B_LAUNCH, i18n::trW("lc.btn_launch", L"LAUNCH"), 598, by, W - 52 - 598, 46, true);
-#else
-    stampButton(g, B_LAUNCH, i18n::trW("lc.btn_launch", L"LAUNCH"), 598, by, W - 52 - 598, 46, true);
-    stampButton(g, B_LAUNCHFLAT, i18n::trW("lc.btn_launch_flat", L"LAUNCH FLAT"), W - 52 - 170, by - 40, 170, 30, false);
-    hint(g, i18n::trWS("lc.launch_flat_hint", L"LAUNCH FLAT starts the game in flat mode on the monitor (the VR menu key shows the SimHub / FFB menu). The VR / flat key or button switches to VR."), cGrey, 52, by - 40, W - 52 - 170 - 60, true);
-#endif
-    g.DrawLine(&rule2, 52.0f, by + 56.0f, W - 52.0f, by + 56.0f);
-    text(g, g_status.empty() ? i18n::trWS("lc.st_ready", L"Ready.") : g_status, g_mono, 12.0f, FontStyleRegular, g_statusRed ? cRed : cGrey, 52, by + 60, W - 104, StringAlignmentNear, true);
+    wrapped(g, g_status.empty() ? i18n::trWS("lc.st_ready", L"Ready.") : g_status, g_mono, 11.5f, FontStyleRegular, g_statusRed ? cRed : cGrey, CX, FY + 12, bx - CX - 16, 5);
 
     Graphics wg(hdc);
     wg.DrawImage(&bmp, 0, 0, pw, ph);
@@ -1945,7 +2027,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_ERASEBKGND: return 1;
         case WM_UPD:
             if (w == 1) setStatus(i18n::trWS("lc.st_upd_dl", L"A newer version is out on GitHub: downloading it..."));
-            else if (w == 2) { g_updReady = true; setStatus(i18n::trFmtW("lc.st_upd_ready", L"Version {0} is downloaded: press UPDATE TO {0} (top right) to install it.", {g_updTag})); }
+            else if (w == 2) { g_updReady = true; setStatus(i18n::trFmtW("lc.st_upd_ready", L"Version {0} is downloaded: press UPDATE TO {0} (bottom left) to install it.", {g_updTag})); }
             else if (w == 3) setStatus(i18n::trWS("lc.st_upd_fail", L"A newer version is out, but the download failed. Get it from github.com/Laffer/DirtTownVR/releases."), true);
             else if (w == 4) setStatus(i18n::trFmtW("lc.st_upd_refused", L"Update refused ({0}): not a genuine release?", {g_updWhy}), true);
             return 0;
@@ -1963,9 +2045,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_LBUTTONDOWN: {
             const int id = hit((short)LOWORD(l), (short)HIWORD(l));
             if (id < 0) { if (g_capture >= 0) { g_capture = -1; InvalidateRect(h, nullptr, FALSE); } return 0; }
-#ifdef DT_FLAT
-            if (flatClick(id, 1)) { InvalidateRect(h, nullptr, FALSE); return 0; }
-#endif
+            if (optClick(id, 1)) { InvalidateRect(h, nullptr, FALSE); return 0; }
             if (id >= B_KEY0 && id < B_KEY0 + NKEYS) { g_capture = id - B_KEY0; setStatus(i18n::trFmtW("lc.st_press_new_key", L"Press the new key for {0}. Esc cancels.", {keyRowLabel(g_keys[g_capture])})); SetFocus(h); return 0; }
             g_capture = -1;
             if (id == B_LANG) {
@@ -1986,8 +2066,10 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             else if (id == B_UNINSTALL) doUninstall();
             else if (id == B_LOG) doLog();
             else if (id == B_COLLECT) doCollect();
-            else if (id == B_LAUNCH) doLaunch();
-            else if (id == B_LAUNCHFLAT) doLaunch(true);
+            else if (id == B_LAUNCH || id == B_LAUNCHFLAT) {
+                doLaunch(id == B_LAUNCHFLAT);
+                if (g_gameDir.empty() || g_modDir.empty()) setTab(T_START);  // what is missing is listed there
+            }
             else if (id == B_RESET) doReset();
             else if (id == B_NEWS) showNews();
             else if (id == B_UPDATE) applyUpdate();
@@ -2012,42 +2094,6 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 WritePrivateProfileStringW(L"vr", L"cockpit_mouse_lock", g_mouseLock ? L"1" : L"0", modIni().c_str());
                 setStatus(i18n::trWS(g_mouseLock ? "lc.st_mlock_on" : "lc.st_mlock_off", g_mouseLock ? L"Mouse look locked in the cockpit (applies next time the game starts; also in the VR menu, 1st pers. tab)." : L"Mouse look in the cockpit unlocked (applies next time the game starts)."));
             }
-            else if (id == B_FFB) {
-                g_ffbOn = !g_ffbOn;
-                WritePrivateProfileStringW(L"vr", L"ffb_on", g_ffbOn ? L"1" : L"0", modIni().c_str());
-                setStatus(i18n::trWS(g_ffbOn ? "lc.st_ffb_on" : "lc.st_ffb_off", g_ffbOn ? L"Force feedback ON (applies next time the game starts). Close other FFB software (Pit House, SimHub wheel FFB) first." : L"Force feedback OFF (applies next time the game starts)."));
-            }
-            else if (id == B_FFBSTR || id == B_FFBSTR2) {
-                int &v = id == B_FFBSTR ? g_ffbStr : g_ffbStr2;
-                v = v >= 200 ? 20 : (v / 10) * 10 + 10;
-                WritePrivateProfileStringW(L"vr", id == B_FFBSTR ? L"ffb_strength_pct" : L"ffb_stick_strength_pct", std::to_wstring(v).c_str(), modIni().c_str());
-                setStatus(i18n::trFmtW(id == B_FFBSTR ? "lc.st_wstr_fmt" : "lc.st_sstr_fmt",
-                                       id == B_FFBSTR ? L"Wheel force feedback strength {0} % (click to step 20..200 %; also in the VR menu, FFB tab)."
-                                                      : L"Joystick force feedback strength {0} % (click to step 20..200 %; also in the VR menu, FFB tab).",
-                                       {std::to_wstring(v)}));
-            }
-            else if (id == B_FFBWHEEL || id == B_FFBSTICK) {
-                // choices: auto, every device the mod found last time (vrprobe_ffb_devices.txt), none
-                std::vector<std::wstring> opt{L""};
-                FILE *f = _wfopen((workDir() + L"vrprobe_ffb_devices.txt").c_str(), L"rb");
-                if (f) {
-                    char line[256];
-                    while (fgets(line, sizeof line, f)) {
-                        std::string l = line;
-                        while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
-                        if (!l.empty()) opt.push_back(utf8w(l));
-                    }
-                    fclose(f);
-                }
-                opt.push_back(L"none");
-                std::wstring &cur = id == B_FFBWHEEL ? g_ffbWheel : g_ffbStick;
-                size_t k = 0;
-                for (size_t i = 0; i < opt.size(); i++) if (opt[i] == cur) { k = i; break; }
-                cur = opt[(k + 1) % opt.size()];
-                WritePrivateProfileStringW(L"vr", id == B_FFBWHEEL ? L"ffb_wheel" : L"ffb_stick", cur.c_str(), modIni().c_str());
-                setStatus(std::wstring(id == B_FFBWHEEL ? i18n::trW("lc.st_wheel_prefix", L"Wheel: ") : i18n::trW("lc.st_stick_prefix", L"Joystick: ")) + (cur.empty() ? i18n::trWS("val.auto", L"auto") : (cur == L"none" ? i18n::trWS("val.none", L"none") : cur)) +
-                          (opt.size() <= 2 ? L"  " + i18n::trWS("lc.st_no_ffb_list", L"(no device list yet: start the game once with force feedback ON)") : L""));
-            }
             else if (id == B_DIAG) {
                 g_diagOff = !g_diagOff;
                 WritePrivateProfileStringW(L"vr", L"diagnostics", g_diagOff ? L"0" : L"1", modIni().c_str());
@@ -2067,10 +2113,9 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             InvalidateRect(h, nullptr, FALSE);
             return 0;
         }
-#ifdef DT_FLAT
         case WM_RBUTTONDOWN: {  // one step down
             const int id = hit((short)LOWORD(l), (short)HIWORD(l));
-            if (id >= 0 && flatClick(id, -1)) InvalidateRect(h, nullptr, FALSE);
+            if (id >= B_OPT0 && optClick(id, -1)) InvalidateRect(h, nullptr, FALSE);
             return 0;
         }
         case WM_MOUSEWHEEL: {
@@ -2084,14 +2129,19 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 const int r = ((id - B_OPT0) % 40) / 4;
                 ok = r < n && o[r].kind != K_TOG && o[r].kind != K_WHEEL && o[r].kind != K_STICK;
             }
-            if (ok && flatClick(id, GET_WHEEL_DELTA_WPARAM(w) > 0 ? 1 : -1)) InvalidateRect(h, nullptr, FALSE);
+            if (ok && optClick(id, GET_WHEEL_DELTA_WPARAM(w) > 0 ? 1 : -1)) InvalidateRect(h, nullptr, FALSE);
             return 0;
         }
-#endif
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {
-            if (g_capture < 0) break;
             const int vk = (int)w;
+            if (g_capture < 0) {  // the tabs from the keyboard
+                const bool ctab = vk == VK_TAB && GetKeyState(VK_CONTROL) < 0;
+                if (m != WM_KEYDOWN || !(ctab || vk == VK_UP || vk == VK_DOWN)) break;
+                stepTab(vk == VK_UP || (ctab && GetKeyState(VK_SHIFT) < 0) ? -1 : 1);
+                InvalidateRect(h, nullptr, FALSE);
+                return 0;
+            }
             if (vk == VK_ESCAPE) { g_capture = -1; setStatus(i18n::trWS("lc.st_cancelled", L"Cancelled.")); return 0; }
             if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LWIN || vk == VK_RWIN || vk == VK_CAPITAL || vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON) return 0;
             for (int i = 0; i < NKEYS; i++)
@@ -2132,11 +2182,13 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
         g_scale = (float)GetDeviceCaps(sdc, LOGPIXELSX) / 96.0f;
         ReleaseDC(nullptr, sdc);
         if (g_scale < 1.0f) g_scale = 1.0f;
-        {   // v0.9.98: shrink to fit the screen's work area (the window is taller than a 1080p screen at 100 %)
+        {   // v0.9.98: shrink to fit the screen's work area (small screens, large display scaling)
             RECT wa;
             if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
                 const float avail = (float)(wa.bottom - wa.top) - 48.0f;  // room for the title bar and frame
                 if (avail > 400.0f && H * g_scale > avail) g_scale = avail / H;
+                const float wide = (float)(wa.right - wa.left) - 16.0f;
+                if (wide > 400.0f && W * g_scale > wide) g_scale = wide / W;
             }
         }
 

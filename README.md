@@ -10,9 +10,9 @@ Tested headsets:
 - Pimax Dream Air on SteamVR (main development headset)
 - Pico 4 with Virtual Desktop (VDXR, Virtual Desktop's own OpenXR runtime)
 
-Other OpenXR headsets and runtimes should work but are untested. With VDXR, set FORCE in the launcher to OFF so the game uses VDXR instead of SteamVR.
+Other OpenXR headsets and runtimes should work but are untested. With VDXR, turn FORCE STEAMVR off in the launcher (HEADSET tab) so the game uses VDXR instead of SteamVR.
 
-**Languages:** English, French, German, Spanish and Italian, for the launcher and the in-game VR menu. Click **LANG** next to the title in the launcher to switch. The translations were made with AI by [bret17](https://github.com/bret17) and may contain mistakes; corrections are welcome. To add a language, copy `mod\lang\en.ini` to `mod\lang\<code>.ini`, set `lang_name` and translate the values (UTF-8, keep `%s`, `%d` and `{0}`). Anything missing is shown in English.
+**Languages:** English, French, German, Spanish and Italian, for the launcher and the in-game VR menu. Click **LANG** at the bottom left of the launcher to switch. The translations were made with AI by [bret17](https://github.com/bret17) and may contain mistakes; corrections are welcome. To add a language, copy `mod\lang\en.ini` to `mod\lang\<code>.ini`, set `lang_name` and translate the values (UTF-8, keep `%s`, `%d` and `{0}`). Anything missing is shown in English.
 
 **No headset?** The Flat Earth Edition (`DirtTown SimHub FFB.exe`) runs the game on the monitor with only the SimHub motion output and
 force feedback. See "Flat Earth Edition" below.
@@ -25,7 +25,7 @@ force feedback. See "Flat Earth Edition" below.
 
 - Windows 10/11, a GPU that runs the game well at the headset's resolution (the game is drawn twice per frame).
 - Dirt Town (Early Access), Steam version, Direct3D 12 (the default). The demo is still found by the launcher but is no longer tested.
-- SteamVR installed, or another OpenXR runtime such as Virtual Desktop's VDXR. The launcher starts the game with SteamVR's OpenXR runtime by default (FORCE: ON), so SteamVR does not have to be the system default; turn FORCE off to use the system's active runtime.
+- SteamVR installed, or another OpenXR runtime such as Virtual Desktop's VDXR. The launcher starts the game with SteamVR's OpenXR runtime by default (FORCE STEAMVR, HEADSET tab), so SteamVR does not have to be the system default; turn FORCE off to use the system's active runtime.
 - Optional: SimHub, for motion rigs / bass shakers.
 
 ## 2. Install
@@ -43,18 +43,39 @@ To update, download the new zip and press INSTALL AND UPDATE again: the MOD FILE
 
 ## 3. Launcher (`DirtTown vr launcher.exe`)
 
-A small program in the look of the game's menus:
-- **Updates:** at start the launcher asks GitHub for the latest release. If it is newer, it downloads and unpacks it next to the launcher (`update` folder) and shows **UPDATE TO vX** at the top right. Press it (with the game closed): the new files replace this release folder, the launcher restarts and installs the new mod files into the game. Turn the check off with `check_updates=0` under `[launcher]` in `DirtTownVR.ini`. Since v1.1.1 every update must be **signed**: the launcher downloads the release's `.zip.sig` too and checks it against the Dirt Town VR release key built into the launcher before unpacking anything. The private key is kept offline (not on GitHub), so even a hacked GitHub account cannot push an update; an unsigned or changed zip is deleted and the launcher says "Update refused".
+A small program in the look of the game's menus. The tabs are on the left; the status line, **LAUNCH** and **LAUNCH FLAT** stay in view on every tab.
+A dot on the START tab means something on the checklist needs attention. The arrow keys (or Ctrl + Tab) change the tab too.
+
+**START**
+- **Checklist:** game found, mod files installed (and up to date), SteamVR installed, the OpenXR runtime the game will use, and that runtime running. Without FORCE and with another runtime as the system default (e.g. Virtual Desktop), it checks that runtime instead of SteamVR, and LAUNCH only warns about the runtime actually used. Each problem has its fix written next to it.
 - **Game folder:** found automatically through Steam's library folders, or set with BROWSE (remembered in `DirtTownVR.ini`).
-- **Install mod files:** copies `vrprobe.dll`, `SDL3_real.dll` and the `simhub` folder into the game folder (an existing `vrprobe.ini` is never overwritten). Close the game first.
-- **Checklist:** game found, mod files installed (and up to date), SteamVR installed, the OpenXR runtime the game will use, and that runtime running. With FORCE off and another runtime as the system default (e.g. Virtual Desktop), it checks that runtime instead of SteamVR, and LAUNCH only warns about the runtime actually used. Each problem has its fix written next to it.
-- **Keybinds:** click a key (recenter, VR menu, first person, mouse block, screenshot), press the new key. They are saved straight into `vrprobe.ini`; RESET KEYS restores the defaults. Do this while the game is closed. Controller, joystick and wheel buttons are set in the VR menu (Buttons tab).
-- **Uninstall:** removes `vrprobe.dll`, `SDL3_real.dll` and the `simhub` folder from the game folder (after a confirmation), and optionally your settings and logs. The game itself is not touched.
-- **Force SteamVR as the OpenXR runtime** (FORCE: ON, the default): the game is started with `XR_RUNTIME_JSON` pointing at SteamVR's own OpenXR file, so it works even when another runtime is the system default. No admin rights or registry changes.
-- **Match headset projection:** a switch under the keybinds. Turn it on if you have double vision in-game (it is the same setting as in the VR menu, View tab). It takes effect the next time the game starts.
-- **Installed version:** the MOD FILES line shows which version is in the game folder. If it differs from the version in this package, the line turns to a warning and tells you to press INSTALL AND UPDATE.
-- **Launch / Show log:** LAUNCH starts `dirttown.exe` with the mod (it warns if SteamVR is not running). SHOW LOG opens `vrprobe.log`.
-- **Collect logs:** COLLECT LOGS zips `vrprobe.log`, `vrprobe_couple_trace.csv`, `vrprobe.ini`, SteamVR's `vrcompositor.txt` and `vrserver.txt`, and an `info.txt` into `DirtTownVR-logs-<date>-<time>.zip` on your desktop. Send that zip when reporting a problem. Device serial numbers and your Windows user name in folder paths are replaced with `<serial 1>`... and `<user>`; hardware models and drivers stay in.
+- **INSTALL AND UPDATE:** copies `vrprobe.dll`, `SDL3_real.dll` and the `simhub` folder into the game folder (an existing `vrprobe.ini` is never overwritten). Close the game first. The MOD FILES line shows which version is in the game folder and warns if it differs from this package.
+
+**CONTROLS**
+- **Keys:** click a key (recenter, VR menu, first person, mouse block, screenshot, VR / flat switch), press the new key. They are saved straight into `vrprobe.ini`; RESET KEYS restores the defaults. Do this while the game is closed. Controller, joystick and wheel buttons are set in the VR menu (Buttons tab).
+- **Lock mouse look in the cockpit:** the mouse does not turn the view while you drive.
+
+**HEADSET**
+- **Force SteamVR as the OpenXR runtime** (on by default): the game is started with `XR_RUNTIME_JSON` pointing at SteamVR's own OpenXR file, so it works even when another runtime is the system default. No admin rights or registry changes.
+- **Match headset projection:** turn it on if you have double vision in-game (it is the same setting as in the VR menu, View tab). It takes effect the next time the game starts.
+- **Use OpenVR instead of OpenXR:** experimental.
+
+**SIMHUB, FORCE FEEDBACK, EFFECTS**
+- The same settings as in the VR menu's SimHub, FFB and FFB fx tabs (see section 6), INSTALL SIMHUB DEFINITION, and switches that hide those tabs in the VR menu. Change them here while the game is closed: in VR the game keeps its own copy and saves over them.
+
+**MUSIC**
+- The music folder and the list of radio stations.
+
+**TOOLS**
+- **COLLECT LOGS** zips `vrprobe.log`, `vrprobe_couple_trace.csv`, `vrprobe.ini`, SteamVR's `vrcompositor.txt` and `vrserver.txt`, and an `info.txt` into `DirtTownVR-logs-<date>-<time>.zip` on your desktop. Send that zip when reporting a problem. Device serial numbers and your Windows user name in folder paths are replaced with `<serial 1>`... and `<user>`; hardware models and drivers stay in.
+- **SHOW LOG** opens `vrprobe.log`. **DISABLE DIAGNOSTICS** stops the extra debug files.
+- **UPDATE LOG** shows what changed in every version.
+- **UNINSTALL** removes `vrprobe.dll`, `SDL3_real.dll` and the `simhub` folder from the game folder (after a confirmation), and optionally your settings and logs. The game itself is not touched.
+
+**Bottom of the window**
+- **Updates:** at start the launcher asks GitHub for the latest release. If it is newer, it downloads and unpacks it next to the launcher (`update` folder) and shows **UPDATE TO vX** at the bottom left. Press it (with the game closed): the new files replace this release folder, the launcher restarts and installs the new mod files into the game. Turn the check off with `check_updates=0` under `[launcher]` in `DirtTownVR.ini`. Since v1.1.1 every update must be **signed**: the launcher downloads the release's `.zip.sig` too and checks it against the Dirt Town VR release key built into the launcher before unpacking anything. The private key is kept offline (not on GitHub), so even a hacked GitHub account cannot push an update; an unsigned or changed zip is deleted and the launcher says "Update refused".
+- **LANG** switches the language.
+- **LAUNCH** starts `dirttown.exe` with the mod (it warns if the VR runtime is not running); **LAUNCH FLAT** starts it on the monitor.
 
 ## 4. Launch
 
@@ -148,8 +169,8 @@ time. Right click on the title puts it back in the centre.
 
 ### Music player (Music tab)
 - Plays **your own music** (MP3, FLAC, WAV, M4A / AAC / ALAC, WMA; OGG / Opus if Windows has the codec) or **internet radio** (MP3 / AAC streams) inside the game, with Windows' own decoders. Nothing extra to install.
-- **Music folder**: your Windows Music folder, or choose one with FOLDER in the launcher (MUSIC PLAYER row). Subfolders are included. "Music folder [5 = rescan]" in the Music tab reads it again.
-- **Radio stations**: `radio.txt` next to `vrprobe.ini`, one station per line as `Name | stream address` (http or https; .pls / .m3u links work). RADIO STATIONS in the launcher opens it in Notepad; an example list is created on first use: English simulator radios first (TruckersFM, Simulator Radio, TruckSimFM, BigRig FM, TruckStopRadio), then country, easy listening, dance, rock, synthwave, ambient, deep house and five more SomaFM stations. "Radio stations [5 = reload]" reads it again.
+- **Music folder**: your Windows Music folder, or choose one with FOLDER in the launcher (MUSIC tab). Subfolders are included. "Music folder [5 = rescan]" in the Music tab reads it again.
+- **Radio stations**: `radio.txt` next to `vrprobe.ini`, one station per line as `Name | stream address` (http or https; .pls / .m3u links work). EDIT next to RADIO STATIONS in the launcher (MUSIC tab) opens it in Notepad; an example list is created on first use: English simulator radios first (TruckersFM, Simulator Radio, TruckSimFM, BigRig FM, TruckStopRadio), then country, easy listening, dance, rock, synthwave, ambient, deep house and five more SomaFM stations. "Radio stations [5 = reload]" reads it again.
 - **Controls**: the keyboard media keys (play / pause, next, previous) work by default. Source switch and show / hide player keys can be set in the Bindings tab, and all five on controller / joystick / wheel buttons in the Buttons tab. The Music tab has play / pause, next, previous, source, volume, shuffle and the popup settings.
 - **Popup**: a card under your view shows the track or station, artist and album (radio: the song now playing), progress, state and volume for a few seconds whenever something changes (popup time, default 5 s). The show / hide player key keeps it up until pressed again. It is hidden while the VR menu is open and in flat mode. "Player opacity" (Music tab, 10..100 %) makes the card see-through, in the cab too.
 - **In the cab**: in a vehicle (cockpit view), choose "Place player in this cab" in the Music tab. The menu closes and the card follows your view for 3 seconds: look at the dashboard spot you want, and it stays there, moving with the vehicle like a car radio. The card shows a 24 h clock (the PC's time). Each cab gets its own spot and is recognised by its parts when you get in again (4 on the row clears it). "Player in the cab" sets when it shows there: Always (default), On changes, or Off. "Placing distance" sets how far ahead it is put. To fit it over the cab's own radio, use the rows under it: "Cab player size" (this cab's card width, 0.5 cm steps), "Height" (its height on its own: a wider card gives the text more room, a taller one shows a large clock below; without a placed cab it sets new spots and the popup, as % of the width, ini `music_height_pct`) and Move left / right, down / up, away / nearer (0.5 cm) and Turn, Tilt, Roll (1 degree), in the card's own directions; hold 4 / 6 to repeat. Hold **Shift** for fine steps (1 mm, 0.1 degree); Left / Right arrow do the same in the open menu. While one of these rows is selected the card stays visible with the menu open. It needs the cockpit position lock (on by default); elsewhere the popup shows under your view.
@@ -163,7 +184,7 @@ time. Right click on the title puts it back in the centre.
 - Experimental: SimHub output is **off by default**. Turn it on in the SimHub tab. The live pitch / roll / speed being sent is shown there.
 
 **SimHub setup**
-0. (Optional) **INSTALL SIMHUB DEFINITION** in the launcher copies `Dirt Town.simdef` and `icon.jpg` to a folder you choose (it opens at SimHub's `ExternalSims` folder if it exists).
+0. (Optional) **INSTALL SIMHUB DEFINITION** in the launcher (SIMHUB tab) copies `Dirt Town.simdef` and `icon.jpg` to a folder you choose (it opens at SimHub's `ExternalSims` folder if it exists).
 1. Keep the `simhub` folder (with `Dirt Town.simdef` and `icon.jpg`) next to `vrprobe.dll`. The mod registers the definition when the game starts (a `.simlink` file under `%LocalAppData%\SimHub\ExternalSims\Registrations`). Restart SimHub once afterwards so it picks the game up.
 2. In SimHub, pick "Dirt Town" as the game, set up your motion profile(s).
 3. In the VR panel, SimHub tab: switch "SimHub motion output" on.
@@ -175,13 +196,13 @@ time. Right click on the title puts it back in the centre.
 game with no VR at all: the game looks and plays exactly as normal, and the mod only reads the vehicle for the SimHub motion
 output and the force feedback (wheel and FFB joystick).
 - SteamVR is not needed and is never started.
-- The launcher is the settings menu. Three tabs hold every SimHub, force feedback and effect setting of the VR menu:
+- The launcher is the settings menu. START has the checklist and the installation, TOOLS the logs; three tabs hold every SimHub, force feedback and effect setting of the VR menu:
   - **SIMHUB:** motion output on / off, UDP port, motion strength, tilt limit, motion smoothing, view switch smoothing, vehicle for the SimHub profile, and INSTALL SIMHUB DEFINITION.
   - **FORCE FEEDBACK:** on / off, wheel and joystick device and strength, invert direction, force feedback in third person, and TEST FORCES (runs in the game).
   - **EFFECTS:** each effect's share for the wheel and the joystick (0..300 %).
 - Click **-** / **+**, or turn the mouse wheel over a value (right click also steps down). Changes are saved to `vrprobe.ini` at once,
   and a game started from this launcher picks them up within a second, so you can tune the forces while driving.
-  The line under the tabs shows what the game is doing (sending motion, which vehicle, the force feedback devices).
+  The line at the top of those tabs shows what the game is doing (sending motion, which vehicle, the force feedback devices).
 - **In-game menu:** press the VR menu key (**F4** by default) or hold LB + RB on a gamepad while playing. The SimHub, FFB and FFB fx tabs of the
   VR menu appear over the game. Control it with the mouse (click, wheel), the numpad (7 / 9 tab, 8 / 2 select, 4 / 6 change, 5 action) or the
   gamepad (D-pad, A, LB / RB, B closes). The mouse stays in the menu while it is open. Closing it saves only the SimHub and force feedback
@@ -212,12 +233,12 @@ restarting. The game then uses its own camera and field of view, renders at 100 
 with the present mode the game chose (normally vsync), and the mod does not hide your character or block the mouse.
 The headset shows a "FLAT MODE" panel. The same key or button switches back to VR. The VR menu key (or the gamepad VR menu gesture) shows
 the SimHub, FFB and FFB fx tabs of the VR menu over the game on the monitor.
-Rebind the key in the launcher (KEYBINDS, VR / FLAT SWITCH) or in the VR menu Bindings tab. A controller, joystick or
+Rebind the key in the launcher (CONTROLS tab, VR / FLAT SWITCH) or in the VR menu Bindings tab. A controller, joystick or
 wheel button and its hold time go in the Buttons tab (`flat_key`, `bind6_*` in vrprobe.ini).
 Force feedback, SimHub output and controller bindings keep working in flat mode. LAUNCH starts in VR; **LAUNCH FLAT** in the launcher
 starts in flat mode (the headset stays connected, so the VR / flat key switches to VR at any time).
 
-If you do not use SimHub or force feedback, the launcher options **HIDE SIMHUB TAB** and **HIDE FFB AND FFB FX TABS** leave those
+If you do not use SimHub or force feedback, the launcher options **HIDE SIMHUB TAB** (SIMHUB tab) and **HIDE FFB AND FFB FX TABS** (FORCE FEEDBACK tab) leave those
 tabs out of the VR menu from the next game start (the monitor menu in flat mode keeps them).
 
 ## 8. Settings file
