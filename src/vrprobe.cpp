@@ -40,6 +40,7 @@
 #include "rear_cam_defaults.h"
 #include "aim_depth_dxil.h"
 #include "air.h"
+#include "tree.h"
 #include "core/SDL_core_unsupported.h"
 #include "video/SDL_video_unsupported.h"
 #include "dynapi/SDL_dynapi_unsupported.h"
@@ -86,7 +87,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test10"
+#define VR_VERSION "v1.1.8-test11"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -1160,6 +1161,7 @@ static void saveRest() {
     iniPutF("look_plant_shade", g_air.inner);
     iniPutF("grass_height", g_air.grassTall);
     iniPutF("grass_sway", g_air.grassSway);
+    iniPutF("tree_sway", g_air.treeSway);
     iniPutI("fov_mode", g_fovMode);
     iniPutI("fov_inner_pct", g_fovInner);
     iniPutI("fov_outer_pct", g_fovOuter);
@@ -1500,6 +1502,7 @@ static void loadSettings() {
         g_air.inner = clampf(iniF("look_plant_shade", d.inner), 0.0f, 1.0f);
         g_air.grassTall = clampf(iniF("grass_height", d.grassTall), 0.5f, 2.0f);
         g_air.grassSway = clampf(iniF("grass_sway", d.grassSway), 0.0f, 3.0f);
+        g_air.treeSway = clampf(iniF("tree_sway", d.treeSway), 0.0f, 3.0f);
     }
     if (!g_rcRes || g_frame == 0) g_rcRes = ((int)clampf(iniF("rear_cam_resolution", 512.0f), 128.0f, 1024.0f) + 15) / 16 * 16;
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
@@ -2420,6 +2423,7 @@ static const SDL_FColor *airMark(void *p) {
     if (g_grassPipe.count(p)) return on ? &air::kGrassMark : &air::kNoMark;
     return nullptr;
 }
+static bool g_treeVs = false;  // the game's trees are drawn with our shader (src/tree.h)
 static unsigned long long g_airWaterFrame = ~0ull;  // last frame with water in the picture
 static SDL_GPUTexture *g_airShadow = nullptr;     // the game's shadow map, as bound in this frame's scene pass
 static unsigned long long g_airShadowFrame = ~0ull, g_airFrame = ~0ull;  // g_airFrame: last frame ours was drawn
@@ -3189,7 +3193,6 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
     for (int j = 0; j < 3; j++) { f[28 + j] = -Ve[2][j] - (sx / a) * Ve[0][j] - (sy / c) * Ve[1][j]; f[16 + j] = Ve[0][j] / a; f[20 + j] = Ve[1][j] / c; }  // centre ray, ray basis
     if (!patchCamPos) {
         air::eyeDistance(f, t);
-        if (g_camFull && g_air.graphics) air::grassBlock(f, g_air.grassTall, g_air.grassSway);
         static int nTold = 0;
         static float told = 0.0f;
         if (eye == 0 && nTold < 6 && std::fabs(t[2] - told) > 0.25f) { nTold++; told = t[2]; logf("looks: distances are the eye's, %.2f m from the game camera's", -t[2]); }
@@ -5074,12 +5077,13 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
     {171, 196, 197, 178, 198, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
-    {219, 214, 215, 216, 217, 218, 220, 221, 222, 223, 224, 211, 208, 209, 210, 205, 206, 207, 213, -1},  // all of it on/off; contact shadows, soft shadows, wet shores, ground detail, shine; plants: light through leaves, patches, inner shade, grass height, sway; water: murkiness, reflections, reflectivity, ripples; clouds: on, amount, thickness; quality
+    {219, 214, 215, 216, 217, 218, 220, 221, 222, 223, 224, 225, 211, 208, 209, 210, 205, 206, 207, 213, -1},  // all of it on/off; contact shadows, soft shadows, wet shores, ground detail, shine; plants: light through leaves, patches, inner shade, grass height, sway, tree sway; water: murkiness, reflections, reflectivity, ripples; clouds: on, amount, thickness; quality
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
     if (id == 17 || id == 27 || id == 19) return !(g_camHook && gamecam::status() == 2);
-    if ((id >= 205 && id <= 218) || (id >= 220 && id <= 224)) return g_air.graphics;  // everything under the master switch
+    if (id == 225 && !g_treeVs) return false;  // another version of the game's shaders
+    if ((id >= 205 && id <= 218) || (id >= 220 && id <= 225)) return g_air.graphics;  // everything under the master switch
     return true;
 }
 static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the end)
@@ -5089,7 +5093,7 @@ static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the 
 }
 static int tabCount(int t) { int n = 0; while (tabItem(t, n) > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
 static int panelCurItem() { return tabItem(g_panelTab, g_panelSel); }
-static float &lookValue(int id, air::Settings &s = g_air) { return id == 214 ? s.contact : id == 215 ? s.soft : id == 216 ? s.shore : id == 217 ? s.detail : id == 220 ? s.leaf : id == 221 ? s.patches : id == 222 ? s.inner : id == 223 ? s.grassTall : id == 224 ? s.grassSway : s.shine; }
+static float &lookValue(int id, air::Settings &s = g_air) { return id == 214 ? s.contact : id == 215 ? s.soft : id == 216 ? s.shore : id == 217 ? s.detail : id == 220 ? s.leaf : id == 221 ? s.patches : id == 222 ? s.inner : id == 223 ? s.grassTall : id == 224 ? s.grassSway : id == 225 ? s.treeSway : s.shine; }
 static float lookDefault(int id) { air::Settings d; return lookValue(id, d); }
 static bool rcTabOpen() { return g_panelTab == 11; }
 // v1.0.24: on the monitor (flat edition, or flat mode of the VR edition) the menu is drawn over the game, with only the SimHub, FFB and
@@ -5366,6 +5370,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 222: snprintf(name, ns, "%s  [5]", tr("item.look_plant_shade", "Shade in grass and trees")); if (g_air.inner > 0.0f) snprintf(val, vs, "%.0f %%", g_air.inner * 100.0f); else snprintf(val, vs, "%s", sOff); break;
         case 223: snprintf(name, ns, "%s  [5]", tr("item.grass_height", "Grass height")); snprintf(val, vs, "%.0f %%", g_air.grassTall * 100.0f); break;
         case 224: snprintf(name, ns, "%s  [5]", tr("item.grass_sway", "Grass sway in the wind")); snprintf(val, vs, "%.0f %%", g_air.grassSway * 100.0f); break;
+        case 225: snprintf(name, ns, "%s  [5]", tr("item.tree_sway", "Tree sway in the wind")); if (g_air.treeSway > 0.0f) snprintf(val, vs, "%.0f %%", g_air.treeSway * 100.0f); else snprintf(val, vs, "%s", sOff); break;
         case 213: { const char *q[] = {tr("val.low", "Low"), tr("val.medium", "Medium"), tr("val.high", "High")}; snprintf(name, ns, "%s", tr("item.air_quality", "Graphics quality")); snprintf(val, vs, "%s", q[g_air.quality]); break; }
         case 198: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_in_veh", "Camera in this vehicle")); snprintf(val, vs, "%s", rcS().on ? sOn : sOff); break;
         case 194: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_flip", "Mirror the picture")); snprintf(val, vs, "%s", rcS().flip ? sOn : sOff); break;
@@ -5618,7 +5623,7 @@ static void panelAdjust(int i, int d) {
         case 210: g_air.ripples = clampf(std::round(g_air.ripples * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
         case 211: g_air.murk = clampf(std::round(g_air.murk * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
         case 223: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.5f, 2.0f); break; }
-        case 224: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 3.0f); break; }
+        case 224: case 225: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 3.0f); break; }
         case 220: case 221: case 222: case 214: case 215: case 216: case 217: case 218: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break; }
         case 213: g_air.quality = (int)clampf((float)(g_air.quality + d), 0.0f, 2.0f); break;
         case 198: { RcSet &r = rcEdit(); r.on = !r.on; break; }
@@ -5695,7 +5700,7 @@ static void panelAction(int i) {
     else if (i == 219) { g_air.graphics = !g_air.graphics; logf("graphics improvements: %s", g_air.graphics ? "on" : "off"); }
     else if (i == 205) { g_air.clouds = !g_air.clouds; logf("clouds: %s", g_air.clouds ? "on" : "off"); }
     else if (i == 208) { g_air.water = !g_air.water; logf("water reflections: %s", g_air.water ? "on" : "off"); }
-    else if (i == 223 || i == 224) { lookValue(i) = lookDefault(i); logf("looks: item %d %.2f", i, lookValue(i)); }
+    else if (i >= 223 && i <= 225) { lookValue(i) = lookDefault(i); logf("looks: item %d %.2f", i, lookValue(i)); }
     else if ((i >= 214 && i <= 218) || (i >= 220 && i <= 222)) { float &v = lookValue(i); v = v > 0.0f ? 0.0f : lookDefault(i); logf("looks: item %d %.2f", i, v); }
     else if (i == 198) { RcSet &r = rcEdit(); r.on = !r.on; logf("reverse camera: %s in cab %d", r.on ? "used" : "not used", g_rcCabCur + 1); }
     else if (i == 195) rcReset();
@@ -10386,6 +10391,18 @@ static void SDLCALL H_SDL_EndGPURenderPass(SDL_GPURenderPass *a) {
 }
 
 static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SDL_GPUShaderCreateInfo *ci) {
+    if (ci && ci->stage == SDL_GPU_SHADERSTAGE_VERTEX && ci->code && ci->format == SDL_GPU_SHADERFORMAT_DXIL && !g_flatOnly) {  // trees that sway
+        const tree::Code t = tree::replacement(ci->code, ci->code_size);
+        if (t.code) {
+            SDL_GPUShaderCreateInfo mine = *ci;
+            mine.code = t.code;
+            mine.code_size = t.size;
+            SDL_GPUShader *sh = g_real.SDL_CreateGPUShader(dev, &mine);
+            Lock l;
+            if (sh) { g_treeVs |= t.code == g_tree_vs; logf("trees: %s replaced by the one with sway", t.name); return sh; }
+            logf("trees: %s could not be replaced (%s), the game's own is used", t.name, g_real.SDL_GetError());
+        }
+    }
     SDL_GPUShader *sh = g_real.SDL_CreateGPUShader(dev, ci);
     if (!sh || !ci || ci->stage != SDL_GPU_SHADERSTAGE_FRAGMENT || !ci->code || ci->code_size == 0) return sh;
     static const char *kWater[] = {"water_fs", "water_patch_fs", "water_flow_fs", "water_patch_culvert_fs", "sky_fs", "outline_fs", "terrain_fs", "terrain_fs_sheet", "terrain_culvert_fs",
@@ -10941,7 +10958,23 @@ static void SDLCALL H_SDL_BlitGPUTexture(SDL_GPUCommandBuffer *a, const SDL_GPUB
 }
 
 static void SDLCALL H_SDL_PushGPUVertexUniformData(SDL_GPUCommandBuffer *a, Uint32 b, const void *c, Uint32 d) {
-    float buf[kCamMax / 4];
+    float buf[kCamMax / 4], plants[532];
+    if (b == 0 && c && d == sizeof plants && g_xrOk && !g_flat && !g_flatOnly && g_air.graphics) {  // grass and trees: in every pass alike (picture, shadows, mirrors)
+        memcpy(plants, c, sizeof plants);
+        air::grassBlock(plants, g_air.grassTall, g_air.grassSway);
+        plants[tree::kSway] = g_treeVs ? g_air.treeSway : 0.0f;
+        c = plants;
+        static bool told = false;
+        static float at[4] = {};
+        const float *p = plants + 64;
+        if (!told && g_treeVs && g_frame > 600) {  // the wind is worked out from these: they must be alike in all passes of a frame
+            static unsigned long long f0 = ~0ull;
+            static unsigned n = 0;
+            if (f0 != g_frame) { if (n > 1) { told = true; logf("trees: %u passes of a frame agree on place and time", n); } f0 = g_frame; n = 0; }
+            if (n && (std::fabs(at[0] - p[0]) > 0.001f || std::fabs(at[1] - p[2]) > 0.001f || at[2] != p[6])) { told = true; logf("trees: passes of a frame differ: place %.3f %.3f / %.3f %.3f, time %.3f / %.3f", at[0], at[1], p[0], p[2], at[2], p[6]); }
+            at[0] = p[0]; at[1] = p[2]; at[2] = p[6]; n++;
+        }
+    }
     const void *use = c;
     { Lock l; if (c) { if (g_collect) scanUniform("VERT", a, b, c, d); if (g_dual) recPush(a, 0, b, c, d); 
         if (b == 0) {  // the next object: the hiding ends

@@ -1,5 +1,6 @@
 // air_test.cpp - tests for the parts of src/air.h that need no graphics card.
 #include "air.h"
+#include "tree.h"
 #include "test.h"
 
 #include <vector>
@@ -131,6 +132,12 @@ TEST(grass_height_and_sway_scale_the_games_own) {
     CHECK(b[39 * 4 + 1] == 157 * 1.5f && b[39 * 4 + 3] == 0.0f);
     b[157] = c[157]; b[159] = c[159];
     CHECK(b == c);
+}
+
+TEST(tree_shaders_replace_only_the_ones_they_were_written_after) {
+    CHECK(tree::kSway == 62 * 4 + 1 && tree::hash("a", 1) == 0xaf63dc4c8601ec8cull);
+    std::vector<unsigned char> any(12632, 7);
+    CHECK(!tree::replacement(any.data(), any.size()).code && !tree::replacement(any.data(), 9124).code && !tree::replacement(any.data(), 100).code);
 }
 
 TEST(looks_each_have_an_off_switch) {

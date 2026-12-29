@@ -52,6 +52,7 @@ struct Settings {
     float inner = 0.5f;         // shade between blades and inside treetops
     float grassTall = 1.0f;     // times the game's, 0.5 .. 2
     float grassSway = 1.0f;     // times the game's, 0 .. 3
+    float treeSway = 1.0f;      // the game's trees stand still; 1: 0.16 m at 10 m up, 0 .. 3
     bool looks() const { return contact > 0.0f || soft > 0.0f || shore > 0.0f || detail > 0.0f || shine > 0.0f || leaf > 0.0f || patches > 0.0f || inner > 0.0f; }
     bool any() const { return graphics && (clouds || water || looks()); }
 };
