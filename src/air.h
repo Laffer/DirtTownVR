@@ -49,6 +49,23 @@ inline void lowSize(int quality, Uint32 w, Uint32 h, Uint32 &lw, Uint32 &lh) {
     lw = std::max<Uint32>((w + d - 1) / d, 16);
     lh = std::max<Uint32>((h + d - 1) / d, 16);
 }
+// The game's water writes a normal 0.4 long, and so do parts of its ground, grass and machines. To tell the water apart, its pipelines
+// get this blend state on the normal / distance target: the normal times the pass's blend constant, the distance as it is. With SDL's
+// default constant (1) nothing changes; with kWaterMark it is 0.36 long, which nothing else is.
+static const SDL_FColor kWaterMark = {0.9f, 0.9f, 0.9f, 1.0f};
+inline bool markWater(SDL_GPUColorTargetDescription &t) {
+    SDL_GPUColorTargetBlendState &b = t.blend_state;
+    if (t.format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT || b.enable_blend) return false;
+    b.enable_blend = true;
+    b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_CONSTANT_COLOR;
+    b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+    b.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+    b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    return true;
+}
+
 inline void waterSize(int quality, Uint32 w, Uint32 h, Uint32 &lw, Uint32 &lh) {
     const Uint32 d = quality <= 0 ? 3u : 2u;
     lw = std::max<Uint32>((w + d - 1) / d, 16);

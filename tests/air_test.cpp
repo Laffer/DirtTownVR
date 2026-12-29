@@ -83,3 +83,11 @@ TEST(air_noise_repeats_without_a_seam) {
         CHECK(std::fabs(air::nCell(t, 3.9999f, t, 4, 11) - air::nCell(t, 0.0f, t, 4, 11)) < 1e-2f);
     }
 }
+
+TEST(water_mark_keeps_the_distance_and_leaves_blended_targets_alone) {
+    SDL_GPUColorTargetDescription t{};
+    t.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    CHECK(air::markWater(t) && t.blend_state.src_alpha_blendfactor == SDL_GPU_BLENDFACTOR_ONE && t.blend_state.dst_color_blendfactor == SDL_GPU_BLENDFACTOR_ZERO);
+    CHECK(!air::markWater(t));  // blends already
+    CHECK(std::fabs(0.4f * air::kWaterMark.r - 0.36f) < 1e-6f);  // fs isWater
+}

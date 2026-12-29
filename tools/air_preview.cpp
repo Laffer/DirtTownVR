@@ -12,7 +12,7 @@ struct Gpu {
     FN(SDL_CreateGPUTexture) FN(SDL_ReleaseGPUTexture) FN(SDL_CreateGPUTransferBuffer) FN(SDL_ReleaseGPUTransferBuffer) FN(SDL_MapGPUTransferBuffer)
     FN(SDL_UnmapGPUTransferBuffer) FN(SDL_AcquireGPUCommandBuffer) FN(SDL_SubmitGPUCommandBuffer) FN(SDL_BeginGPUCopyPass) FN(SDL_EndGPUCopyPass)
     FN(SDL_UploadToGPUTexture) FN(SDL_BeginGPURenderPass) FN(SDL_EndGPURenderPass) FN(SDL_BindGPUGraphicsPipeline) FN(SDL_BindGPUFragmentSamplers)
-    FN(SDL_PushGPUFragmentUniformData) FN(SDL_DrawGPUPrimitives)
+    FN(SDL_SetGPUBlendConstants) FN(SDL_PushGPUFragmentUniformData) FN(SDL_DrawGPUPrimitives)
 } g;
 static SDL_GPUTexture *upload(SDL_GPUDevice *d, const std::vector<float> &px, Uint32 w, Uint32 h, int ch) {
     SDL_GPUTextureCreateInfo ci{};
@@ -65,6 +65,48 @@ static float trace(V o, V d, float cx, float cz, float cy, V &n, int &what) {
         if (tt > 0.05f && (best < 0 || tt < best) && y < cy + H) { best = tt; what = 2; n = {(ex + d.x * tt) / r, 0, (ez + d.z * tt) / r}; }
     }
     return best;
+}
+// air::markWater on the graphics card: a shader that writes (0, 0.4, 0, 77), with and without the constant
+static void markTest(SDL_GPUDevice *dev) {
+    auto shader = [&](const unsigned char *code, size_t n, const char *e, bool v) {
+        SDL_GPUShaderCreateInfo ci{}; ci.code = code; ci.code_size = n; ci.entrypoint = e; ci.format = SDL_GPU_SHADERFORMAT_DXIL;
+        ci.stage = v ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT; ci.num_samplers = v ? 0 : 2; ci.num_uniform_buffers = v ? 0 : 1;
+        return SDL_CreateGPUShader(dev, &ci);
+    };
+    SDL_GPUColorTargetDescription ct{}; ct.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    const bool ok = air::markWater(ct);
+    SDL_GPUGraphicsPipelineCreateInfo pi{};
+    pi.vertex_shader = shader(g_air_vs, sizeof g_air_vs, "vs_full", true); pi.fragment_shader = shader(g_air_blur, sizeof g_air_blur, "fs_blur", false);
+    pi.target_info.color_target_descriptions = &ct; pi.target_info.num_color_targets = 1;
+    SDL_GPUGraphicsPipeline *pl = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+    std::vector<float> a(64), one(16, 77.0f);
+    for (int i = 0; i < 16; i++) { a[i * 4 + 1] = 0.4f; a[i * 4 + 3] = 77.0f; }
+    SDL_GPUTexture *src = upload(dev, a, 4, 4, 4), *dep = upload(dev, one, 4, 4, 1);
+    SDL_GPUTextureCreateInfo ti{}; ti.format = ct.format; ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET; ti.width = ti.height = 4; ti.layer_count_or_depth = ti.num_levels = 1;
+    SDL_GPUSamplerCreateInfo si{}; SDL_GPUSampler *sm = SDL_CreateGPUSampler(dev, &si);
+    air::Params p{}; p.size[0] = p.size[1] = 4;
+    for (int m = 0; m < 2; m++) {
+        SDL_GPUTexture *t = SDL_CreateGPUTexture(dev, &ti);
+        SDL_GPUTransferBufferCreateInfo dc{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, 256 * 4}; SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &dc);
+        SDL_GPUCommandBuffer *c = SDL_AcquireGPUCommandBuffer(dev);
+        SDL_PushGPUFragmentUniformData(c, 0, &p, sizeof p);
+        SDL_GPUColorTargetInfo ci{}; ci.texture = t; ci.load_op = SDL_GPU_LOADOP_CLEAR; ci.clear_color = {5, 5, 5, 5}; ci.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(c, &ci, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(rp, pl);
+        if (m) SDL_SetGPUBlendConstants(rp, air::kWaterMark);
+        const SDL_GPUTextureSamplerBinding b[2] = {{src, sm}, {dep, sm}};
+        SDL_BindGPUFragmentSamplers(rp, 0, b, 2);
+        SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(rp);
+        SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(c);
+        SDL_GPUTextureRegion rg{}; rg.texture = t; rg.w = rg.h = 4; rg.d = 1; SDL_GPUTextureTransferInfo tt{tb, 0, 4, 4};
+        SDL_DownloadFromGPUTexture(cp, &rg, &tt);
+        SDL_EndGPUCopyPass(cp);
+        SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(c); SDL_WaitForGPUFences(dev, true, &f, 1);
+        const unsigned short *h = (const unsigned short *)SDL_MapGPUTransferBuffer(dev, tb, false);
+        auto hf = [](unsigned short v) { return std::ldexp((float)((v & 1023) | (v >> 10 & 31 ? 1024 : 0)), (v >> 10 & 31 ? (v >> 10 & 31) : 1) - 25); };
+        printf("mark %d (%d): %.4f %.4f %.4f %.2f\n", m, ok, hf(h[0]), hf(h[1]), hf(h[2]), hf(h[3]));
+    }
 }
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
@@ -133,18 +175,19 @@ int main(int argc, char **argv) {
             if (std::fabs(a) < 1 && std::fabs(b) < 1) lit = sh[(size_t)((0.5f - 0.5f * b) * 1023) * AW + (size_t)((0.5f + 0.5f * a) * 1023)] > z - 0.0006f ? 1.0f : 0.45f;
             const float base[3] = {what == 1 ? 0.62f : 0.75f, what == 1 ? 0.50f : 0.62f, what == 1 ? 0.34f : 0.2f}, nl = 0.6f + 0.4f * std::max(n.x * sun.x + n.y * sun.y + n.z * sun.z, 0.0f);
             for (int i = 0; i < 3; i++) c[i] = base[i] * lit * nl * cam[328 + i];
-            q[3] = t / l; q[1] = 1;
+            q[3] = t / l; q[1] = what == 1 ? 0.4f : 1.0f;  // the game writes 0.4 for ground as well
             if (what == 3) {  // as water_fs: muddy water, the plain sky by the angle
                 const float F = 0.02f + 0.98f * std::pow(1.0f + d.y, 5.0f), k = std::pow(-d.y, cam[116]), mu = std::max(d.x * sun.x - d.y * sun.y + d.z * sun.z, 0.0f), gl = cam[117] * std::pow(mu, cam[118]) + 0.18f * std::pow(mu, 8.0f);
                 const float mud[3] = {0.34f, 0.27f, 0.17f};
                 for (int i = 0; i < 3; i++) c[i] = (F * (cam[84 + i] + (cam[88 + i] - cam[84 + i]) * k + gl * cam[92 + i]) + (1 - F) * mud[i]) * cam[328 + i];
-                q[1] = 0.4f;
+                q[1] = 0.36f;
             }
         }
     } });
     if (!SDL_Init(SDL_INIT_VIDEO)) return 4;
     SDL_GPUDevice *dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXIL, true, "direct3d12");
     if (!dev) { printf("no device: %s\n", SDL_GetError()); return 5; }
+    if (shots < 0) { markTest(dev); return 0; }
     SDL_GPUTexture *tc = upload(dev, col, w, h, 4), *tn = upload(dev, nd, w, h, 4), *ts = upload(dev, sh, AW, AH, 1);
     air::Renderer<Gpu> r;
     const Uint64 t0 = SDL_GetTicksNS();

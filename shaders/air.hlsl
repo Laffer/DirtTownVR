@@ -164,7 +164,7 @@ float4 fs_up(VOut v) : SV_Target0 {
 
 // ---- water. The game's shaders mix in a plain sky colour by the angle, as if the water were flat. This takes that out again and puts in
 // what a rippled surface would mirror: the picture itself where the ray meets it, else the sky with its clouds.
-bool isWater(float4 nd) { const float l = length(nd.xyz); return l > 0.36 && l < 0.44 && nd.w < 50000.0; }  // only its shaders write a normal this short
+bool isWater(float4 nd) { const float l = length(nd.xyz); return abs(l - 0.36) < 0.008 && nd.w < 50000.0; }  // air::markWater: the game writes 0.4 for water, but for some ground and machines too
 float3 skyAt(float3 d) {  // sky_fs without sun disc and clouds
     const float mu = saturate(dot(d, A.sunDir.xyz));
     const float k = pow(max(saturate(d.y), 1e-6), max(A.skyLow.w, 0.001));

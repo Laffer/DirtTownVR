@@ -86,7 +86,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test4"
+#define VR_VERSION "v1.1.8-test5"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -2378,7 +2378,7 @@ struct WaterPipeInfo { int kind = 0; bool cull = false; Uint32 ncol = 0; SDL_GPU
 static std::unordered_map<SDL_GPUShader *, int> g_waterFsKind;
 // v1.1.8-test3: volumetric clouds and water reflections: the game's sky and outline shaders, recognised like the water ones
 static SDL_GPUShader *g_skyFs = nullptr, *g_outlineFs = nullptr;
-static std::unordered_set<void *> g_skyPipe, g_outlinePipe;
+static std::unordered_set<void *> g_skyPipe, g_outlinePipe, g_markPipe;  // g_markPipe: water that air::markWater can mark
 static air::Renderer<JumpTable> g_airR;
 static unsigned long long g_airWaterFrame = ~0ull;  // last frame with water in the picture
 static SDL_GPUTexture *g_airShadow = nullptr;     // the game's shadow map, as bound in this frame's scene pass
@@ -4426,6 +4426,7 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
             switch (o.op) {
                 case OP_PIPE: {
                     g_real.SDL_BindGPUGraphicsPipeline(p, (SDL_GPUGraphicsPipeline *)o.p);
+                    if (g_air.water && rp.hasDepth && g_markPipe.count(o.p)) g_real.SDL_SetGPUBlendConstants(p, air::kWaterMark);
                     const bool w = g_waterPipe.count((SDL_GPUGraphicsPipeline *)o.p) != 0;
                     const bool sky = rp.hasDepth && airOwnClouds() && g_skyPipe.count(o.p) != 0;
                     const std::vector<float> &fc = g_fragCam[1];
@@ -10329,9 +10330,29 @@ static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SD
     return sh;
 }
 static SDL_GPUGraphicsPipeline *SDLCALL H_SDL_CreateGPUGraphicsPipeline(SDL_GPUDevice *dev, const SDL_GPUGraphicsPipelineCreateInfo *ci) {
-    SDL_GPUGraphicsPipeline *pl = g_real.SDL_CreateGPUGraphicsPipeline(dev, ci);
+    SDL_GPUGraphicsPipelineCreateInfo mci;
+    SDL_GPUColorTargetDescription mct[2];
+    bool mark = false;
+    if (ci && ci->target_info.num_color_targets == 2 && ci->target_info.color_target_descriptions) {  // the water: so that its pixels can be told from the ground's
+        Lock l;
+        auto k = g_waterFsKind.find(ci->fragment_shader);
+        if (k != g_waterFsKind.end() && k->second != 2) {  // 2: the arrows of the flow view
+            memcpy(mct, ci->target_info.color_target_descriptions, sizeof mct);
+            mark = air::markWater(mct[1]);
+            if (!mark) logf("water: this pipeline cannot be marked (format %d, blend %d), no reflections on it", (int)mct[1].format, (int)mct[1].blend_state.enable_blend);
+        }
+    }
+    SDL_GPUGraphicsPipeline *pl = nullptr;
+    if (mark) {
+        mci = *ci;
+        mci.target_info.color_target_descriptions = mct;
+        pl = g_real.SDL_CreateGPUGraphicsPipeline(dev, &mci);
+        if (!pl) { mark = false; logf("water: marked pipeline failed (%s)", g_real.SDL_GetError()); }
+    }
+    if (!pl) pl = g_real.SDL_CreateGPUGraphicsPipeline(dev, ci);
     if (pl && ci) {
         Lock l;
+        if (mark) { g_markPipe.insert(pl); logf("water: pipeline %p marked", (void *)pl); }
         if (g_skyFs && ci->fragment_shader == g_skyFs) g_skyPipe.insert(pl);
         if (g_outlineFs && ci->fragment_shader == g_outlineFs) g_outlinePipe.insert(pl);
         if (g_waterFs.count(ci->fragment_shader)) {
@@ -10357,6 +10378,10 @@ static void SDLCALL H_SDL_BindGPUGraphicsPipeline(SDL_GPURenderPass *a, SDL_GPUG
     }
     if (g_dual) { Lock l; if (RecPass *rp = recFor(a)) recOp(*rp, OP_PIPE).p = (void *)b; }
     g_real.SDL_BindGPUGraphicsPipeline(a, b);
+    if (g_air.water && g_stereo && !g_markPipe.empty()) {
+        Lock l;
+        if (g_markPipe.count(b)) g_real.SDL_SetGPUBlendConstants(a, air::kWaterMark);
+    }
     // First person hides the character by skipping draws after its bone palette until the next draw block arrives. Draws that
     // push no draw block (water, trees, instanced parts) were skipped too when the game drew them right after the character
     // (water vanished at random). A pipeline the character has never been drawn with ends the hiding.
