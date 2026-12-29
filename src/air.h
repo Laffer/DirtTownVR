@@ -41,13 +41,14 @@ struct Settings {
     float murk = 0.5f;          // water: 0 as clear as the game's, 1 hardly any of the bed shows
     int quality = 1;            // 0 low, 1 medium, 2 high
     // each 0 (off) .. 1
+    bool graphics = true;       // master switch for everything here
     float contact = 0.6f;       // dark where things touch or stand close
     float soft = 0.5f;          // soft edges of shadows
     float shore = 0.6f;         // wet ground beside water
     float detail = 0.5f;        // grain and bumps on the ground
     float shine = 0.4f;         // sky and sun on paint, steel and glass
     bool looks() const { return contact > 0.0f || soft > 0.0f || shore > 0.0f || detail > 0.0f || shine > 0.0f; }
-    bool any() const { return clouds || water || looks(); }
+    bool any() const { return graphics && (clouds || water || looks()); }
 };
 
 struct Params {  // the shaders' AirParams
@@ -81,6 +82,10 @@ inline bool markWater(SDL_GPUColorTargetDescription &t) {
 
 // The same for the ground (0.4 long: 0.38) and for machines (1 or 0.4 long: 0.99 or 0.396). The game's ink lines hardly change with these.
 static const SDL_FColor kGroundMark = {0.95f, 0.95f, 0.95f, 1.0f}, kMachineMark = {0.99f, 0.99f, 0.99f, 1.0f}, kNoMark = {1.0f, 1.0f, 1.0f, 1.0f};
+
+// The scene's shaders write each pixel's distance as -(back axis . place + cam[62]), the place being relative to the game's own camera: without
+// this it is the distance from there, and everything placed by it slides over the ground as the head moves. t: place in the eye's view = V * place + t.
+inline void eyeDistance(float *cam, const float t[3]) { cam[62] += t[2]; }
 
 // The game's water shaders: opacity = least + (1 - least) * (1 - exp(-depth / sight)), sight (m) and least in the camera block. The game
 // has 2.5 m and 0.35, so shallow water is mostly its bed.

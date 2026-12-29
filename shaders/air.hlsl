@@ -486,9 +486,10 @@ float4 fs_lmix(VOut v) : SV_Target0 {
             a *= lerp(1.0, clamp(lerp(dark, light, s.z) / max(lerp(dark, light, own), 1e-4), 0.35, 2.5), saturate(e.z * smoothstep(1.06, 1.2, light / max(dark, 1e-4))));
         }
     }
-    if (A.look.w > 0.0 && isGround(l) && foot < 0.022) {  // grain and small bumps, lying still on the ground
+    const float flat = foot / max(nv, 0.12), wide = lerp(foot, flat, 0.6);  // a pixel's length on the ground, seen at a low angle
+    if (A.look.w > 0.0 && isGround(l) && wide < 0.034) {  // grain and small bumps, lying still on the ground
         const float3 W = P + A.cam.xyz, sd = A.sunDir.xyz - n * dot(n, A.sunDir.xyz), sun = sd / max(length(sd), 0.2);
-        const float k1 = saturate(2.0 - foot / 0.011), k2 = saturate(2.0 - foot / 0.0025), k3 = saturate(2.0 - foot / 0.0010);
+        const float k1 = saturate(2.0 - wide / 0.017), k2 = saturate(2.0 - wide / 0.0035), k3 = saturate(2.0 - wide / 0.0012);
         const float2 h = T3.SampleLevel(S3, W / 1.3, 0).rg;
         float d = k1 * (0.42 * (h.r - 0.5) + 2.2 * (h.r - T3.SampleLevel(S3, (W + sun * 0.03) / 1.3, 0).r) * s.z);
         if (k2 > 0.0) {

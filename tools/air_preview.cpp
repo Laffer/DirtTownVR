@@ -116,6 +116,7 @@ static void markTest(SDL_GPUDevice *dev) {
         printf("mark %d (%d): %.4f %.4f %.4f %.2f\n", m, ok, hf(h[0]), hf(h[1]), hf(h[2]), hf(h[3]));
     }
 }
+static bool halfN = true;
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
     float cam[532];
@@ -128,7 +129,7 @@ int main(int argc, char **argv) {
     float yaw = 0, pitch = 0, tanv = 0.9f; float level = -2.6f; int shots = 0; bool raw = false;
     for (int i = 5; i < argc; i++) {
         const std::string a = argv[i]; const size_t e = a.find('='); const std::string k = a.substr(0, e); const float v = (float)atof(a.c_str() + e + 1);
-        if (k == "clouds") s.clouds = v != 0; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "contact") s.contact = v; else if (k == "soft") s.soft = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
+        if (k == "clouds") s.clouds = v != 0; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "contact") s.contact = v; else if (k == "soft") s.soft = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
         else if (k == "q") s.quality = (int)v; else if (k == "yaw") yaw = v; else if (k == "pitch") pitch = v; else if (k == "tan") tanv = v; else if (k == "time") shots = (int)v; else if (k == "raw") raw = v != 0;
         else if (k == "t") cam[70] += v; else if (k == "x") cam[64] += v; else if (k == "sunup") { cam[73] = v; }
     }
@@ -195,11 +196,13 @@ int main(int argc, char **argv) {
             }
         }
     } });
+    std::vector<float> nq = nd;
+    if (halfN) for (float &v : nq) { int e; const float m = std::frexp(v, &e); v = std::ldexp(std::round(m * 2048) / 2048, e); }  // the game's texture holds half floats
     if (!SDL_Init(SDL_INIT_VIDEO)) return 4;
     SDL_GPUDevice *dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXIL, true, "direct3d12");
     if (!dev) { printf("no device: %s\n", SDL_GetError()); return 5; }
     if (shots < 0) { markTest(dev); return 0; }
-    SDL_GPUTexture *tc = upload(dev, col, w, h, 4), *tn = upload(dev, nd, w, h, 4), *ts = upload(dev, sh, AW, AH, 1);
+    SDL_GPUTexture *tc = upload(dev, col, w, h, 4), *tn = upload(dev, nq, w, h, 4), *ts = upload(dev, sh, AW, AH, 1);
     air::Renderer<Gpu> r;
     const Uint64 t0 = SDL_GetTicksNS();
     while (!r.prepare(g, dev, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT)) { if (r.failed()) { printf("failed: %s (%s)\n", r.error, SDL_GetError()); return 6; } SDL_Delay(1); }

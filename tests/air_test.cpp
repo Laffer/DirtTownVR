@@ -126,3 +126,26 @@ TEST(looks_each_have_an_off_switch) {
     CHECK(!s.looks() && !s.any());
     for (float *v : {&s.contact, &s.soft, &s.shore, &s.detail, &s.shine}) { *v = 0.1f; CHECK(s.looks() && s.any()); *v = 0.0f; }
 }
+
+TEST(distances_are_from_the_eye_not_the_games_camera) {
+    // the eye turned (yaw 0.6, pitch 0.4) and moved off the game's camera; the distance as terrain_fs and the others write it
+    const float cy = std::cos(0.6f), sy = std::sin(0.6f), cp = std::cos(0.4f), sp = std::sin(0.4f);
+    const float V[3][3] = {{cy, 0, -sy}, {sy * sp, cp, cy * sp}, {sy * cp, -sp, cy * cp}};
+    const float off[3] = {0.4f, -0.3f, 2.1f}, at[3] = {-3.0f, -1.7f, -6.0f};
+    float t[3], cam[532] = {}, want = 0.0f;
+    for (int i = 0; i < 3; i++) t[i] = -(V[i][0] * off[0] + V[i][1] * off[1] + V[i][2] * off[2]);
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) cam[48 + 4 * j + i] = V[i][j];
+    auto written = [&] { return -(cam[50] * at[0] + cam[54] * at[1] + cam[58] * at[2] + cam[62]); };
+    for (int j = 0; j < 3; j++) want -= V[2][j] * (at[j] - off[j]);
+    CHECK(std::fabs(written() - want) > 1.0f);  // the fault: the ground slid by this much
+    air::eyeDistance(cam, t);
+    CHECK(std::fabs(written() - want) < 1e-4f);
+}
+
+TEST(graphics_master_switch_turns_everything_off) {
+    air::Settings s;
+    s.clouds = s.water = true;
+    CHECK(s.any());
+    s.graphics = false;
+    CHECK(!s.any());
+}

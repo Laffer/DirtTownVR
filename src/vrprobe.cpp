@@ -86,7 +86,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test8"
+#define VR_VERSION "v1.1.8-test9"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -1141,6 +1141,7 @@ static void saveRest() {
     iniPutI("rear_cam_frame", g_rcFrameOn ? 1 : 0);
     iniPutF("rear_cam_stay_s", g_rcStayS);
     iniPutF("rear_cam_fade_s", g_rcFadeS);
+    iniPutI("graphics_improvements", g_air.graphics ? 1 : 0);
     iniPutI("air_clouds", g_air.clouds ? 1 : 0);
     iniPutF("air_cloud_amount", g_air.cloudAmount);
     iniPutF("air_cloud_thickness_m", g_air.cloudThick);
@@ -1475,6 +1476,7 @@ static void loadSettings() {
     g_rcFadeS = clampf(iniF("rear_cam_fade_s", 3.0f), 0.0f, 10.0f);
     {
         const air::Settings d;
+        g_air.graphics = iniF("graphics_improvements", 1.0f) > 0.5f;
         g_air.clouds = iniF("air_clouds", 0.0f) > 0.5f;
         g_air.cloudAmount = clampf(iniF("air_cloud_amount", d.cloudAmount), -50.0f, 50.0f);
         g_air.cloudThick = clampf(iniF("air_cloud_thickness_m", d.cloudThick), 50.0f, 400.0f);
@@ -2409,7 +2411,7 @@ static SDL_GPUTexture *g_airShadow = nullptr;     // the game's shadow map, as b
 static unsigned long long g_airShadowFrame = ~0ull, g_airFrame = ~0ull;  // g_airFrame: last frame ours was drawn
 static unsigned g_airDrawn = 0;
 static bool g_replaySky = false;  // the right-eye replay is drawing the sky
-static bool airOwnClouds() { return g_air.clouds && g_airR.ready() && g_airFrame != ~0ull && g_frame - g_airFrame < 5; }  // the game's flat ones are left out
+static bool airOwnClouds() { return g_air.graphics && g_air.clouds && g_airR.ready() && g_airFrame != ~0ull && g_frame - g_airFrame < 5; }  // the game's flat ones are left out
 static const int kCloudCover = 123;  // float in the camera block: the game's share of cloud
 static std::unordered_map<SDL_GPUGraphicsPipeline *, WaterPipeInfo> g_waterInfo;
 // Water diagnostics: water draws and instances (visible water cells, culled by the game against its own camera) per frame.
@@ -2441,7 +2443,7 @@ static void waterBlock(const float *src, size_t nfl, int eye, float *out) {
     const float *e = g_eyeOffW[eye & 1];
     out[64] += e[0]; out[65] += e[1]; out[66] += e[2];
     for (int r = 0; r < 4; r++) out[12 + r] += out[r] * e[0] + out[4 + r] * e[1] + out[8 + r] * e[2];
-    if (nfl == 532) air::murkWater(out, g_air.murk);
+    if (nfl == 532 && g_air.graphics) air::murkWater(out, g_air.murk);
     static int logged = 0;
     if (logged < 3 && (e[0] != 0.0f || e[1] != 0.0f || e[2] != 0.0f) && (g_frame % 300) == 0) {
         logged++;
@@ -3171,6 +3173,12 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
     // divide by their w, which the game's finite far plane keeps non-zero. The exact inverse of this eye's infinite-far matrix
     // has w = 0 there (v0.9.50 wrote it: NaN outlines turned vehicles and trees black), so only the ray basis is replaced.
     for (int j = 0; j < 3; j++) { f[28 + j] = -Ve[2][j] - (sx / a) * Ve[0][j] - (sy / c) * Ve[1][j]; f[16 + j] = Ve[0][j] / a; f[20 + j] = Ve[1][j] / c; }  // centre ray, ray basis
+    if (!patchCamPos) {
+        air::eyeDistance(f, t);
+        static int nTold = 0;
+        static float told = 0.0f;
+        if (eye == 0 && nTold < 6 && std::fabs(t[2] - told) > 0.25f) { nTold++; told = t[2]; logf("looks: distances are the eye's, %.2f m from the game camera's", -t[2]); }
+    }
     g_haveM = true;
     return true;
 }
@@ -5049,11 +5057,12 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
     {171, 196, 197, 178, 198, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
-    {214, 215, 216, 217, 218, 211, 208, 209, 210, 205, 206, 207, 213, -1},  // contact shadows, soft shadows, wet shores, ground detail, shine; water: murkiness, reflections, reflectivity, ripples; clouds: on, amount, thickness; quality
+    {219, 214, 215, 216, 217, 218, 211, 208, 209, 210, 205, 206, 207, 213, -1},  // all of it on/off; contact shadows, soft shadows, wet shores, ground detail, shine; water: murkiness, reflections, reflectivity, ripples; clouds: on, amount, thickness; quality
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
     if (id == 17 || id == 27 || id == 19) return !(g_camHook && gamecam::status() == 2);
+    if (id >= 205 && id <= 218) return g_air.graphics;  // everything under the master switch
     return true;
 }
 static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the end)
@@ -5329,6 +5338,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 209: snprintf(name, ns, "%s", tr("item.water_mirror", "Water: reflectivity")); snprintf(val, vs, "%.0f %%", g_air.mirror * 100.0f); break;
         case 210: snprintf(name, ns, "%s", tr("item.water_ripples", "Water: waves")); snprintf(val, vs, "%.0f %%", g_air.ripples * 100.0f); break;
         case 211: snprintf(name, ns, "%s", tr("item.water_murk", "Water: murkiness")); snprintf(val, vs, "%.0f %%", g_air.murk * 100.0f); break;
+        case 219: snprintf(name, ns, "%s  [5]", tr("item.graphics_all", "Graphics improvements")); snprintf(val, vs, "%s", g_air.graphics ? sOn : sOff); break;
         case 214: snprintf(name, ns, "%s  [5]", tr("item.look_contact", "Contact shadows")); if (g_air.contact > 0.0f) snprintf(val, vs, "%.0f %%", g_air.contact * 100.0f); else snprintf(val, vs, "%s", sOff); break;
         case 215: snprintf(name, ns, "%s  [5]", tr("item.look_soft_shadows", "Soft shadow edges")); if (g_air.soft > 0.0f) snprintf(val, vs, "%.0f %%", g_air.soft * 100.0f); else snprintf(val, vs, "%s", sOff); break;
         case 216: snprintf(name, ns, "%s  [5]", tr("item.look_wet_shores", "Wet shorelines")); if (g_air.shore > 0.0f) snprintf(val, vs, "%.0f %%", g_air.shore * 100.0f); else snprintf(val, vs, "%s", sOff); break;
@@ -5577,6 +5587,7 @@ static void panelAdjust(int i, int d) {
             break;
         }
         case 194: { RcSet &r = rcEdit(); r.flip = !r.flip; break; }
+        case 219: g_air.graphics = !g_air.graphics; break;
         case 205: g_air.clouds = !g_air.clouds; break;
         case 206: g_air.cloudAmount = clampf(g_air.cloudAmount + (fine ? 1.0f : 5.0f) * d, -50.0f, 50.0f); break;
         case 207: g_air.cloudThick = clampf(g_air.cloudThick + (fine ? 5.0f : 25.0f) * d, 50.0f, 400.0f); break;
@@ -5657,6 +5668,7 @@ static void panelAction(int i) {
     else if (i == 176) g_rcSaveReq = true;
     else if (i == 179) rcPlaceStart();
     else if (i == 194) { RcSet &r = rcEdit(); r.flip = !r.flip; }
+    else if (i == 219) { g_air.graphics = !g_air.graphics; logf("graphics improvements: %s", g_air.graphics ? "on" : "off"); }
     else if (i == 205) { g_air.clouds = !g_air.clouds; logf("clouds: %s", g_air.clouds ? "on" : "off"); }
     else if (i == 208) { g_air.water = !g_air.water; logf("water reflections: %s", g_air.water ? "on" : "off"); }
     else if (i >= 214 && i <= 218) { float &v = lookValue(i); v = v > 0.0f ? 0.0f : lookDefault(i); logf("looks: item %d %.2f", i, v); }
