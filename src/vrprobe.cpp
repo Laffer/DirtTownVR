@@ -86,7 +86,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test9"
+#define VR_VERSION "v1.1.8-test10"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -1155,6 +1155,11 @@ static void saveRest() {
     iniPutF("look_wet_shores", g_air.shore);
     iniPutF("look_ground_detail", g_air.detail);
     iniPutF("look_shine", g_air.shine);
+    iniPutF("look_leaf_light", g_air.leaf);
+    iniPutF("look_plant_patches", g_air.patches);
+    iniPutF("look_plant_shade", g_air.inner);
+    iniPutF("grass_height", g_air.grassTall);
+    iniPutF("grass_sway", g_air.grassSway);
     iniPutI("fov_mode", g_fovMode);
     iniPutI("fov_inner_pct", g_fovInner);
     iniPutI("fov_outer_pct", g_fovOuter);
@@ -1490,6 +1495,11 @@ static void loadSettings() {
         g_air.shore = clampf(iniF("look_wet_shores", d.shore), 0.0f, 1.0f);
         g_air.detail = clampf(iniF("look_ground_detail", d.detail), 0.0f, 1.0f);
         g_air.shine = clampf(iniF("look_shine", d.shine), 0.0f, 1.0f);
+        g_air.leaf = clampf(iniF("look_leaf_light", d.leaf), 0.0f, 1.0f);
+        g_air.patches = clampf(iniF("look_plant_patches", d.patches), 0.0f, 1.0f);
+        g_air.inner = clampf(iniF("look_plant_shade", d.inner), 0.0f, 1.0f);
+        g_air.grassTall = clampf(iniF("grass_height", d.grassTall), 0.5f, 2.0f);
+        g_air.grassSway = clampf(iniF("grass_sway", d.grassSway), 0.0f, 3.0f);
     }
     if (!g_rcRes || g_frame == 0) g_rcRes = ((int)clampf(iniF("rear_cam_resolution", 512.0f), 128.0f, 1024.0f) + 15) / 16 * 16;
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
@@ -2335,7 +2345,9 @@ static bool passIsSceneSized(const PassRec &p) {
 static const Uint32 kCamMax = 2128;
 static bool isCamLen(Uint32 n) { return n == 1744 || n == 2128; }
 static bool isCameraBlock(const float *f);
+static bool g_camFull = false;  // the full game's block (532 floats)
 static void camLenSeen(const float *f, Uint32 n) {  // log once per size whether the block has the expected layout
+    g_camFull = n == 2128;
     static Uint32 seen[4] = {0, 0, 0, 0};
     for (int i = 0; i < 4; i++) { if (seen[i] == n) return; if (!seen[i]) { seen[i] = n; break; } }
     const bool ok = isCameraBlock(f);
@@ -2395,8 +2407,8 @@ static SDL_GPUShader *g_skyFs = nullptr, *g_outlineFs = nullptr;
 static std::unordered_set<void *> g_skyPipe, g_outlinePipe, g_markPipe;  // g_markPipe: water that air::markWater can mark
 static air::Renderer<JumpTable> g_airR;
 // v1.1.8-test8: ground and machine pipelines get marks of their own, for the looks (contact shadows .. shine)
-static std::unordered_map<SDL_GPUShader *, int> g_lookFs;  // 1 ground, 2 machine
-static std::unordered_set<void *> g_groundPipe, g_machPipe;
+static std::unordered_map<SDL_GPUShader *, int> g_lookFs;  // 1 ground, 2 machine, 3 trees, 4 grass
+static std::unordered_set<void *> g_groundPipe, g_machPipe, g_treePipe, g_grassPipe;
 // the blend constant to set while pipeline p is bound (null: none; the game sets no constants itself)
 static const SDL_FColor *airMark(void *p) {
     if (!g_air.any()) return nullptr;
@@ -2404,6 +2416,8 @@ static const SDL_FColor *airMark(void *p) {
     const bool on = g_air.looks();
     if (g_groundPipe.count(p)) return on ? &air::kGroundMark : &air::kNoMark;
     if (g_machPipe.count(p)) return on ? &air::kMachineMark : &air::kNoMark;
+    if (g_treePipe.count(p)) return on ? &air::kTreeMark : &air::kNoMark;
+    if (g_grassPipe.count(p)) return on ? &air::kGrassMark : &air::kNoMark;
     return nullptr;
 }
 static unsigned long long g_airWaterFrame = ~0ull;  // last frame with water in the picture
@@ -3175,6 +3189,7 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
     for (int j = 0; j < 3; j++) { f[28 + j] = -Ve[2][j] - (sx / a) * Ve[0][j] - (sy / c) * Ve[1][j]; f[16 + j] = Ve[0][j] / a; f[20 + j] = Ve[1][j] / c; }  // centre ray, ray basis
     if (!patchCamPos) {
         air::eyeDistance(f, t);
+        if (g_camFull && g_air.graphics) air::grassBlock(f, g_air.grassTall, g_air.grassSway);
         static int nTold = 0;
         static float told = 0.0f;
         if (eye == 0 && nTold < 6 && std::fabs(t[2] - told) > 0.25f) { nTold++; told = t[2]; logf("looks: distances are the eye's, %.2f m from the game camera's", -t[2]); }
@@ -4547,7 +4562,7 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
 
 // v1.1.8-test3: volumetric clouds and water reflections. They go over each eye's picture right after the game's outline pass (before its glow and
 // its final colours), from that pass's own inputs: the scene and its normal / distance texture.
-struct AirPass { bool on = false; SDL_GPUTexture *target = nullptr, *nd = nullptr; };
+struct AirPass { bool on = false; SDL_GPUTexture *target = nullptr, *nd = nullptr, *lit = nullptr; };
 static AirPass airLook(const RecPass &rp) {  // before the pass is replayed (that empties it)
     AirPass a;
     if (!g_air.any() || g_airR.failed()) return a;
@@ -4575,6 +4590,7 @@ static AirPass airLook(const RecPass &rp) {  // before the pass is replayed (tha
             SDL_GPUTextureSamplerBinding v[16];
             memcpy(v, rp.arena.data() + o.off, o.n * sizeof v[0]);
             a.nd = v[1 - o.a].texture;
+            if (o.a == 0) a.lit = v[0].texture;
         }
     }
     a.target = rp.col[0].texture;
@@ -4595,6 +4611,7 @@ static void airDraw(SDL_GPUCommandBuffer *cmd, const AirPass &a) {
     const bool water = g_air.water && g_airWaterFrame == g_frame && (ci->second.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER);
     for (int e = 0; e < 2; e++) {
         air::Params p = air::makeParams(g_fragCam[e].data(), g_vwOff[e], g_air, shadow != nullptr);
+        p.look2[1] = g_inVeh && g_cplMode == 2 ? 1.8f : 0.0f;  // from the seat: no sky mirrored in the cab
         // the eye's place in the world, whichever pass pushed the block last (those with depth keep the game camera's): waves and dirt must lie at
         // the same place for both eyes
         for (int i = 0; i < 3; i++) {
@@ -4603,7 +4620,7 @@ static void airDraw(SDL_GPUCommandBuffer *cmd, const AirPass &a) {
             if (!toldAt[e] && std::fabs(at - p.cam[i]) > 0.002f) { toldAt[e] = true; logf("looks: eye %d, the block's position was %.3f m off on axis %d", e, p.cam[i] - at, i); }
             p.cam[i] = at;
         }
-        g_airR.draw(g_real, g_device, cmd, e, p, g_air.quality, water, (ci->second.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) != 0, e ? cloneOf(a.target, false) : a.target, w, h, e ? cloneOf(a.nd, false) : a.nd, shadow);
+        g_airR.draw(g_real, g_device, cmd, e, p, g_air.quality, water, (ci->second.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) != 0, e ? cloneOf(a.target, false) : a.target, w, h, e ? cloneOf(a.nd, false) : a.nd, shadow, e && a.lit ? cloneOf(a.lit, false) : a.lit);
     }
     g_real.SDL_PushGPUFragmentUniformData(cmd, 0, gc, (Uint32)(g_fragCam[0].size() * sizeof(float)));  // the game's own data back
     g_airFrame = g_frame;
@@ -4613,8 +4630,8 @@ static void airDraw(SDL_GPUCommandBuffer *cmd, const AirPass &a) {
     if (g_air.looks() && !lookTold) {
         lookTold = true;
         const air::Params p = air::makeParams(g_fragCam[0].data(), g_vwOff[0], g_air, shadow != nullptr);
-        logf("looks: contact shadows %.2f, soft shadows %.2f, wet shores %.2f, ground detail %.2f, shine %.2f; %s, %u ground and %u machine pipelines marked, shadow map texel %.3f m, depth %.0f m",
-             g_air.contact, g_air.soft, g_air.shore, g_air.detail, g_air.shine, g_airR.looksReady() ? "ready" : "NOT ready", (unsigned)g_groundPipe.size(), (unsigned)g_machPipe.size(), p.look3[0], p.look2[3]);
+        logf("looks: contact shadows %.2f, soft shadows %.2f, wet shores %.2f, ground detail %.2f, shine %.2f, light through leaves %.2f, patches %.2f, inner shade %.2f; %s, %u ground, %u machine, %u tree and %u grass pipelines marked%s, shadow map texel %.3f m, depth %.0f m",
+             g_air.contact, g_air.soft, g_air.shore, g_air.detail, g_air.shine, g_air.leaf, g_air.patches, g_air.inner, g_airR.looksReady() ? "ready" : "NOT ready", (unsigned)g_groundPipe.size(), (unsigned)g_machPipe.size(), (unsigned)g_treePipe.size(), (unsigned)g_grassPipe.size(), a.lit ? "" : ", scene texture NOT found", p.look3[0], p.look2[3]);
     }
     if (g_airDrawn++ == 0 || g_airDrawn % 5400 == 0) {
         Uint32 lw, lh;
@@ -5057,12 +5074,12 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
     {171, 196, 197, 178, 198, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
-    {219, 214, 215, 216, 217, 218, 211, 208, 209, 210, 205, 206, 207, 213, -1},  // all of it on/off; contact shadows, soft shadows, wet shores, ground detail, shine; water: murkiness, reflections, reflectivity, ripples; clouds: on, amount, thickness; quality
+    {219, 214, 215, 216, 217, 218, 220, 221, 222, 223, 224, 211, 208, 209, 210, 205, 206, 207, 213, -1},  // all of it on/off; contact shadows, soft shadows, wet shores, ground detail, shine; plants: light through leaves, patches, inner shade, grass height, sway; water: murkiness, reflections, reflectivity, ripples; clouds: on, amount, thickness; quality
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
     if (id == 17 || id == 27 || id == 19) return !(g_camHook && gamecam::status() == 2);
-    if (id >= 205 && id <= 218) return g_air.graphics;  // everything under the master switch
+    if ((id >= 205 && id <= 218) || (id >= 220 && id <= 224)) return g_air.graphics;  // everything under the master switch
     return true;
 }
 static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the end)
@@ -5072,7 +5089,7 @@ static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the 
 }
 static int tabCount(int t) { int n = 0; while (tabItem(t, n) > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
 static int panelCurItem() { return tabItem(g_panelTab, g_panelSel); }
-static float &lookValue(int id, air::Settings &s = g_air) { return id == 214 ? s.contact : id == 215 ? s.soft : id == 216 ? s.shore : id == 217 ? s.detail : s.shine; }
+static float &lookValue(int id, air::Settings &s = g_air) { return id == 214 ? s.contact : id == 215 ? s.soft : id == 216 ? s.shore : id == 217 ? s.detail : id == 220 ? s.leaf : id == 221 ? s.patches : id == 222 ? s.inner : id == 223 ? s.grassTall : id == 224 ? s.grassSway : s.shine; }
 static float lookDefault(int id) { air::Settings d; return lookValue(id, d); }
 static bool rcTabOpen() { return g_panelTab == 11; }
 // v1.0.24: on the monitor (flat edition, or flat mode of the VR edition) the menu is drawn over the game, with only the SimHub, FFB and
@@ -5343,7 +5360,12 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 215: snprintf(name, ns, "%s  [5]", tr("item.look_soft_shadows", "Soft shadow edges")); if (g_air.soft > 0.0f) snprintf(val, vs, "%.0f %%", g_air.soft * 100.0f); else snprintf(val, vs, "%s", sOff); break;
         case 216: snprintf(name, ns, "%s  [5]", tr("item.look_wet_shores", "Wet shorelines")); if (g_air.shore > 0.0f) snprintf(val, vs, "%.0f %%", g_air.shore * 100.0f); else snprintf(val, vs, "%s", sOff); break;
         case 217: snprintf(name, ns, "%s  [5]", tr("item.look_ground_detail", "Ground detail")); if (g_air.detail > 0.0f) snprintf(val, vs, "%.0f %%", g_air.detail * 100.0f); else snprintf(val, vs, "%s", sOff); break;
-        case 218: snprintf(name, ns, "%s  [5]", tr("item.look_shine", "Shine on metal and glass")); if (g_air.shine > 0.0f) snprintf(val, vs, "%.0f %%", g_air.shine * 100.0f); else snprintf(val, vs, "%s", sOff); break;
+        case 218: snprintf(name, ns, "%s  [5]", tr("item.look_shine", "Shine on metal")); if (g_air.shine > 0.0f) snprintf(val, vs, "%.0f %%", g_air.shine * 100.0f); else snprintf(val, vs, "%s", sOff); break;
+        case 220: snprintf(name, ns, "%s  [5]", tr("item.look_leaf_light", "Light through leaves")); if (g_air.leaf > 0.0f) snprintf(val, vs, "%.0f %%", g_air.leaf * 100.0f); else snprintf(val, vs, "%s", sOff); break;
+        case 221: snprintf(name, ns, "%s  [5]", tr("item.look_plant_patches", "Grass and tree colour patches")); if (g_air.patches > 0.0f) snprintf(val, vs, "%.0f %%", g_air.patches * 100.0f); else snprintf(val, vs, "%s", sOff); break;
+        case 222: snprintf(name, ns, "%s  [5]", tr("item.look_plant_shade", "Shade in grass and trees")); if (g_air.inner > 0.0f) snprintf(val, vs, "%.0f %%", g_air.inner * 100.0f); else snprintf(val, vs, "%s", sOff); break;
+        case 223: snprintf(name, ns, "%s  [5]", tr("item.grass_height", "Grass height")); snprintf(val, vs, "%.0f %%", g_air.grassTall * 100.0f); break;
+        case 224: snprintf(name, ns, "%s  [5]", tr("item.grass_sway", "Grass sway in the wind")); snprintf(val, vs, "%.0f %%", g_air.grassSway * 100.0f); break;
         case 213: { const char *q[] = {tr("val.low", "Low"), tr("val.medium", "Medium"), tr("val.high", "High")}; snprintf(name, ns, "%s", tr("item.air_quality", "Graphics quality")); snprintf(val, vs, "%s", q[g_air.quality]); break; }
         case 198: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_in_veh", "Camera in this vehicle")); snprintf(val, vs, "%s", rcS().on ? sOn : sOff); break;
         case 194: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_flip", "Mirror the picture")); snprintf(val, vs, "%s", rcS().flip ? sOn : sOff); break;
@@ -5595,7 +5617,9 @@ static void panelAdjust(int i, int d) {
         case 209: g_air.mirror = clampf(std::round(g_air.mirror * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
         case 210: g_air.ripples = clampf(std::round(g_air.ripples * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
         case 211: g_air.murk = clampf(std::round(g_air.murk * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
-        case 214: case 215: case 216: case 217: case 218: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break; }
+        case 223: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.5f, 2.0f); break; }
+        case 224: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 3.0f); break; }
+        case 220: case 221: case 222: case 214: case 215: case 216: case 217: case 218: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break; }
         case 213: g_air.quality = (int)clampf((float)(g_air.quality + d), 0.0f, 2.0f); break;
         case 198: { RcSet &r = rcEdit(); r.on = !r.on; break; }
         case 182: case 183: case 184: case 185: case 186: case 187: rcMoveScreen(i, d, fine); break;
@@ -5671,7 +5695,8 @@ static void panelAction(int i) {
     else if (i == 219) { g_air.graphics = !g_air.graphics; logf("graphics improvements: %s", g_air.graphics ? "on" : "off"); }
     else if (i == 205) { g_air.clouds = !g_air.clouds; logf("clouds: %s", g_air.clouds ? "on" : "off"); }
     else if (i == 208) { g_air.water = !g_air.water; logf("water reflections: %s", g_air.water ? "on" : "off"); }
-    else if (i >= 214 && i <= 218) { float &v = lookValue(i); v = v > 0.0f ? 0.0f : lookDefault(i); logf("looks: item %d %.2f", i, v); }
+    else if (i == 223 || i == 224) { lookValue(i) = lookDefault(i); logf("looks: item %d %.2f", i, lookValue(i)); }
+    else if ((i >= 214 && i <= 218) || (i >= 220 && i <= 222)) { float &v = lookValue(i); v = v > 0.0f ? 0.0f : lookDefault(i); logf("looks: item %d %.2f", i, v); }
     else if (i == 198) { RcSet &r = rcEdit(); r.on = !r.on; logf("reverse camera: %s in cab %d", r.on ? "used" : "not used", g_rcCabCur + 1); }
     else if (i == 195) rcReset();
     else if (i == 104) g_gameClock = !g_gameClock;
@@ -10364,7 +10389,8 @@ static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SD
     SDL_GPUShader *sh = g_real.SDL_CreateGPUShader(dev, ci);
     if (!sh || !ci || ci->stage != SDL_GPU_SHADERSTAGE_FRAGMENT || !ci->code || ci->code_size == 0) return sh;
     static const char *kWater[] = {"water_fs", "water_patch_fs", "water_flow_fs", "water_patch_culvert_fs", "sky_fs", "outline_fs", "terrain_fs", "terrain_fs_sheet", "terrain_culvert_fs",
-        "part_fs", "part_fade_fs", "mesh_fs", "mesh_fade_fs", "mesh_paint_fs", "mesh_paint_fade_fs", "mesh_glass_paint_fs"};
+        "part_fs", "part_fade_fs", "mesh_fs", "mesh_fade_fs", "mesh_paint_fs", "mesh_paint_fade_fs", "mesh_glass_paint_fs",
+        "tree_fs", "tree_fade_fs", "grass_fs", "grass_tuft_fs"};
     static const int kFiles = (int)(sizeof kWater / sizeof kWater[0]);
     static std::vector<unsigned char> files[sizeof kWater / sizeof kWater[0]];
     static bool loaded = false;
@@ -10383,10 +10409,11 @@ static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SD
             }
         }
     }
+    { Lock l; g_lookFs.erase(sh); }  // the address of a released one
     for (int i = 0; i < kFiles; i++)
         if (files[i].size() == ci->code_size && memcmp(files[i].data(), ci->code, ci->code_size) == 0) {
             Lock l;
-            if (i >= 6) { g_lookFs[sh] = i < 9 ? 1 : 2; logf("looks: shader %s recognised", kWater[i]); break; }
+            if (i >= 6) { g_lookFs[sh] = i < 9 ? 1 : i < 16 ? 2 : i < 18 ? 3 : 4; logf("looks: shader %s recognised", kWater[i]); break; }
             if (i >= 4) { (i == 4 ? g_skyFs : g_outlineFs) = sh; logf("clouds and water: shader %s recognised", kWater[i]); break; }
             g_waterFs.insert(sh);
             g_waterFsKind[sh] = i;
@@ -10411,8 +10438,9 @@ static SDL_GPUGraphicsPipeline *SDLCALL H_SDL_CreateGPUGraphicsPipeline(SDL_GPUD
         auto f = g_lookFs.find(ci->fragment_shader);
         if (f != g_lookFs.end()) {
             memcpy(mct, ci->target_info.color_target_descriptions, sizeof mct);
-            mark = air::markWater(mct[1]);
+            mark = f->second == 1 ? air::markWater(mct[1]) : air::markKind(mct[0]);
             if (mark) look = f->second;
+            else logf("looks: a pipeline of kind %d cannot be marked (formats %d %d, blend %d %d)", f->second, (int)mct[0].format, (int)mct[1].format, (int)mct[0].blend_state.enable_blend, (int)mct[1].blend_state.enable_blend);
         }
     }
     SDL_GPUGraphicsPipeline *pl = nullptr;
@@ -10425,7 +10453,7 @@ static SDL_GPUGraphicsPipeline *SDLCALL H_SDL_CreateGPUGraphicsPipeline(SDL_GPUD
     if (!pl) pl = g_real.SDL_CreateGPUGraphicsPipeline(dev, ci);
     if (pl && ci) {
         Lock l;
-        if (mark && look) (look == 1 ? g_groundPipe : g_machPipe).insert(pl);
+        if (mark && look) (look == 1 ? g_groundPipe : look == 2 ? g_machPipe : look == 3 ? g_treePipe : g_grassPipe).insert(pl);
         else if (mark) { g_markPipe.insert(pl); logf("water: pipeline %p marked", (void *)pl); }
         if (g_skyFs && ci->fragment_shader == g_skyFs) g_skyPipe.insert(pl);
         if (g_outlineFs && ci->fragment_shader == g_outlineFs) g_outlinePipe.insert(pl);

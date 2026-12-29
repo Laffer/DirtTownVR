@@ -47,16 +47,21 @@ struct Settings {
     float shore = 0.6f;         // wet ground beside water
     float detail = 0.5f;        // grain and bumps on the ground
     float shine = 0.4f;         // sky and sun on paint, steel and glass
-    bool looks() const { return contact > 0.0f || soft > 0.0f || shore > 0.0f || detail > 0.0f || shine > 0.0f; }
+    float leaf = 0.6f;          // the sun through leaves and blades
+    float patches = 0.5f;       // lighter, darker and drier patches
+    float inner = 0.5f;         // shade between blades and inside treetops
+    float grassTall = 1.0f;     // times the game's, 0.5 .. 2
+    float grassSway = 1.0f;     // times the game's, 0 .. 3
+    bool looks() const { return contact > 0.0f || soft > 0.0f || shore > 0.0f || detail > 0.0f || shine > 0.0f || leaf > 0.0f || patches > 0.0f || inner > 0.0f; }
     bool any() const { return graphics && (clouds || water || looks()); }
 };
 
 struct Params {  // the shaders' AirParams
     float rayC[4], rayX[4], rayY[4], cam[4], off[4], cld[4], cld2[4], cld3[4], lit[4], shade[4], sunDir[4], sunCol[4],
         map[4], size[4], shMain[4], shFar[4], invX[4], invY[4], invZ[4], wat[4], skyLow[4], skyHigh[4], skySun[4], haze[4], wsize[4], lightVP[16], farVP[16],
-        vm0[4], vm1[4], vm2[4], look[4], look2[4], look3[4], gnd[4];
+        vm0[4], vm1[4], vm2[4], look[4], look2[4], look3[4], gnd[4], veg[4];
 };
-static_assert(sizeof(Params) == 32 * 16 + 128, "must match AirParams in air.hlsl");
+static_assert(sizeof(Params) == 33 * 16 + 128, "must match AirParams in air.hlsl");
 
 inline void lowSize(int quality, Uint32 w, Uint32 h, Uint32 &lw, Uint32 &lh) {
     const Uint32 d = quality <= 0 ? 6u : quality == 1 ? 4u : 3u;
@@ -80,8 +85,26 @@ inline bool markWater(SDL_GPUColorTargetDescription &t) {
     return true;
 }
 
-// The same for the ground (0.4 long: 0.38) and for machines (1 or 0.4 long: 0.99 or 0.396). The game's ink lines hardly change with these.
-static const SDL_FColor kGroundMark = {0.95f, 0.95f, 0.95f, 1.0f}, kMachineMark = {0.99f, 0.99f, 0.99f, 1.0f}, kNoMark = {1.0f, 1.0f, 1.0f, 1.0f};
+// The same for the ground (0.4 long: 0.38). The game's ink lines hardly change with it.
+static const SDL_FColor kGroundMark = {0.95f, 0.95f, 0.95f, 1.0f}, kNoMark = {1.0f, 1.0f, 1.0f, 1.0f};
+// Machines, trees and grass write lengths from 0.4 to 1.2 (the weight of the ink on them), so these cannot tell them apart. They are marked in
+// the alpha of the scene's colour instead: always 1 there, and nothing in the game reads it.
+inline bool markKind(SDL_GPUColorTargetDescription &t) {
+    SDL_GPUColorTargetBlendState &b = t.blend_state;
+    if (t.format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT || b.enable_blend || b.enable_color_write_mask) return false;
+    b.enable_blend = true;
+    b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+    b.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_CONSTANT_COLOR;
+    b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+    b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    return true;
+}
+static const SDL_FColor kMachineMark = {1.0f, 1.0f, 1.0f, 0.5f}, kTreeMark = {1.0f, 1.0f, 1.0f, 0.25f}, kGrassMark = {1.0f, 1.0f, 1.0f, 0.75f};
+// The game's grass blades: their height (m, 0.26) and how far their tips lean in the wind (0.1). Only its grass and scrub shaders read these.
+static const int kGrassHeight = 157, kGrassSway = 159;
+inline void grassBlock(float *cam, float height, float sway) { cam[kGrassHeight] *= height; cam[kGrassSway] *= sway; }
 
 // The scene's shaders write each pixel's distance as -(back axis . place + cam[62]), the place being relative to the game's own camera: without
 // this it is the distance from there, and everything placed by it slides over the ground as the head moves. t: place in the eye's view = V * place + t.
@@ -169,6 +192,8 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
         const float v[4] = {s.contact, s.soft, s.shore, s.detail};
         for (int i = 0; i < 4; i++) p.look[i] = std::min(std::max(v[i], 0.0f), 1.0f);
         p.look2[0] = std::min(std::max(s.shine, 0.0f), 1.0f);
+        const float g[3] = {s.leaf, s.patches, s.inner};
+        for (int i = 0; i < 3; i++) p.veg[i] = std::min(std::max(g[i], 0.0f), 1.0f);
     }
     p.look2[2] = s.quality <= 0 ? 8.0f : s.quality == 1 ? 12.0f : 16.0f;
     const float *M = p.lightVP;
@@ -253,13 +278,13 @@ public:
         SDL_GPUShader *fu = shader(g, dev, g_air_up, sizeof g_air_up, "fs_up", false, 3, 1);
         SDL_GPUShader *fw = shader(g, dev, g_air_water, sizeof g_air_water, "fs_water", false, 5, 1);
         SDL_GPUShader *fx = shader(g, dev, g_air_wmix, sizeof g_air_wmix, "fs_wmix", false, 2, 1);
-        SDL_GPUShader *l1 = shader(g, dev, g_air_lum, sizeof g_air_lum, "fs_lum", false, 1, 0);
+        SDL_GPUShader *l1 = shader(g, dev, g_air_lum, sizeof g_air_lum, "fs_lum", false, 2, 0);
         SDL_GPUShader *l2 = shader(g, dev, g_air_look, sizeof g_air_look, "fs_look", false, 3, 1);
         SDL_GPUShader *l3 = shader(g, dev, g_air_lblur, sizeof g_air_lblur, "fs_lblur", false, 3, 1);
         SDL_GPUShader *l4 = shader(g, dev, g_air_lmix, sizeof g_air_lmix, "fs_lmix", false, 5, 1);
         if (vs && l1 && l2 && l3 && l4) {  // without these the clouds and the water still work
             const SDL_GPUTextureFormat f4 = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-            pLum_ = pipe(g, dev, vs, l1, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, SDL_GPU_TEXTUREFORMAT_INVALID, false);
+            pLum_ = pipe(g, dev, vs, l1, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, SDL_GPU_TEXTUREFORMAT_INVALID, false);
             pLook_ = pipe(g, dev, vs, l2, f4, f4, false);
             pLblur_ = pipe(g, dev, vs, l3, f4, f4, false);
             pLmix_ = pipe(g, dev, vs, l4, target, SDL_GPU_TEXTUREFORMAT_INVALID, true);
@@ -288,14 +313,14 @@ public:
     bool looksReady() const { return st_ == 2 && pLum_ && pLook_ && pLblur_ && pLmix_; }
 
     // Draws over `target` (one eye's finished scene): the clouds when p has them, the reflections when `water` (there is water in the
-    // picture). nd: the scene's normal / distance texture. shadow: the game's shadow map or null. eye: 0 / 1 (each has its own small
+    // picture). nd: the scene's normal / distance texture. shadow: the game's shadow map or null. lit: the scene before its ink lines (markKind's alpha) or null. eye: 0 / 1 (each has its own small
     // textures). Uses fragment uniform slot 0 of cmd: the caller puts its own data back.
     void draw(const G &g, SDL_GPUDevice *dev, SDL_GPUCommandBuffer *cmd, int eye, Params p, int quality, bool water, bool looks, SDL_GPUTexture *target, Uint32 w, Uint32 h,
-              SDL_GPUTexture *nd, SDL_GPUTexture *shadow) {
+              SDL_GPUTexture *nd, SDL_GPUTexture *shadow, SDL_GPUTexture *lit) {
         if (st_ != 2) return;
         const bool clouds = p.cld[3] > 0.5f;
         water = water && p.wat[2] > 0.0f;
-        looks = looks && looksReady() && (p.look[0] > 0.0f || p.look[1] > 0.0f || p.look[2] > 0.0f || p.look[3] > 0.0f || p.look2[0] > 0.0f);
+        looks = looks && looksReady() && (p.look[0] > 0.0f || p.look[1] > 0.0f || p.look[2] > 0.0f || p.look[3] > 0.0f || p.look2[0] > 0.0f || p.veg[0] > 0.0f || p.veg[1] > 0.0f || p.veg[2] > 0.0f);
         if (!clouds && !water && !looks) return;
         const SDL_GPUTextureFormat rgba = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
         Low &lo = low_[eye & 1];
@@ -318,7 +343,7 @@ public:
         }
         if (looks && (lo.fw != w || lo.fh != h)) {
             for (SDL_GPUTexture **t : {&lo.lum, &lo.l0, &lo.l1, &lo.l2, &lo.l3}) { if (*t) g.SDL_ReleaseGPUTexture(dev, *t); *t = nullptr; }
-            lo.lum = texture(g, dev, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, w, h);
+            lo.lum = texture(g, dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, w, h);
             for (SDL_GPUTexture **t : {&lo.l0, &lo.l1, &lo.l2, &lo.l3}) *t = texture(g, dev, rgba, (w + 1) / 2, (h + 1) / 2);
             lo.fw = w; lo.fh = h;
             if (!lo.lum || !lo.l0 || !lo.l1 || !lo.l2 || !lo.l3) { fail("no memory for its textures"); return; }
@@ -337,10 +362,10 @@ public:
         g.SDL_PushGPUFragmentUniformData(cmd, 0, &p, sizeof p);
         if (redraw) { SDL_GPUTexture *t[1] = {map_}; pass(g, cmd, pMap_, t, 1, SDL_GPU_LOADOP_DONT_CARE, nullptr, 0); }
         if (looks) {  // first: the water mirrors the ground as it looks then
-            if (p.look[1] > 0.0f || p.look2[0] > 0.0f) {
+            {
                 SDL_GPUTexture *t[1] = {lo.lum};
-                const SDL_GPUTextureSamplerBinding b[1] = {{target, smpNear_}};
-                pass(g, cmd, pLum_, t, 1, SDL_GPU_LOADOP_DONT_CARE, b, 1);
+                const SDL_GPUTextureSamplerBinding b[2] = {{target, smpNear_}, {lit ? lit : white_, smpNear_}};
+                pass(g, cmd, pLum_, t, 1, SDL_GPU_LOADOP_DONT_CARE, b, 2);
             }
             SDL_GPUTexture *t1[2] = {lo.l0, lo.l1}, *t2[2] = {lo.l2, lo.l3}, *t3[1] = {target};
             const SDL_GPUTextureSamplerBinding b1[3] = {{nd, smpNear_}, {shadow ? shadow : white_, smpNear_}, {lo.lum, smpNear_}};

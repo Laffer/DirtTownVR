@@ -41,6 +41,7 @@ template <class F> static void rows(int n, F f) {  // on every processor core bu
     for (int i = 0; i < k; i++) t.emplace_back([=] { for (int y = i; y < n; y += k) f(y); });
     for (auto &x : t) x.join();
 }
+static bool meadow = false;
 static float ground(float x, float z, float cy) { return cy - 2.0f + 14.0f * (std::sin(x * 0.011f) * std::cos(z * 0.013f)) + 0.00012f * (x * x + z * z); }
 // a made-up site: rolling ground, a row of posts and a wall; distance along the unit ray d from o, or -1
 static float trace(V o, V d, float cx, float cz, float cy, V &n, int &what) {
@@ -72,17 +73,35 @@ static float trace(V o, V d, float cx, float cz, float cy, V &n, int &what) {
         const float tt = -B - std::sqrt(D);
         if (tt > 0.05f && (best < 0 || tt < best)) { best = tt; what = 2; n = {(ex + d.x * tt) / r, (ey + d.y * tt) / r, (ez + d.z * tt) / r}; }
     }
+    if (!meadow) return best;
+    for (int i = 0; i < 9; i++) {  // trees: three balls of leaves on a trunk
+        const float px = cx + 9.0f * std::cos(i * 0.7f) + i, pz = cz + 12.0f * std::sin(i * 0.7f) + 3.0f, g = ground(px - cx, pz - cz, cy);
+        const float ex = o.x - px, ez = o.z - pz, A = d.x * d.x + d.z * d.z, B = ex * d.x + ez * d.z, C = ex * ex + ez * ez - 0.03f, D = B * B - A * C;
+        if (D > 0 && A > 1e-9f) { const float tt = (-B - std::sqrt(D)) / A, y = o.y + d.y * tt; if (tt > 0.05f && (best < 0 || tt < best) && y < g + 2.5f) { best = tt; what = 5; n = {(ex + d.x * tt) / 0.173f, 0, (ez + d.z * tt) / 0.173f}; } }
+        for (int k = 0; k < 7; k++) {
+            const float r = 0.75f, bx = ex - 0.7f * std::cos(k * 2.4f), by = o.y - (g + 2.3f + 0.35f * k), bz = ez - 0.7f * std::sin(k * 2.4f), b = bx * d.x + by * d.y + bz * d.z, q = b * b - (bx * bx + by * by + bz * bz - r * r);
+            if (q > 0) { const float tt = -b - std::sqrt(q); if (tt > 0.05f && (best < 0 || tt < best)) { best = tt; what = 6; n = {(bx + d.x * tt) / r, (by + d.y * tt) / r, (bz + d.z * tt) / r}; } }
+        }
+    }
+    const float g0 = ground(2.5f, 2.0f, cy);
+    if (d.y < 0 || o.y < g0 + 0.5f) for (int i = 0; i < 700; i++) {  // blades: upright triangles
+        const float px = cx + 2.5f + 2.2f * std::sin(i * 12.9898f), pz = cz + 2.0f + 2.2f * std::sin(i * 78.233f + 1.0f), a = i * 2.4f, nx = std::cos(a), nz = std::sin(a), H = 0.26f + 0.08f * std::sin(i * 3.1f);
+        const float dn = d.x * nx + d.z * nz; if (std::fabs(dn) < 1e-4f) continue;
+        const float tt = ((px - o.x) * nx + (pz - o.z) * nz) / dn; if (tt < 0.05f || (best > 0 && tt > best)) continue;
+        const float y = o.y + d.y * tt - ground(px - cx, pz - cz, cy), s = (o.x + d.x * tt - px) * -nz + (o.z + d.z * tt - pz) * nx;
+        if (y >= -0.05f && y < H && std::fabs(s) < 0.03f * (1 - y / H)) { best = tt; what = 4; n = {0, 1, 0}; }
+    }
     return best;
 }
 // air::markWater on the graphics card: a shader that writes (0, 0.4, 0, 77), with and without the constant
-static void markTest(SDL_GPUDevice *dev) {
+static void markTest(SDL_GPUDevice *dev, bool kind) {
     auto shader = [&](const unsigned char *code, size_t n, const char *e, bool v) {
         SDL_GPUShaderCreateInfo ci{}; ci.code = code; ci.code_size = n; ci.entrypoint = e; ci.format = SDL_GPU_SHADERFORMAT_DXIL;
         ci.stage = v ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT; ci.num_samplers = v ? 0 : 2; ci.num_uniform_buffers = v ? 0 : 1;
         return SDL_CreateGPUShader(dev, &ci);
     };
     SDL_GPUColorTargetDescription ct{}; ct.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-    const bool ok = air::markWater(ct);
+    const bool ok = kind ? air::markKind(ct) : air::markWater(ct);
     SDL_GPUGraphicsPipelineCreateInfo pi{};
     pi.vertex_shader = shader(g_air_vs, sizeof g_air_vs, "vs_full", true); pi.fragment_shader = shader(g_air_blur, sizeof g_air_blur, "fs_blur", false);
     pi.target_info.color_target_descriptions = &ct; pi.target_info.num_color_targets = 1;
@@ -101,7 +120,7 @@ static void markTest(SDL_GPUDevice *dev) {
         SDL_GPUColorTargetInfo ci{}; ci.texture = t; ci.load_op = SDL_GPU_LOADOP_CLEAR; ci.clear_color = {5, 5, 5, 5}; ci.store_op = SDL_GPU_STOREOP_STORE;
         SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(c, &ci, 1, nullptr);
         SDL_BindGPUGraphicsPipeline(rp, pl);
-        if (m) SDL_SetGPUBlendConstants(rp, air::kWaterMark);
+        if (m) SDL_SetGPUBlendConstants(rp, kind ? air::kMachineMark : air::kWaterMark);
         const SDL_GPUTextureSamplerBinding b[2] = {{src, sm}, {dep, sm}};
         SDL_BindGPUFragmentSamplers(rp, 0, b, 2);
         SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
@@ -129,7 +148,7 @@ int main(int argc, char **argv) {
     float yaw = 0, pitch = 0, tanv = 0.9f; float level = -2.6f; int shots = 0; bool raw = false;
     for (int i = 5; i < argc; i++) {
         const std::string a = argv[i]; const size_t e = a.find('='); const std::string k = a.substr(0, e); const float v = (float)atof(a.c_str() + e + 1);
-        if (k == "clouds") s.clouds = v != 0; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "contact") s.contact = v; else if (k == "soft") s.soft = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
+        if (k == "clouds") s.clouds = v != 0; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "meadow") meadow = v != 0; else if (k == "leaf") s.leaf = v; else if (k == "patches") s.patches = v; else if (k == "inner") s.inner = v; else if (k == "contact") s.contact = v; else if (k == "soft") s.soft = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
         else if (k == "q") s.quality = (int)v; else if (k == "yaw") yaw = v; else if (k == "pitch") pitch = v; else if (k == "tan") tanv = v; else if (k == "time") shots = (int)v; else if (k == "raw") raw = v != 0;
         else if (k == "t") cam[70] += v; else if (k == "x") cam[64] += v; else if (k == "sunup") { cam[73] = v; }
     }
@@ -185,9 +204,10 @@ int main(int argc, char **argv) {
             const float px = d.x * t, py = d.y * t, pz = d.z * t; float lit = 1;
             const float *m = cam + 32; float a = m[0] * px + m[4] * py + m[8] * pz, b = m[1] * px + m[5] * py + m[9] * pz, z = m[2] * px + m[6] * py + m[10] * pz + 0.5f;
             if (std::fabs(a) < 1 && std::fabs(b) < 1) lit = sh[(size_t)((0.5f - 0.5f * b) * 1023) * AW + (size_t)((0.5f + 0.5f * a) * 1023)] > z - 0.0006f ? 1.0f : 0.45f;
-            const float base[3] = {what == 1 ? 0.62f : 0.75f, what == 1 ? 0.50f : 0.62f, what == 1 ? 0.34f : 0.2f}, nl = 0.6f + 0.4f * std::max(n.x * sun.x + n.y * sun.y + n.z * sun.z, 0.0f);
+            const bool green = what == 4 || what == 6 || (what == 1 && meadow);
+            const float base[3] = {green ? 0.30f : what == 5 ? 0.35f : what == 1 ? 0.62f : 0.75f, green ? 0.42f : what == 5 ? 0.25f : what == 1 ? 0.50f : 0.62f, green ? 0.13f : what == 5 ? 0.17f : what == 1 ? 0.34f : 0.2f}, nl = 0.6f + 0.4f * std::max(n.x * sun.x + n.y * sun.y + n.z * sun.z, 0.0f);
             for (int i = 0; i < 3; i++) c[i] = base[i] * lit * nl * cam[328 + i];
-            q[3] = t / l; const float ln = what == 1 ? 0.38f : what == 3 ? 0.36f : 0.99f;  // as air.h marks them
+            q[3] = t / l; const float ln = what == 1 ? 0.38f : what == 3 ? 0.36f : what == 4 ? 0.4f : what >= 5 ? 1.12f : 1.08f; c[3] = what == 2 ? 0.5f : what == 4 ? 0.75f : what >= 5 ? 0.25f : 1.0f;  // as air.h marks them
             q[0] = ln * (n.x * ri.x + n.y * ri.y + n.z * ri.z); q[1] = ln * (n.x * up.x + n.y * up.y + n.z * up.z); q[2] = -ln * (n.x * fw.x + n.y * fw.y + n.z * fw.z);
             if (what == 3) {  // as water_fs: muddy water, the plain sky by the angle
                 const float F = 0.02f + 0.98f * std::pow(1.0f + d.y, 5.0f), k = std::pow(-d.y, cam[116]), mu = std::max(d.x * sun.x - d.y * sun.y + d.z * sun.z, 0.0f), gl = cam[117] * std::pow(mu, cam[118]) + 0.18f * std::pow(mu, 8.0f);
@@ -201,8 +221,8 @@ int main(int argc, char **argv) {
     if (!SDL_Init(SDL_INIT_VIDEO)) return 4;
     SDL_GPUDevice *dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXIL, true, "direct3d12");
     if (!dev) { printf("no device: %s\n", SDL_GetError()); return 5; }
-    if (shots < 0) { markTest(dev); return 0; }
-    SDL_GPUTexture *tc = upload(dev, col, w, h, 4), *tn = upload(dev, nq, w, h, 4), *ts = upload(dev, sh, AW, AH, 1);
+    if (shots < 0) { markTest(dev, false); markTest(dev, true); return 0; }
+    SDL_GPUTexture *tc = upload(dev, col, w, h, 4), *tl = upload(dev, col, w, h, 4), *tn = upload(dev, nq, w, h, 4), *ts = upload(dev, sh, AW, AH, 1);
     air::Renderer<Gpu> r;
     const Uint64 t0 = SDL_GetTicksNS();
     while (!r.prepare(g, dev, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT)) { if (r.failed()) { printf("failed: %s (%s)\n", r.error, SDL_GetError()); return 6; } SDL_Delay(1); }
@@ -211,7 +231,7 @@ int main(int argc, char **argv) {
     air::Params p = air::makeParams(cam, off, s, true);
     auto frame = [&](int n) {
         SDL_GPUCommandBuffer *c = SDL_AcquireGPUCommandBuffer(dev);
-        if (!raw) for (int i = 0; i < n; i++) r.draw(g, dev, c, 0, p, s.quality, s.water, true, tc, w, h, tn, ts);
+        if (!raw) for (int i = 0; i < n; i++) r.draw(g, dev, c, 0, p, s.quality, s.water, true, tc, w, h, tn, ts, tl);
         SDL_GPUFence *fe = SDL_SubmitGPUCommandBufferAndAcquireFence(c);
         SDL_WaitForGPUFences(dev, true, &fe, 1);
         SDL_ReleaseGPUFence(dev, fe);
@@ -237,13 +257,13 @@ int main(int argc, char **argv) {
         const air::Settings def = s;
         for (int q = 0; q < 3; q++) {
             printf("quality %d, ms per eye:", q);
-            for (int k = 0; k < 7; k++) {
+            for (int k = 0; k < 8; k++) {
                 s = def; s.quality = q;
-                if (k != 6) { if (k != 1) s.contact = 0; if (k != 2) s.soft = 0; if (k != 3) s.shore = 0; if (k != 4) s.detail = 0; if (k != 5) s.shine = 0; }
+                if (k != 7 && k != 6) { s.leaf = s.patches = s.inner = 0; } if (k != 7) { if (k != 1) s.contact = 0; if (k != 2) s.soft = 0; if (k != 3) s.shore = 0; if (k != 4) s.detail = 0; if (k != 5) s.shine = 0; }
                 p = air::makeParams(cam, off, s, true);
-                frame(60);
-                const Uint64 a = SDL_GetTicksNS(); frame(100); const Uint64 b = SDL_GetTicksNS();
-                static const char *nm[] = {"none", "contact", "soft", "shore", "detail", "shine", "all"};
+                for (int i = 0; i < 6; i++) frame(20);
+                const Uint64 a = SDL_GetTicksNS(); for (int i = 0; i < 5; i++) frame(20); const Uint64 b = SDL_GetTicksNS();
+                static const char *nm[] = {"none", "contact", "soft", "shore", "detail", "shine", "plants", "all"};
                 printf(" %s %.2f", nm[k], (b - a) / 1e8);
             }
             printf("\n");

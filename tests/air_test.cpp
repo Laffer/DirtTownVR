@@ -106,25 +106,40 @@ TEST(water_murk_hides_the_bed_and_zero_is_the_games) {
 }
 
 TEST(look_marks_can_be_told_apart_and_leave_the_ink_lines) {
-    // lengths the game writes: 1 and 0.4 plain, 1.5 to 3 selected; its outline pass: no line under 0.7, selected from 1.25
-    const float ground = 0.4f * air::kGroundMark.r, paint = air::kMachineMark.r, glass = 0.4f * air::kMachineMark.r, water = 0.4f * air::kWaterMark.r;
-    CHECK(std::fabs(ground - 0.38f) < 0.001f && std::fabs(paint - 0.99f) < 0.001f && std::fabs(glass - 0.396f) < 0.001f);  // isGround, isPaint, isGlass
-    CHECK(ground - water > 0.014f && glass - ground > 0.0078f && 0.4f - glass > 0.0018f && 1.0f - paint > 0.004f);
-    CHECK(paint > 0.7f && paint < 1.02f && glass < 0.7f && ground < 0.7f);
-    for (int level = 1; level <= 4; level++) {
-        const float sel = 1.0f + 0.5f * level;
-        CHECK(std::lround((sel * air::kMachineMark.r - 1.0f) * 2.0f) == level && sel * air::kMachineMark.r > 1.4f);
-        CHECK(std::lround((sel * air::kGroundMark.r - 1.0f) * 2.0f) == level);
+    const float ground = 0.4f * air::kGroundMark.r, water = 0.4f * air::kWaterMark.r;
+    CHECK(std::fabs(ground - 0.38f) < 0.001f && ground - water > 0.014f && 0.4f - ground > 0.006f);  // isGround, isWater, unmarked
+    for (int level = 1; level <= 4; level++) CHECK(std::lround(((1.0f + 0.5f * level) * air::kGroundMark.r - 1.0f) * 2.0f) == level);  // a selection stays one
+    // machines, trees, grass: in the alpha alone, so that every length the game writes (its ink) is left as it is
+    const SDL_FColor k[4] = {air::kMachineMark, air::kTreeMark, air::kGrassMark, air::kNoMark};
+    for (int i = 0; i < 4; i++) {
+        CHECK(k[i].r == 1.0f && k[i].g == 1.0f && k[i].b == 1.0f);
+        for (int j = 0; j < i; j++) CHECK(std::fabs(k[i].a - k[j].a) > 0.2f);
     }
+    SDL_GPUColorTargetDescription t{};
+    t.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    CHECK(air::markKind(t) && t.blend_state.src_color_blendfactor == SDL_GPU_BLENDFACTOR_ONE && t.blend_state.dst_color_blendfactor == SDL_GPU_BLENDFACTOR_ZERO && t.blend_state.dst_alpha_blendfactor == SDL_GPU_BLENDFACTOR_ZERO);
+    CHECK(!air::markKind(t));  // blends already
+}
+
+TEST(grass_height_and_sway_scale_the_games_own) {
+    std::vector<float> c(532, 0.0f);
+    for (int i = 0; i < 532; i++) c[i] = (float)i;
+    std::vector<float> b = c;
+    air::grassBlock(b.data(), 1.0f, 1.0f);
+    CHECK(b == c);
+    air::grassBlock(b.data(), 1.5f, 0.0f);
+    CHECK(b[39 * 4 + 1] == 157 * 1.5f && b[39 * 4 + 3] == 0.0f);
+    b[157] = c[157]; b[159] = c[159];
+    CHECK(b == c);
 }
 
 TEST(looks_each_have_an_off_switch) {
     air::Settings s;
     s.clouds = s.water = false;
     CHECK(s.looks() && s.any());
-    s.contact = s.soft = s.shore = s.detail = s.shine = 0.0f;
+    s.contact = s.soft = s.shore = s.detail = s.shine = s.leaf = s.patches = s.inner = 0.0f;
     CHECK(!s.looks() && !s.any());
-    for (float *v : {&s.contact, &s.soft, &s.shore, &s.detail, &s.shine}) { *v = 0.1f; CHECK(s.looks() && s.any()); *v = 0.0f; }
+    for (float *v : {&s.contact, &s.soft, &s.shore, &s.detail, &s.shine, &s.leaf, &s.patches, &s.inner}) { *v = 0.1f; CHECK(s.looks() && s.any()); *v = 0.0f; }
 }
 
 TEST(distances_are_from_the_eye_not_the_games_camera) {
