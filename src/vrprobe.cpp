@@ -39,6 +39,7 @@
 #include "transfer_sizes.h"
 #include "rear_cam_defaults.h"
 #include "aim_depth_dxil.h"
+#include "air.h"
 #include "core/SDL_core_unsupported.h"
 #include "video/SDL_video_unsupported.h"
 #include "dynapi/SDL_dynapi_unsupported.h"
@@ -85,7 +86,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test2"
+#define VR_VERSION "v1.1.8-test3"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -159,6 +160,7 @@ struct CmdState {
     int recIdx = -1;                      // index into g_replay while a recorded pass is open on this command buffer
     std::vector<unsigned char> last[2][4];  // last pushed uniform data per stage (0 vertex, 1 fragment) and slot
     std::vector<unsigned char> sent[2][4];  // v1.1.6-test1: what really went to SDL (after our patches), while the reverse camera is on
+    bool skyOn = false;                     // the sky is being drawn, without the game's flat clouds (ours replace them)
     bool waterOn = false;                   // a water pipeline is bound and its fragment camera block starts at the eye
 };
 
@@ -478,6 +480,8 @@ static float g_rcStayS = 3.0f;  // ini rear_cam_stay_s: how long the picture sta
 static float g_rcFadeS = 3.0f;  // ini rear_cam_fade_s: then it fades out over this time (0 = off)
 static float g_rcShow = 1.0f;   // how strongly it shows now
 static bool g_rcFrameOn = true;  // ini rear_cam_frame: frame with rounded corners around the picture
+// v1.1.8-test3: volumetric fog and clouds (air.h), ini air_...
+static air::Settings g_air;
 static bool g_rcWaterOn = true;  // ini rear_cam_water: water in the picture
 static int g_outlinePct = 100;  // v1.1.6: the game's black outlines, 100 = as wide against the objects as on a monitor (outline_math.h); ini outline_width_pct
 static int g_fovPctH = 100, g_fovPctV = 100;  // v1.0.34: field of view in % of the headset's (View tab); ini fov_horizontal_pct / fov_vertical_pct
@@ -1137,6 +1141,15 @@ static void saveRest() {
     iniPutI("rear_cam_frame", g_rcFrameOn ? 1 : 0);
     iniPutF("rear_cam_stay_s", g_rcStayS);
     iniPutF("rear_cam_fade_s", g_rcFadeS);
+    iniPutI("air_clouds", g_air.clouds ? 1 : 0);
+    iniPutF("air_cloud_amount", g_air.cloudAmount);
+    iniPutF("air_cloud_thickness_m", g_air.cloudThick);
+    iniPutI("air_fog", g_air.fog ? 1 : 0);
+    iniPutF("air_fog_sight_m", g_air.fogSight);
+    iniPutF("air_fog_height_m", g_air.fogHeight);
+    iniPutF("air_fog_patches", g_air.fogPatch);
+    iniPutF("air_light_shafts", g_air.rays);
+    iniPutI("air_quality", g_air.quality);
     iniPutI("fov_mode", g_fovMode);
     iniPutI("fov_inner_pct", g_fovInner);
     iniPutI("fov_outer_pct", g_fovOuter);
@@ -1456,6 +1469,18 @@ static void loadSettings() {
     g_rcFrameOn = iniF("rear_cam_frame", 1.0f) != 0.0f;
     g_rcStayS = clampf(iniF("rear_cam_stay_s", 3.0f), 0.0f, 60.0f);
     g_rcFadeS = clampf(iniF("rear_cam_fade_s", 3.0f), 0.0f, 10.0f);
+    {
+        const air::Settings d;
+        g_air.clouds = iniF("air_clouds", 0.0f) > 0.5f;
+        g_air.cloudAmount = clampf(iniF("air_cloud_amount", d.cloudAmount), -50.0f, 50.0f);
+        g_air.cloudThick = clampf(iniF("air_cloud_thickness_m", d.cloudThick), 50.0f, 400.0f);
+        g_air.fog = iniF("air_fog", 0.0f) > 0.5f;
+        g_air.fogSight = clampf(iniF("air_fog_sight_m", d.fogSight), 50.0f, 3000.0f);
+        g_air.fogHeight = clampf(iniF("air_fog_height_m", d.fogHeight), 5.0f, 200.0f);
+        g_air.fogPatch = clampf(iniF("air_fog_patches", d.fogPatch), 0.0f, 1.0f);
+        g_air.rays = clampf(iniF("air_light_shafts", d.rays), 0.0f, 1.0f);
+        g_air.quality = (int)clampf(iniF("air_quality", (float)d.quality), 0.0f, 2.0f);
+    }
     if (!g_rcRes || g_frame == 0) g_rcRes = ((int)clampf(iniF("rear_cam_resolution", 512.0f), 128.0f, 1024.0f) + 15) / 16 * 16;
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
     g_seatStill = iniF("seat_still", 1.0f) > 0.5f;
@@ -2355,6 +2380,17 @@ static std::unordered_set<SDL_GPUShader *> g_waterFs;
 static std::unordered_set<SDL_GPUGraphicsPipeline *> g_waterPipe;
 struct WaterPipeInfo { int kind = 0; bool cull = false; Uint32 ncol = 0; SDL_GPUTextureFormat col[4]{}, depth = SDL_GPU_TEXTUREFORMAT_INVALID; };  // kind: index in kWater
 static std::unordered_map<SDL_GPUShader *, int> g_waterFsKind;
+// v1.1.8-test3: volumetric fog and clouds: the game's sky and outline shaders, recognised like the water ones
+static SDL_GPUShader *g_skyFs = nullptr, *g_outlineFs = nullptr;
+static std::unordered_set<void *> g_skyPipe, g_outlinePipe;
+static air::Renderer<JumpTable> g_airR;
+static air::Base g_airBase;
+static SDL_GPUTexture *g_airShadow = nullptr;     // the game's shadow map, as bound in this frame's scene pass
+static unsigned long long g_airShadowFrame = ~0ull, g_airFrame = ~0ull;  // g_airFrame: last frame ours was drawn
+static unsigned g_airDrawn = 0;
+static bool g_replaySky = false;  // the right-eye replay is drawing the sky
+static bool airOwnClouds() { return g_air.clouds && g_airR.ready() && g_airFrame != ~0ull && g_frame - g_airFrame < 5; }  // the game's flat ones are left out
+static const int kCloudCover = 123;  // float in the camera block: the game's share of cloud
 static std::unordered_map<SDL_GPUGraphicsPipeline *, WaterPipeInfo> g_waterInfo;
 // Water diagnostics: water draws and instances (visible water cells, culled by the game against its own camera) per frame.
 static SDL_GPURenderPass *g_waterPass = nullptr;
@@ -4354,6 +4390,7 @@ static void replayPush(SDL_GPUCommandBuffer *cmd, const RecPass &rp, const RecOp
         if (ok && isCamLen(o.n) && o.op == OP_PUSH_F && o.a == 0) {
             fragCamStore(1, buf, o.n);
             if (g_replayWater) waterBlock(g_fragCam[1].data(), o.n / 4, 1, buf);
+            else if (g_replaySky) buf[kCloudCover] = 0.0f;
         }
     }
     if (o.n == 384 && o.op == OP_PUSH_V && o.a == 1 && g_mirHead) {  // the mirror glass
@@ -4385,7 +4422,7 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
     ds.cycle = false;
     if (rp.hasDepth) ds.texture = cloneOf(ds.texture, true);
     SDL_GPURenderPass *p = g_real.SDL_BeginGPURenderPass(cmd, ct, rp.ncol, rp.hasDepth ? &ds : nullptr);
-    g_replayWater = false;
+    g_replayWater = g_replaySky = false;
     const bool vrsOn = p && rp.hasDepth && vrsActive() && vrxr::vrsImage(1) && g_vrsSet(cmd, vrxr::vrsImage(1)) != 0;
     if (p) {
         for (const RecOp &o : rp.ops) {
@@ -4394,13 +4431,16 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
                 case OP_PIPE: {
                     g_real.SDL_BindGPUGraphicsPipeline(p, (SDL_GPUGraphicsPipeline *)o.p);
                     const bool w = g_waterPipe.count((SDL_GPUGraphicsPipeline *)o.p) != 0;
+                    const bool sky = rp.hasDepth && airOwnClouds() && g_skyPipe.count(o.p) != 0;
                     const std::vector<float> &fc = g_fragCam[1];
-                    if (!fc.empty() && (w || g_replayWater)) {
+                    if (!fc.empty() && (w || g_replayWater || sky || g_replaySky)) {
                         float wb[kCamMax / 4];
                         if (w) waterBlock(fc.data(), fc.size(), 1, wb); else memcpy(wb, fc.data(), fc.size() * sizeof(float));
+                        if (sky) wb[kCloudCover] = 0.0f;
                         g_real.SDL_PushGPUFragmentUniformData(cmd, 0, wb, (Uint32)(fc.size() * sizeof(float)));
                     }
                     g_replayWater = w;
+                    g_replaySky = sky;
                     break;
                 }
                 case OP_VP: { SDL_GPUViewport v; memcpy(&v, d, sizeof v); g_real.SDL_SetGPUViewport(p, &v); break; }
@@ -4448,9 +4488,9 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
     memcpy(g_M, savedM, sizeof g_M);
     memcpy(g_Mnew, savedMnew, sizeof g_Mnew);
     g_haveM = savedHave;
-    g_replayWater = false;
+    g_replayWater = g_replaySky = false;
     auto cs = g_cmd.find(cmd);
-    if (cs != g_cmd.end()) cs->second.waterOn = false;  // slot data below is the plain block again
+    if (cs != g_cmd.end()) cs->second.waterOn = cs->second.skyOn = false;  // slot data below is the plain block again
     if (cs != g_cmd.end())
         for (int st = 0; st < 2; st++)
             for (int sl = 0; sl < 4; sl++) {
@@ -4473,6 +4513,72 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
     g_haveM = savedHave;
     std::vector<unsigned char>().swap(rp.arena);
     std::vector<RecOp>().swap(rp.ops);
+}
+
+// v1.1.8-test3: volumetric fog and clouds. They go over each eye's picture right after the game's outline pass (before its glow and
+// its final colours), from that pass's own inputs: the scene and its normal / distance texture.
+struct AirPass { bool on = false; SDL_GPUTexture *target = nullptr, *nd = nullptr; };
+static AirPass airLook(const RecPass &rp) {  // before the pass is replayed (that empties it)
+    AirPass a;
+    if (!g_air.any() || g_airR.failed()) return a;
+    if (rp.hasDepth) {  // the scene: which shadow map is bound (the only depth texture its shaders read)
+        if (g_airShadowFrame == g_frame) return a;
+        for (const RecOp &o : rp.ops) {
+            if (o.op != OP_SAMP_F) continue;
+            SDL_GPUTextureSamplerBinding v[16];
+            memcpy(v, rp.arena.data() + o.off, o.n * sizeof v[0]);
+            for (uint32_t i = 0; i < o.n; i++) {
+                auto ci = g_texCI.find(v[i].texture);
+                if (v[i].texture == rp.ds.texture || ci == g_texCI.end() || !(ci->second.usage & SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET) || !(ci->second.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER)) continue;
+                g_airShadow = v[i].texture;
+                g_airShadowFrame = g_frame;
+                return a;
+            }
+        }
+        return a;
+    }
+    if (rp.ncol != 1 || g_airFrame == g_frame) return a;
+    bool outline = false;
+    for (const RecOp &o : rp.ops) {
+        if (o.op == OP_PIPE && g_outlinePipe.count(o.p)) outline = true;
+        if (o.op == OP_SAMP_F && o.a <= 1 && o.a + o.n > 1) {
+            SDL_GPUTextureSamplerBinding v[16];
+            memcpy(v, rp.arena.data() + o.off, o.n * sizeof v[0]);
+            a.nd = v[1 - o.a].texture;
+        }
+    }
+    a.target = rp.col[0].texture;
+    a.on = outline && a.nd && a.target && a.nd != a.target;
+    return a;
+}
+static void airDraw(SDL_GPUCommandBuffer *cmd, const AirPass &a) {
+    auto ci = g_texCI.find(a.target);
+    if (ci == g_texCI.end() || g_fragCam[0].size() != 532 || g_fragCam[1].size() != 532) return;  // the full game's camera block
+    static bool told = false;
+    if (!g_airR.prepare(g_real, g_device, ci->second.format)) {
+        if (g_airR.failed() && !told) { told = true; logf("fog and clouds: off, %s (%s)", g_airR.error, g_real.SDL_GetError()); }
+        return;
+    }
+    static double prevT = 0.0;
+    const double t = qpcSeconds();
+    const float *gc = g_fragCam[0].data();
+    const float base = g_airBase.step(gc[65], prevT > 0.0 ? (float)(t - prevT) : 0.0f);
+    prevT = t;
+    SDL_GPUTexture *shadow = g_airShadowFrame == g_frame ? g_airShadow : nullptr;
+    const Uint32 w = ci->second.width, h = ci->second.height;
+    for (int e = 0; e < 2; e++) {
+        const air::Params p = air::makeParams(g_fragCam[e].data(), g_vwOff[e], g_air, base, shadow != nullptr);
+        g_airR.draw(g_real, g_device, cmd, e, p, g_air.quality, e ? cloneOf(a.target, false) : a.target, w, h, e ? cloneOf(a.nd, false) : a.nd, shadow);
+    }
+    g_real.SDL_PushGPUFragmentUniformData(cmd, 0, gc, (Uint32)(g_fragCam[0].size() * sizeof(float)));  // the game's own data back
+    g_airFrame = g_frame;
+    if (g_airDrawn++ == 0 || g_airDrawn % 5400 == 0) {
+        Uint32 lw, lh;
+        air::lowSize(g_air.quality, w, h, lw, lh);
+        logf("fog and clouds: drawn (%u frames) at %ux%u for %ux%u, clouds %s (the game's share %.2f %+.0f %%, base %.0f m, %.0f m thick), fog %s (sight %.0f m, up to %.0f m over %.1f m, patches %.2f, shafts %.2f), shadow map %s, eye at %.1f %.1f %.1f, sun %.2f %.2f %.2f",
+             g_airDrawn, lw, lh, w, h, g_air.clouds ? "on" : "off", gc[kCloudCover], g_air.cloudAmount, gc[128], g_air.cloudThick, g_air.fog ? "on" : "off", g_air.fogSight, g_air.fogHeight, base,
+             g_air.fogPatch, g_air.rays, shadow ? "yes" : "no", gc[64], gc[65], gc[66], gc[72], gc[73], gc[74]);
+    }
 }
 
 // A 5120-byte vertex uniform in slot 1 is a skeleton (bone palette): the draw that follows is a skinned character.
@@ -4729,6 +4835,7 @@ static const void *maybePatch(SDL_GPUCommandBuffer *cmd, const void *data, Uint3
         if (stage == 1 && slot == 0 && g_xrOk && g_xrFrameValid) {
             fragCamStore(g_eye, buf, len);
             if (it->second.waterOn) waterBlock(g_fragCam[g_eye & 1].data(), len / 4, g_eye, buf);
+            else if (it->second.skyOn) buf[kCloudCover] = 0.0f;
         }
         return buf;
     }
@@ -4884,11 +4991,11 @@ static bool g_panelDirty = true, g_rebind = false, g_keyPanelState = false;
 static int *g_rebindPtr = nullptr;
 static int g_panelSel = 0;  // row within the current tab
 static int g_panelTab = 0;
-static const int NTAB = 12;
+static const int NTAB = 13;
 static int g_panelSelTab[NTAB] = {};
 static HFONT g_pfontS = nullptr, g_pfontBig = nullptr;
-static const char *TAB_NAMES[NTAB] = {"View", "1st pers.", "Comfort", "UI/input", "SimHub", "FFB", "FFB fx", "Bindings", "Buttons", "Foveated", "Music", "Parking"};
-static const char *TAB_I18N[NTAB] = {"tab.view", "tab.fp", "tab.comfort", "tab.ui", "tab.simhub", "tab.ffb", "tab.ffb_fx", "tab.bindings", "tab.buttons", "tab.foveated", "tab.music", "tab.parking"};
+static const char *TAB_NAMES[NTAB] = {"View", "1st pers.", "Comfort", "UI/input", "SimHub", "FFB", "FFB fx", "Bindings", "Buttons", "Foveated", "Music", "Parking", "Sky"};
+static const char *TAB_I18N[NTAB] = {"tab.view", "tab.fp", "tab.comfort", "tab.ui", "tab.simhub", "tab.ffb", "tab.ffb_fx", "tab.bindings", "tab.buttons", "tab.foveated", "tab.music", "tab.parking", "tab.sky"};
 static const int TAB_MAX = 30;  // v0.9.98: rows per tab (tabs with more rows than fit scroll)
 static int g_panelScroll[NTAB] = {};  // first row shown, per tab
 static int g_panelVis = 99;        // rows that fit on the current tab (set when the panel is drawn)
@@ -4906,6 +5013,7 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
     {171, 196, 197, 178, 198, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
+    {205, 206, 207, 208, 209, 210, 211, 212, 213, -1},  // clouds: on, amount, thickness; fog: on, sight, height, patches, light shafts; quality
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
@@ -5176,6 +5284,15 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 191: snprintf(name, ns, "%s", tr("item.rear_cam_gamma", "Picture gamma")); snprintf(val, vs, "%.2f", rcS().gamma); break;
         case 192: snprintf(name, ns, "%s", tr("item.rear_cam_contrast", "Picture contrast")); snprintf(val, vs, "%.0f %%", rcS().contrast); break;
         case 193: snprintf(name, ns, "%s", tr("item.rear_cam_sat", "Picture colour")); snprintf(val, vs, "%.0f %%", rcS().sat); break;
+        case 205: snprintf(name, ns, "%s  [5]", tr("item.air_clouds", "Volumetric clouds")); snprintf(val, vs, "%s", g_air.clouds ? sOn : sOff); break;
+        case 206: snprintf(name, ns, "%s", tr("item.air_amount", "Cloud amount")); if (g_air.cloudAmount != 0.0f) snprintf(val, vs, "%+.0f %%", g_air.cloudAmount); else snprintf(val, vs, "%s", tr("val.as_game", "As the game")); break;
+        case 207: snprintf(name, ns, "%s", tr("item.air_thick", "Cloud thickness")); snprintf(val, vs, "%.0f m", g_air.cloudThick); break;
+        case 208: snprintf(name, ns, "%s  [5]", tr("item.air_fog", "Volumetric fog")); snprintf(val, vs, "%s", g_air.fog ? sOn : sOff); break;
+        case 209: snprintf(name, ns, "%s", tr("item.air_sight", "Fog: how far you can see")); snprintf(val, vs, "%.0f m", g_air.fogSight); break;
+        case 210: snprintf(name, ns, "%s", tr("item.air_height", "Fog: height")); snprintf(val, vs, "%.0f m", g_air.fogHeight); break;
+        case 211: snprintf(name, ns, "%s", tr("item.air_patch", "Fog: patches")); snprintf(val, vs, "%.0f %%", g_air.fogPatch * 100.0f); break;
+        case 212: snprintf(name, ns, "%s", tr("item.air_rays", "Fog: light shafts")); snprintf(val, vs, "%.0f %%", g_air.rays * 100.0f); break;
+        case 213: { const char *q[] = {tr("val.low", "Low"), tr("val.medium", "Medium"), tr("val.high", "High")}; snprintf(name, ns, "%s", tr("item.air_quality", "Fog and cloud quality")); snprintf(val, vs, "%s", q[g_air.quality]); break; }
         case 198: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_in_veh", "Camera in this vehicle")); snprintf(val, vs, "%s", rcS().on ? sOn : sOff); break;
         case 194: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_flip", "Mirror the picture")); snprintf(val, vs, "%s", rcS().flip ? sOn : sOff); break;
         case 195: snprintf(name, ns, "%s", tr("item.rear_cam_reset", "Reset this vehicle's settings")); break;
@@ -5418,6 +5535,15 @@ static void panelAdjust(int i, int d) {
             break;
         }
         case 194: { RcSet &r = rcEdit(); r.flip = !r.flip; break; }
+        case 205: g_air.clouds = !g_air.clouds; break;
+        case 206: g_air.cloudAmount = clampf(g_air.cloudAmount + (fine ? 1.0f : 5.0f) * d, -50.0f, 50.0f); break;
+        case 207: g_air.cloudThick = clampf(g_air.cloudThick + (fine ? 5.0f : 25.0f) * d, 50.0f, 400.0f); break;
+        case 208: g_air.fog = !g_air.fog; break;
+        case 209: { const float st = fine ? 10.0f : g_air.fogSight + 0.5f * d < 300.0f ? 25.0f : g_air.fogSight + 0.5f * d < 1000.0f ? 50.0f : 250.0f; g_air.fogSight = clampf(std::round((g_air.fogSight + st * d) / st) * st, 50.0f, 3000.0f); break; }
+        case 210: g_air.fogHeight = clampf(g_air.fogHeight + (fine ? 1.0f : 5.0f) * d, 5.0f, 200.0f); break;
+        case 211: g_air.fogPatch = clampf(std::round(g_air.fogPatch * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
+        case 212: g_air.rays = clampf(std::round(g_air.rays * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
+        case 213: g_air.quality = (int)clampf((float)(g_air.quality + d), 0.0f, 2.0f); break;
         case 198: { RcSet &r = rcEdit(); r.on = !r.on; break; }
         case 182: case 183: case 184: case 185: case 186: case 187: rcMoveScreen(i, d, fine); break;
         case 188: { const float g = fine ? 100.0f : 20.0f; g_rcPlaceD = clampf(std::round(g_rcPlaceD * g + d) / g, 0.25f, 1.50f); break; }
@@ -5489,6 +5615,8 @@ static void panelAction(int i) {
     else if (i == 176) g_rcSaveReq = true;
     else if (i == 179) rcPlaceStart();
     else if (i == 194) { RcSet &r = rcEdit(); r.flip = !r.flip; }
+    else if (i == 205) { g_air.clouds = !g_air.clouds; logf("clouds: %s", g_air.clouds ? "on" : "off"); }
+    else if (i == 208) { g_air.fog = !g_air.fog; logf("fog: %s", g_air.fog ? "on" : "off"); }
     else if (i == 198) { RcSet &r = rcEdit(); r.on = !r.on; logf("reverse camera: %s in cab %d", r.on ? "used" : "not used", g_rcCabCur + 1); }
     else if (i == 195) rcReset();
     else if (i == 104) g_gameClock = !g_gameClock;
@@ -10166,7 +10294,12 @@ static void SDLCALL H_SDL_EndGPURenderPass(SDL_GPURenderPass *a) {
         if (ridx < (int)g_replay.size()) {
             const double t0 = qpcNow();
             if (g_replay[ridx].rear) rcReplay((SDL_GPUCommandBuffer *)rcmd, g_replay[ridx]);
-            else { rcWaterTake(g_replay[ridx]); replayOne((SDL_GPUCommandBuffer *)rcmd, g_replay[ridx]); }
+            else {
+                rcWaterTake(g_replay[ridx]);
+                const AirPass ap = airLook(g_replay[ridx]);
+                replayOne((SDL_GPUCommandBuffer *)rcmd, g_replay[ridx]);
+                if (ap.on) airDraw((SDL_GPUCommandBuffer *)rcmd, ap);
+            }
             g_tfRep += qpcToMs(qpcNow() - t0);
         }
     }
@@ -10175,15 +10308,15 @@ static void SDLCALL H_SDL_EndGPURenderPass(SDL_GPURenderPass *a) {
 static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SDL_GPUShaderCreateInfo *ci) {
     SDL_GPUShader *sh = g_real.SDL_CreateGPUShader(dev, ci);
     if (!sh || !ci || ci->stage != SDL_GPU_SHADERSTAGE_FRAGMENT || !ci->code || ci->code_size == 0) return sh;
-    static const char *kWater[] = {"water_fs", "water_patch_fs", "water_flow_fs", "water_patch_culvert_fs"};
-    static std::vector<unsigned char> files[4];
+    static const char *kWater[] = {"water_fs", "water_patch_fs", "water_flow_fs", "water_patch_culvert_fs", "sky_fs", "outline_fs"};
+    static std::vector<unsigned char> files[6];
     static bool loaded = false;
     if (!loaded) {
         loaded = true;
         char dir[MAX_PATH];
         GetModuleFileNameA(nullptr, dir, MAX_PATH);
         if (char *sl = strrchr(dir, '\\')) sl[1] = 0;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 6; i++) {
             char path[MAX_PATH + 64];
             snprintf(path, sizeof path, "%sshaders\\%s.dxil", dir, kWater[i]);
             if (FILE *fp = fopen(path, "rb")) {
@@ -10193,9 +10326,10 @@ static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SD
             }
         }
     }
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 6; i++)
         if (files[i].size() == ci->code_size && memcmp(files[i].data(), ci->code, ci->code_size) == 0) {
             Lock l;
+            if (i >= 4) { (i == 4 ? g_skyFs : g_outlineFs) = sh; logf("fog and clouds: shader %s recognised", kWater[i]); break; }
             g_waterFs.insert(sh);
             g_waterFsKind[sh] = i;
             logf("water: shader %s recognised", kWater[i]);
@@ -10207,6 +10341,8 @@ static SDL_GPUGraphicsPipeline *SDLCALL H_SDL_CreateGPUGraphicsPipeline(SDL_GPUD
     SDL_GPUGraphicsPipeline *pl = g_real.SDL_CreateGPUGraphicsPipeline(dev, ci);
     if (pl && ci) {
         Lock l;
+        if (g_skyFs && ci->fragment_shader == g_skyFs) g_skyPipe.insert(pl);
+        if (g_outlineFs && ci->fragment_shader == g_outlineFs) g_outlinePipe.insert(pl);
         if (g_waterFs.count(ci->fragment_shader)) {
             g_waterPipe.insert(pl);
             WaterPipeInfo wi;
@@ -10249,6 +10385,23 @@ static void SDLCALL H_SDL_BindGPUGraphicsPipeline(SDL_GPURenderPass *a, SDL_GPUG
                 g_real.SDL_PushGPUFragmentUniformData(cmd, 0, wb, (Uint32)(fc.size() * sizeof(float)));
             }
             if (cit != g_cmd.end()) cit->second.waterOn = w && !fc.empty();
+        }
+    }
+    if (g_stereo && !g_skyPipe.empty() && g_air.clouds) {  // the sky without the game's flat clouds while ours are drawn
+        Lock l;
+        auto pit = g_passByPtr.find(a);
+        if (pit != g_passByPtr.end() && pit->second < (int)g_passes.size()) {
+            const PassRec &pr = g_passes[pit->second];
+            auto cit = g_cmd.find(pr.cmd);
+            const std::vector<float> &fc = g_fragCam[g_eye & 1];
+            const bool sky = airOwnClouds() && g_dual && pr.hasDepth && passIsSceneSized(pr) && g_skyPipe.count((void *)b) != 0;
+            if (cit != g_cmd.end() && fc.size() > (size_t)kCloudCover && g_xrOk && g_xrFrameValid && (sky || cit->second.skyOn)) {
+                float wb[kCamMax / 4];
+                memcpy(wb, fc.data(), fc.size() * sizeof(float));
+                if (sky) wb[kCloudCover] = 0.0f;
+                if (sky || !cit->second.waterOn) g_real.SDL_PushGPUFragmentUniformData((SDL_GPUCommandBuffer *)pr.cmd, 0, wb, (Uint32)(fc.size() * sizeof(float)));
+                cit->second.skyOn = sky;
+            }
         }
     }
     if (!g_waterPipe.empty()) {

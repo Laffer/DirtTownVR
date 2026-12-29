@@ -1,0 +1,177 @@
+// air_preview: draws the fog and clouds (src/air.h) over a made-up site without the game, and times them.
+//   air_preview <camera block .bin (2128 bytes)> <out.ppm> [w h key=value ...]
+#include <SDL3/SDL.h>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <thread>
+#include "../src/air.h"
+#define FN(n) decltype(&::n) n = &::n;
+struct Gpu {
+    FN(SDL_GetGPUShaderFormats) FN(SDL_CreateGPUShader) FN(SDL_ReleaseGPUShader) FN(SDL_CreateGPUGraphicsPipeline) FN(SDL_CreateGPUSampler)
+    FN(SDL_CreateGPUTexture) FN(SDL_ReleaseGPUTexture) FN(SDL_CreateGPUTransferBuffer) FN(SDL_ReleaseGPUTransferBuffer) FN(SDL_MapGPUTransferBuffer)
+    FN(SDL_UnmapGPUTransferBuffer) FN(SDL_AcquireGPUCommandBuffer) FN(SDL_SubmitGPUCommandBuffer) FN(SDL_BeginGPUCopyPass) FN(SDL_EndGPUCopyPass)
+    FN(SDL_UploadToGPUTexture) FN(SDL_BeginGPURenderPass) FN(SDL_EndGPURenderPass) FN(SDL_BindGPUGraphicsPipeline) FN(SDL_BindGPUFragmentSamplers)
+    FN(SDL_PushGPUFragmentUniformData) FN(SDL_DrawGPUPrimitives)
+} g;
+static SDL_GPUTexture *upload(SDL_GPUDevice *d, const std::vector<float> &px, Uint32 w, Uint32 h, int ch) {
+    SDL_GPUTextureCreateInfo ci{};
+    ci.format = ch == 4 ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT : SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    ci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    ci.width = w; ci.height = h; ci.layer_count_or_depth = 1; ci.num_levels = 1;
+    SDL_GPUTexture *t = SDL_CreateGPUTexture(d, &ci);
+    SDL_GPUTransferBufferCreateInfo tc{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, (Uint32)(px.size() * 4)};
+    SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(d, &tc);
+    memcpy(SDL_MapGPUTransferBuffer(d, tb, false), px.data(), px.size() * 4);
+    SDL_UnmapGPUTransferBuffer(d, tb);
+    SDL_GPUCommandBuffer *c = SDL_AcquireGPUCommandBuffer(d);
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(c);
+    SDL_GPUTextureTransferInfo s{tb, 0, w, h};
+    SDL_GPUTextureRegion r{}; r.texture = t; r.w = w; r.h = h; r.d = 1;
+    SDL_UploadToGPUTexture(cp, &s, &r, false);
+    SDL_EndGPUCopyPass(cp);
+    SDL_SubmitGPUCommandBuffer(c);
+    SDL_ReleaseGPUTransferBuffer(d, tb);
+    return t;
+}
+struct V { float x, y, z; };
+template <class F> static void rows(int n, F f) {  // on every processor core but two
+    const int k = std::max(1, (int)std::thread::hardware_concurrency() - 2);
+    std::vector<std::thread> t;
+    for (int i = 0; i < k; i++) t.emplace_back([=] { for (int y = i; y < n; y += k) f(y); });
+    for (auto &x : t) x.join();
+}
+static float ground(float x, float z, float cy) { return cy - 2.0f + 14.0f * (std::sin(x * 0.011f) * std::cos(z * 0.013f)) + 0.00012f * (x * x + z * z); }
+// a made-up site: rolling ground, a row of posts and a wall; distance along the unit ray d from o, or -1
+static float trace(V o, V d, float cx, float cz, float cy, V &n, int &what) {
+    float best = -1.0f;
+    float t = 0.3f, pt = 0.0f;
+    for (int i = 0; i < 260 && t < 900.0f; i++) {
+        const float x = o.x + d.x * t, z = o.z + d.z * t, y = o.y + d.y * t;
+        if (y < ground(x - cx, z - cz, cy)) {
+            float a = pt, b = t;
+            for (int k = 0; k < 12; k++) { const float m = 0.5f * (a + b); if (o.y + d.y * m < ground(o.x + d.x * m - cx, o.z + d.z * m - cz, cy)) b = m; else a = m; }
+            best = b; what = 1; n = {0, 1, 0};
+            break;
+        }
+        pt = t; t *= 1.025f; t += 0.02f;
+    }
+    for (int i = 0; i < 14; i++) {
+        const float a = i * 0.45f, R = 18.0f + 9.0f * (i % 5), px = cx + R * std::cos(a), pz = cz + R * std::sin(a), r = i % 3 ? 0.7f : 2.5f, H = i % 3 ? 14.0f : 7.0f;
+        const float ex = o.x - px, ez = o.z - pz, A = d.x * d.x + d.z * d.z, B = ex * d.x + ez * d.z, C = ex * ex + ez * ez - r * r, D = B * B - A * C;
+        if (D <= 0.0f || A < 1e-9f) continue;
+        const float tt = (-B - std::sqrt(D)) / A;
+        const float y = o.y + d.y * tt;
+        if (tt > 0.05f && (best < 0 || tt < best) && y < cy + H) { best = tt; what = 2; n = {(ex + d.x * tt) / r, 0, (ez + d.z * tt) / r}; }
+    }
+    return best;
+}
+int main(int argc, char **argv) {
+    if (argc < 3) return 2;
+    float cam[532];
+    FILE *f = fopen(argv[1], "rb");
+    if (!f || fread(cam, 1, sizeof cam, f) != sizeof cam) return 3;
+    fclose(f);
+    const Uint32 w = argc > 3 ? atoi(argv[3]) : 1200, h = argc > 4 ? atoi(argv[4]) : 1120;
+    air::Settings s;
+    s.clouds = s.fog = true;
+    float yaw = 0, pitch = 0, tanv = 0.9f; int shots = 0; bool raw = false;
+    for (int i = 5; i < argc; i++) {
+        const std::string a = argv[i]; const size_t e = a.find('='); const std::string k = a.substr(0, e); const float v = (float)atof(a.c_str() + e + 1);
+        if (k == "clouds") s.clouds = v != 0; else if (k == "fog") s.fog = v != 0; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
+        else if (k == "sight") s.fogSight = v; else if (k == "height") s.fogHeight = v; else if (k == "patch") s.fogPatch = v; else if (k == "rays") s.rays = v;
+        else if (k == "q") s.quality = (int)v; else if (k == "yaw") yaw = v; else if (k == "pitch") pitch = v; else if (k == "tan") tanv = v; else if (k == "time") shots = (int)v; else if (k == "raw") raw = v != 0;
+        else if (k == "t") cam[70] += v; else if (k == "sunup") { cam[73] = v; }
+    }
+    const float ya = yaw * 0.0174533f, pi = pitch * 0.0174533f;
+    const V fw{std::cos(pi) * std::sin(ya), std::sin(pi), std::cos(pi) * std::cos(ya)}, ri{-std::cos(ya), 0, std::sin(ya)};
+    const V up{ri.y * fw.z - ri.z * fw.y, ri.z * fw.x - ri.x * fw.z, ri.x * fw.y - ri.y * fw.x};
+    const float th = tanv * w / h;
+    cam[16] = ri.x * th; cam[17] = ri.y * th; cam[18] = ri.z * th; cam[20] = up.x * tanv; cam[21] = up.y * tanv; cam[22] = up.z * tanv; cam[28] = fw.x; cam[29] = fw.y; cam[30] = fw.z;
+    const float cx = cam[64], cy = cam[65], cz = cam[66];
+    float sl = std::sqrt(cam[72] * cam[72] + cam[73] * cam[73] + cam[74] * cam[74]);
+    const V sun{cam[72] / sl, cam[73] / sl, cam[74] / sl};
+    // our own shadow map in the game's layout (atlas 3072 x 2048): main part 60 m, far part 300 m around the camera
+    const int AW = 3072 / 2, AH = 1024;
+    V sr{sun.z, 0, -sun.x}; { const float l = std::sqrt(sr.x * sr.x + sr.z * sr.z); sr.x /= l; sr.z /= l; }
+    const V su{sun.y * sr.z - sun.z * sr.y, sun.z * sr.x - sun.x * sr.z, sun.x * sr.y - sun.y * sr.x};
+    auto mat = [&](float *m, float R) {
+        memset(m, 0, 64);
+        const float a[3] = {sr.x, sr.y, sr.z}, b[3] = {su.x, su.y, su.z}, c[3] = {sun.x, sun.y, sun.z};
+        for (int i = 0; i < 3; i++) { m[4 * i] = a[i] / R; m[4 * i + 1] = b[i] / R; m[4 * i + 2] = -c[i] / 1000.0f; }
+        m[14] = 0.5f; m[15] = 1.0f;
+    };
+    mat(cam + 32, 60.0f); mat(cam + 404, 300.0f);
+    cam[396] = 2.0f / 3.0f; cam[420] = 1.0f; cam[421] = 0.0005f; cam[423] = 1.0f / 3.0f;
+    std::vector<float> sh((size_t)AW * AH, 1.0f);
+    for (int part = 0; part < 2; part++) {
+        const int N = part ? 512 : 1024, X0 = part ? 1024 : 0, Y0 = part ? 512 : 0; const float R = part ? 300.0f : 60.0f;
+        rows(N, [&](int y) { for (int x = 0; x < N; x++) {
+            const float u = ((x + 0.5f) / N * 2 - 1) * R, v = -((y + 0.5f) / N * 2 - 1) * R;
+            const V o{cx + sr.x * u + su.x * v + sun.x * 400, cy + sr.y * u + su.y * v + sun.y * 400, cz + sr.z * u + su.z * v + sun.z * 400};
+            V n; int what = 0; const float t = trace(o, V{-sun.x, -sun.y, -sun.z}, cx, cz, cy, n, what);
+            if (t > 0) sh[(size_t)(Y0 + y) * AW + X0 + x] = 0.5f + (t - 400.0f) / 1000.0f;
+        } });
+    }
+    std::vector<float> col((size_t)w * h * 4), nd((size_t)w * h * 4);
+    rows((int)h, [&](int y) { for (Uint32 x = 0; x < w; x++) {
+        const float nx = (x + 0.5f) / w * 2 - 1, ny = 1 - (y + 0.5f) / h * 2;
+        const V r{cam[28] + nx * cam[16] + ny * cam[20], cam[29] + nx * cam[17] + ny * cam[21], cam[30] + nx * cam[18] + ny * cam[22]};
+        const float l = std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z); const V d{r.x / l, r.y / l, r.z / l};
+        V n{0, 1, 0}; int what = 0; const float t = trace(V{cx, cy, cz}, d, cx, cz, cy, n, what);
+        float *c = &col[((size_t)y * w + x) * 4], *q = &nd[((size_t)y * w + x) * 4];
+        c[3] = 1;
+        if (t < 0) {
+            const float k = std::pow(std::max(d.y, 0.0f), cam[116]), mu = std::max(d.x * sun.x + d.y * sun.y + d.z * sun.z, 0.0f), gl = cam[117] * std::pow(mu, cam[118]) + 0.18f * std::pow(mu, 8.0f);
+            for (int i = 0; i < 3; i++) c[i] = (cam[84 + i] + (cam[88 + i] - cam[84 + i]) * k + gl * cam[92 + i]) * cam[328 + i] * (mu > cam[95] ? 2.0f : 1.0f);
+            q[3] = 1e5f;
+        } else {
+            const float px = d.x * t, py = d.y * t, pz = d.z * t; float lit = 1;
+            const float *m = cam + 32; float a = m[0] * px + m[4] * py + m[8] * pz, b = m[1] * px + m[5] * py + m[9] * pz, z = m[2] * px + m[6] * py + m[10] * pz + 0.5f;
+            if (std::fabs(a) < 1 && std::fabs(b) < 1) lit = sh[(size_t)((0.5f - 0.5f * b) * 1023) * AW + (size_t)((0.5f + 0.5f * a) * 1023)] > z - 0.0006f ? 1.0f : 0.45f;
+            const float base[3] = {what == 1 ? 0.62f : 0.75f, what == 1 ? 0.50f : 0.62f, what == 1 ? 0.34f : 0.2f}, nl = 0.6f + 0.4f * std::max(n.x * sun.x + n.y * sun.y + n.z * sun.z, 0.0f);
+            for (int i = 0; i < 3; i++) c[i] = base[i] * lit * nl * cam[328 + i];
+            q[3] = t / l; q[1] = 1;
+        }
+    } });
+    if (!SDL_Init(SDL_INIT_VIDEO)) return 4;
+    SDL_GPUDevice *dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXIL, true, "direct3d12");
+    if (!dev) { printf("no device: %s\n", SDL_GetError()); return 5; }
+    SDL_GPUTexture *tc = upload(dev, col, w, h, 4), *tn = upload(dev, nd, w, h, 4), *ts = upload(dev, sh, AW, AH, 1);
+    air::Renderer<Gpu> r;
+    const Uint64 t0 = SDL_GetTicksNS();
+    while (!r.prepare(g, dev, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT)) { if (r.failed()) { printf("failed: %s (%s)\n", r.error, SDL_GetError()); return 6; } SDL_Delay(1); }
+    printf("ready in %.0f ms\n", (SDL_GetTicksNS() - t0) / 1e6);
+    const float off[3] = {0, 0, 0};
+    const air::Params p = air::makeParams(cam, off, s, cy - 2.0f, true);
+    auto frame = [&](int n) {
+        SDL_GPUCommandBuffer *c = SDL_AcquireGPUCommandBuffer(dev);
+        if (!raw) for (int i = 0; i < n; i++) r.draw(g, dev, c, 0, p, s.quality, tc, w, h, tn, ts);
+        SDL_GPUFence *fe = SDL_SubmitGPUCommandBufferAndAcquireFence(c);
+        SDL_WaitForGPUFences(dev, true, &fe, 1);
+        SDL_ReleaseGPUFence(dev, fe);
+    };
+    frame(1);
+    SDL_GPUTransferBufferCreateInfo dc{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, w * h * 16};
+    SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &dc);
+    SDL_GPUCommandBuffer *c = SDL_AcquireGPUCommandBuffer(dev);
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(c);
+    SDL_GPUTextureRegion rg{}; rg.texture = tc; rg.w = w; rg.h = h; rg.d = 1;
+    SDL_GPUTextureTransferInfo ti{tb, 0, w, h};
+    SDL_DownloadFromGPUTexture(cp, &rg, &ti);
+    SDL_EndGPUCopyPass(cp);
+    SDL_GPUFence *fe = SDL_SubmitGPUCommandBufferAndAcquireFence(c);
+    SDL_WaitForGPUFences(dev, true, &fe, 1);
+    const float *px = (const float *)SDL_MapGPUTransferBuffer(dev, tb, false);
+    std::vector<unsigned char> out((size_t)w * h * 3);
+    int bad = 0;
+    for (size_t i = 0; i < (size_t)w * h; i++) for (int k = 0; k < 3; k++) { const float v = px[i * 4 + k]; if (!(v >= 0 && v < 100)) bad++; out[i * 3 + k] = (unsigned char)(std::min(std::max(v, 0.0f), 1.0f) * 255 + 0.5f); }
+    f = fopen(argv[2], "wb"); fprintf(f, "P6\n%u %u\n255\n", w, h); fwrite(out.data(), 1, out.size(), f); fclose(f);
+    printf("bad values: %d\n", bad);
+    if (shots) {
+        frame(10);
+        const Uint64 a = SDL_GetTicksNS(); frame(shots); const Uint64 b = SDL_GetTicksNS();
+        printf("%.3f ms per eye at %ux%u, quality %d\n", (b - a) / 1e6 / shots, w, h, s.quality);
+    }
+    return 0;
+}

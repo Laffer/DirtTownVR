@@ -142,9 +142,9 @@ target_include_directories(dtvr_gamedata PUBLIC "${VR_SRC_DIR}/gamedata")
 target_link_libraries(dtvr_gamedata PRIVATE minhook)
 set_target_properties(dtvr_gamecam dtvr_gamedata minhook PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 # its tests: cmake --build build --config Release --target gamecam_tests, then build\tests\Release\gamecam_tests.exe
-add_executable(gamecam_tests EXCLUDE_FROM_ALL tests/test_main.cpp tests/gamecam_test.cpp tests/gamecam_hook_test.cpp tests/gamedata_test.cpp tests/vrmath_test.cpp tests/i18n_test.cpp tests/cab_motion_test.cpp tests/ride_view_test.cpp tests/outline_test.cpp tests/redact_test.cpp tests/rear_cam_test.cpp tests/mirror_list_test.cpp tests/transfer_sizes_test.cpp)
+add_executable(gamecam_tests EXCLUDE_FROM_ALL tests/test_main.cpp tests/gamecam_test.cpp tests/gamecam_hook_test.cpp tests/gamedata_test.cpp tests/vrmath_test.cpp tests/i18n_test.cpp tests/cab_motion_test.cpp tests/ride_view_test.cpp tests/outline_test.cpp tests/redact_test.cpp tests/rear_cam_test.cpp tests/mirror_list_test.cpp tests/transfer_sizes_test.cpp tests/air_test.cpp)
 target_compile_definitions(gamecam_tests PRIVATE LANG_DIR=L"${CMAKE_CURRENT_SOURCE_DIR}/lang")
-target_include_directories(gamecam_tests PRIVATE "${VR_SRC_DIR}")
+target_include_directories(gamecam_tests PRIVATE "${VR_SRC_DIR}" ${sdl3_SOURCE_DIR}/include)
 target_link_libraries(gamecam_tests PRIVATE dtvr_gamecam dtvr_gamedata minhook)
 set_target_properties(gamecam_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
 
@@ -182,6 +182,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lang")
 endif()
 
 # v1.1.1: release signing tool (not shipped): dtsign genkey / sign / verify, see tools/dtsign.cpp and src/relsig.h
+# draws the fog and clouds without the game: air_preview <camera block> <out.ppm>
+add_executable(air_preview EXCLUDE_FROM_ALL tools/air_preview.cpp)
+target_link_libraries(air_preview PRIVATE SDL3::SDL3)
+set_target_properties(air_preview PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
 add_executable(dtsign EXCLUDE_FROM_ALL tools/dtsign.cpp)
 target_include_directories(dtsign PRIVATE "${VR_SRC_DIR}")
 target_link_libraries(dtsign PRIVATE bcrypt crypt32)
