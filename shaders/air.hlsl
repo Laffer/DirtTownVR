@@ -18,6 +18,11 @@ struct AirParams {
     float4 skySun, haze;        // its sun; w: glow, how narrow. haze: tint near by
     float4 wsize;               // reflection picture w, h
     column_major float4x4 lightVP, farVP;
+    float4 vm0, vm1, vm2;       // from the camera's axes to the world's
+    float4 look;                // contact shadows, soft shadow edges, wet shores, ground detail, each 0..1
+    float4 look2;               // shine 0..1, -, samples, metres in the depth of the shadow map
+    float4 look3;               // size of a shadow map texel (m), half-size picture w, h, angle of a full pixel
+    float4 gnd;                 // light from the ground
 };
 cbuffer A : register(b0, space3) { AirParams A; };
 
@@ -321,4 +326,198 @@ float4 fs_wmix(VOut v) : SV_Target0 {
     const float a = body * (1.0 - f1) / (1.0 - f0), clear = exp(-1.442695 * 0.693147 * dist * A.skyHigh.w);
     const float3 hz = skyAt(float3(dir.x, 0.0, dir.z)) * lerp(1.0, A.haze.rgb, saturate(5.0 * clear));
     return float4(clear * (f1 * now - a * f0 * was) + (1.0 - clear) * (1.0 - a) * hz, a);
+}
+
+// ---- looks (v1.1.8-test8): contact shadows, soft shadow edges, wet shores, ground detail, shine. A half-size pass finds the shade, the wetness
+// and the light around a shadow's edge; fs_lblur smooths them; fs_lmix puts them on the full picture as light + scene * a.
+float len3(float4 nd) { return length(nd.xyz); }
+bool isGround(float l) { return abs(l - 0.38) < 0.006; }                         // air::kGroundMark
+bool isPaint(float l) { return abs(l - 0.99) < 0.004; }                          // air::kMachineMark
+bool isGlass(float l) { return abs(l - 0.396) < 0.0018; }                        // the same on what the game draws smooth and without ink
+float3 rayAt(float2 uv) { return A.rayC.xyz + (uv.x * 2.0 - 1.0) * A.rayX.xyz + (1.0 - uv.y * 2.0) * A.rayY.xyz; }
+float3 worldN(float3 n) { return normalize(float3(dot(A.vm0.xyz, n), dot(A.vm1.xyz, n), dot(A.vm2.xyz, n))); }  // the game's normals are the camera's
+float dither(float2 p) { return frac(52.9829189 * frac(dot(floor(p), float2(0.06711056, 0.00583715)))); }
+
+float fs_lum(VOut v) : SV_Target0 { return dot(min(T0.Load(int3(int2(v.pos.xy), 0)).rgb, 8.0), float3(0.30, 0.59, 0.11)); }
+
+// how far (m) the sun's light is blocked above p (relative to the game's camera), -1: lit
+float blockAt(float3 p) {
+    const float4 s = mul(A.lightVP, float4(p, 1.0));
+    const float2 u = float2(s.x, -s.y) * 0.5 + 0.5;
+    if (any(u < 0.004) || any(u > 0.996) || s.z >= 1.0) return -1.0;
+    const float d = T1.SampleLevel(S1, float2(u.x * A.shMain.x, u.y), 0).r;
+    return d > s.z - 0.0005 ? -1.0 : (s.z - d) * A.look2.w;
+}
+struct LookOut { float4 a : SV_Target0; float4 b : SV_Target1; };  // a: contact shade, wetness, sun 0..1; b: shaded and lit brightness * weight, weight
+LookOut fs_look(VOut v) {
+    LookOut o;
+    o.a = float4(1.0, 0.0, 1.0, 1.0);
+    o.b = 0.0;
+    const float2 uv = (floor(v.uv * A.size.zw) + 0.5) / A.size.zw;
+    const float4 nd = T0.Load(int3(int2(uv * A.size.zw), 0));
+    const float z = nd.w, l = len3(nd);
+    if (z > 400.0 || z < 0.05 || l < 0.2 || l > 1.4 || isWater(nd)) return o;
+    const float3 P = rayAt(uv) * z, n = worldN(nd.xyz);
+    const float j = dither(v.pos.xy), turn = 6.2831853 * j;
+    const bool machine = isPaint(l) || isGlass(l);
+    const int N = (int)A.look2.z;
+
+    if (A.look.x > 0.0) {  // what stands close in front of this place keeps the light of the sky away
+        const float R = 0.75;
+        const float2 ur = min(0.5 * R / (z * float2(length(A.rayX.xyz), length(A.rayY.xyz))), 0.15);
+        const float seen = saturate(ur.y * A.size.w / 6.0 - 0.5);
+        if (seen > 0.0) {
+            float s = 0.0;
+            for (int i = 0; i < N; i++) {
+                const float k = (i + 0.5) / N, w = turn + 2.39996 * i;
+                const float2 q = uv + ur * k * float2(cos(w), sin(w));
+                if (any(q < 0.0) || any(q > 1.0)) continue;
+                const float3 d = rayAt(q) * depthAt(q) - P;
+                const float dd = dot(d, d), f = saturate(1.0 - dd / (R * R));
+                s += f * max(dot(d, n) - 0.012 - 0.004 * z, 0.0) / (sqrt(dd) + 0.03);
+            }
+            o.a.x = 1.0 - min(A.look.x * seen * 5.0 * s / N, 0.8);
+        }
+    }
+    if (A.look.z > 0.0 && !machine && z < 60.0) {  // water close by and hardly lower: wet ground
+        float wet = 0.0;
+        for (int i = 0; i < 12; i++) {
+            const float w = turn + 2.39996 * i, r = 0.75 * sqrt((i + 0.5) / 12.0);
+            const float3 q = toPic(P + r * float3(cos(w), 0.0, sin(w)));
+            if (q.z < 0.1) continue;
+            const float2 u = picUv(q);
+            if (any(u < 0.0) || any(u > 1.0)) continue;
+            const float4 m = T0.Load(int3(int2(u * A.size.zw), 0));
+            if (!isWater(m)) continue;
+            const float3 d = P - rayAt(u) * m.w;
+            wet = max(wet, saturate(1.15 - length(d.xz) / 0.75) * saturate(1.2 - max(d.y, 0.0) / 0.22) * saturate(1.0 + d.y / 0.1));
+        }
+        o.a.y = wet;
+    }
+    // edges of shadows: the wider, the higher what casts it. Not in the cab, whose shadows come from a finer map of the game's, nor on grass
+    const float near = saturate((38.0 - z) / 10.0), away = machine ? saturate((z - 2.5) / 1.0) : 1.0;
+    const bool grass = !isGround(l) && l < 0.5;
+    if (A.look.y > 0.0 && A.off.w > 0.5 && near * away > 0.0 && !grass && dot(n, A.sunDir.xyz) > 0.08) {
+        const float3 t = normalize(cross(n, abs(n.x) < 0.7 ? float3(1, 0, 0) : float3(0, 0, 1))), b = cross(n, t);
+        const float texel = A.look3.x, wide = max(0.30 * A.look.y, 1.5 * texel);
+        const float3 base = P + A.off.xyz + n * (0.5 * texel) + A.sunDir.xyz * 0.02;
+        float hit = 0.0, high = 0.0, nl = 0.0, ns = 0.0, ll = 0.0, ls = 0.0, lo = 1e3, hi = 0.0;
+        float seen[16];
+        for (int i = 0; i < N; i++) {
+            const float w = turn + 2.39996 * i, r = 1.6 * wide * sqrt((i + 0.5) / N);
+            const float3 d = r * (cos(w) * t + sin(w) * b);
+            const float h = blockAt(base + d);
+            seen[i] = -1.0;
+            if (h >= 0.0) { hit += 1.0; high += h; }
+            const float3 q = toPic(P + d);
+            const float2 u = picUv(q);
+            if (q.z < 0.1 || any(u < 0.0) || any(u > 1.0)) continue;
+            const float4 m = T0.Load(int3(int2(u * A.size.zw), 0));
+            if (abs(m.w - q.z) > 0.03 + 0.02 * q.z || abs(len3(m) - l) > 0.01) continue;
+            const float e = T2.Load(int3(int2(u * A.size.zw), 0)).r;
+            seen[i] = e; lo = min(lo, e); hi = max(hi, e);
+            if (h >= 0.0) { ns += 1.0; ls += e; } else { nl += 1.0; ll += e; }
+        }
+        if (hit > 0.0 && hit < N - 0.5) {
+            const float r = clamp(A.look.y * 0.06 * high / hit, 0.9 * texel, wide);
+            float lit = 0.0;
+            for (int i = 0; i < N; i++) {
+                const float w = turn + 1.2 + 2.39996 * i;
+                if (blockAt(base + r * sqrt((i + 0.5) / N) * (cos(w) * t + sin(w) * b)) < 0.0) lit += 1.0;
+            }
+            o.a.z = lit / N;
+            if (nl > 0.5 && ns > 0.5 && ll / nl > 1.05 * ls / ns) {  // the picture's own edge is not exactly the map's: its two sides by their brightness
+                const float mid = 0.5 * (lo + hi), k = near * away;
+                float4 m = 0.0;
+                for (int i = 0; i < N; i++) if (seen[i] >= 0.0) m += seen[i] < mid ? float4(seen[i], 0.0, 1.0, 0.0) : float4(0.0, seen[i], 0.0, 1.0);
+                o.b = float4(k * m.x / max(m.z, 1.0), k * m.y / max(m.w, 1.0), k, 0.0);
+            }
+        } else if (hit > 0.0) o.a.z = 0.0;
+    }
+    return o;
+}
+LookOut fs_lblur(VOut v) {  // T0, T1: fs_look's; T2: normal / distance
+    const int2 p = int2(v.pos.xy), hi = int2(A.look3.yz) - 1;
+    const float2 up = A.size.zw / A.look3.yz;
+    const float d = T2.Load(int3(int2(v.uv * A.size.zw), 0)).w;
+    LookOut o;
+    o.a = o.b = 0.0;
+    float w = 0.0;
+    for (int y = -2; y < 2; y++)
+        for (int x = -2; x < 2; x++) {
+            const int2 c = clamp(p + int2(x, y), 0, hi);
+            const float k = max(1.0 - abs(T2.Load(int3(int2((c + 0.5) * up), 0)).w - d) / (0.04 * d + 0.05), 0.0) + 1e-4;
+            o.a += T0.Load(int3(c, 0)) * k;
+            o.b += T1.Load(int3(c, 0)) * k;
+            w += k;
+        }
+    o.a /= w;
+    o.b /= w;
+    return o;
+}
+// T0: normal / distance, T1, T2: fs_lblur's, T3: noise, T4: brightness of the scene
+float4 fs_lmix(VOut v) : SV_Target0 {
+    const float4 nd = T0.Load(int3(int2(v.pos.xy), 0));
+    const float z = nd.w, l = len3(nd);
+    if (z > 400.0 || z < 0.05 || l < 0.2 || l > 1.4 || isWater(nd)) discard;
+    const float2 up = A.size.zw / A.look3.yz, f = v.uv * A.look3.yz, t = frac(f);
+    const int2 b = int2(floor(f)), hi = int2(A.look3.yz) - 1;
+    float4 s = 0.0, e = 0.0;
+    float w = 0.0;
+    for (int i = 0; i < 4; i++) {
+        const int2 o = int2(i & 1, i >> 1), c = clamp(b + o, 0, hi);
+        const float2 g = lerp(1.0 - t, t, float2(o));
+        const float k = (g.x * g.y + 1e-3) * (max(1.0 - abs(T0.Load(int3(int2((c + 0.5) * up), 0)).w - z) / (0.04 * z + 0.05), 0.0) + 1e-4);
+        s += T1.Load(int3(c, 0)) * k;
+        e += T2.Load(int3(c, 0)) * k;
+        w += k;
+    }
+    s /= w; e /= w;
+    const float3 r = rayAt(v.uv), P = r * z, dir = normalize(r), n = worldN(nd.xyz);
+    const float dist = length(P), foot = dist * A.look3.w, nv = saturate(-dot(dir, n));
+    float a = s.x;
+    float3 L = 0.0;
+
+    const float lum = A.look.y > 0.0 || A.look2.x > 0.0 ? T4.Load(int3(int2(v.pos.xy), 0)).r : 0.0;
+    if (e.z > 0.01) {  // this pixel's own light, from shade to sun, replaced by the soft edge's
+        const float dark = e.x / e.z, light = e.y / e.z;
+        if (light > 1.06 * dark) {
+            const float own = saturate((lum - dark) / (light - dark));
+            a *= lerp(1.0, clamp(lerp(dark, light, s.z) / max(lerp(dark, light, own), 1e-4), 0.35, 2.5), saturate(e.z * smoothstep(1.06, 1.2, light / max(dark, 1e-4))));
+        }
+    }
+    if (A.look.w > 0.0 && isGround(l) && foot < 0.022) {  // grain and small bumps, lying still on the ground
+        const float3 W = P + A.cam.xyz, sd = A.sunDir.xyz - n * dot(n, A.sunDir.xyz), sun = sd / max(length(sd), 0.2);
+        const float k1 = saturate(2.0 - foot / 0.011), k2 = saturate(2.0 - foot / 0.0025), k3 = saturate(2.0 - foot / 0.0010);
+        const float2 h = T3.SampleLevel(S3, W / 1.3, 0).rg;
+        float d = k1 * (0.42 * (h.r - 0.5) + 2.2 * (h.r - T3.SampleLevel(S3, (W + sun * 0.03) / 1.3, 0).r) * s.z);
+        if (k2 > 0.0) {
+            const float g = T3.SampleLevel(S3, W / 0.27, 0).g;
+            d += k2 * (0.55 * (g - 0.45) + 1.5 * (g - T3.SampleLevel(S3, (W + sun * 0.006) / 0.27, 0).g) * s.z);
+        }
+        if (k3 > 0.0) {  // grit
+            const float g = T3.SampleLevel(S3, W / 0.083, 0).g;
+            d += k3 * (0.45 * (g - 0.45) + 1.3 * (g - T3.SampleLevel(S3, (W + sun * 0.002) / 0.083, 0).g) * s.z);
+        }
+        a *= clamp(1.0 + A.look.w * d, 0.6, 1.5);
+    }
+    const float wet = s.y * A.look.z;
+    if (wet > 0.0) {
+        const float3 R = reflect(dir, n);
+        a *= 1.0 - 0.62 * wet;
+        L += wet * (0.02 + 0.45 * pow(1.0 - nv, 5.0)) * skyAt(float3(R.x, max(R.y, 0.02), R.z)) * s.x;
+    }
+    if (A.look2.x > 0.0 && (isPaint(l) || isGlass(l)) && z > 1.8) {  // the cab itself is left out: no sky in there
+        const bool glass = isGlass(l);
+        const float k = A.look2.x * saturate((z - 1.8) / 1.2) * (glass ? 1.0 : smoothstep(0.05, 0.22, lum));  // rubber stays dull
+        const float3 R = reflect(dir, n);
+        const float3 env = lerp(A.gnd.rgb, skyAt(float3(R.x, max(R.y, 0.0), R.z)), smoothstep(-0.12, 0.12, R.y));
+        const float F = k * ((glass ? 0.35 : 0.10) + (glass ? 0.60 : 0.55) * pow(1.0 - nv, glass ? 3.0 : 4.0));
+        const float mu = saturate(dot(R, A.sunDir.xyz));
+        a *= 1.0 - F;
+        L += F * s.x * env;
+        if (mu > 0.8) L += k * A.sunCol.rgb * (0.9 * pow(mu, 260.0) + 0.12 * pow(mu, 30.0)) * s.z * sunAt(P + A.off.xyz + n * 0.08);
+    }
+    const float clear = exp(-dist * A.skyHigh.w);  // behind the haze
+    return float4(L * clear, lerp(1.0, a, clear));
 }

@@ -104,3 +104,25 @@ TEST(water_murk_hides_the_bed_and_zero_is_the_games) {
     CHECK(opacity(0.5f, 0.3f) > 0.68f && opacity(0.5f, 1.0f) > 0.84f);
     CHECK(opacity(1.0f, 0.3f) > opacity(0.5f, 0.3f) && opacity(1.0f, 5.0f) <= 1.0f);
 }
+
+TEST(look_marks_can_be_told_apart_and_leave_the_ink_lines) {
+    // lengths the game writes: 1 and 0.4 plain, 1.5 to 3 selected; its outline pass: no line under 0.7, selected from 1.25
+    const float ground = 0.4f * air::kGroundMark.r, paint = air::kMachineMark.r, glass = 0.4f * air::kMachineMark.r, water = 0.4f * air::kWaterMark.r;
+    CHECK(std::fabs(ground - 0.38f) < 0.001f && std::fabs(paint - 0.99f) < 0.001f && std::fabs(glass - 0.396f) < 0.001f);  // isGround, isPaint, isGlass
+    CHECK(ground - water > 0.014f && glass - ground > 0.0078f && 0.4f - glass > 0.0018f && 1.0f - paint > 0.004f);
+    CHECK(paint > 0.7f && paint < 1.02f && glass < 0.7f && ground < 0.7f);
+    for (int level = 1; level <= 4; level++) {
+        const float sel = 1.0f + 0.5f * level;
+        CHECK(std::lround((sel * air::kMachineMark.r - 1.0f) * 2.0f) == level && sel * air::kMachineMark.r > 1.4f);
+        CHECK(std::lround((sel * air::kGroundMark.r - 1.0f) * 2.0f) == level);
+    }
+}
+
+TEST(looks_each_have_an_off_switch) {
+    air::Settings s;
+    s.clouds = s.water = false;
+    CHECK(s.looks() && s.any());
+    s.contact = s.soft = s.shore = s.detail = s.shine = 0.0f;
+    CHECK(!s.looks() && !s.any());
+    for (float *v : {&s.contact, &s.soft, &s.shore, &s.detail, &s.shine}) { *v = 0.1f; CHECK(s.looks() && s.any()); *v = 0.0f; }
+}

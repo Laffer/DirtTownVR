@@ -51,7 +51,8 @@ static float trace(V o, V d, float cx, float cz, float cy, V &n, int &what) {
         if (y < ground(x - cx, z - cz, cy)) {
             float a = pt, b = t;
             for (int k = 0; k < 12; k++) { const float m = 0.5f * (a + b); if (o.y + d.y * m < ground(o.x + d.x * m - cx, o.z + d.z * m - cz, cy)) b = m; else a = m; }
-            best = b; what = 1; n = {0, 1, 0};
+            best = b; what = 1;
+            { const float gx = o.x + d.x * b - cx, gz = o.z + d.z * b - cz, ex = (ground(gx + 0.1f, gz, cy) - ground(gx - 0.1f, gz, cy)) / 0.2f, ez = (ground(gx, gz + 0.1f, cy) - ground(gx, gz - 0.1f, cy)) / 0.2f, q = std::sqrt(ex * ex + 1 + ez * ez); n = {-ex / q, 1 / q, -ez / q}; }
             break;
         }
         pt = t; t *= 1.025f; t += 0.02f;
@@ -63,6 +64,13 @@ static float trace(V o, V d, float cx, float cz, float cy, V &n, int &what) {
         const float tt = (-B - std::sqrt(D)) / A;
         const float y = o.y + d.y * tt;
         if (tt > 0.05f && (best < 0 || tt < best) && y < cy + H) { best = tt; what = 2; n = {(ex + d.x * tt) / r, 0, (ez + d.z * tt) / r}; }
+    }
+    const float ball[4][3] = {{4.0f, 2.3f, 0.6f}, {3.1f, 2.9f, 0.3f}, {4.6f, 0.9f, 0.45f}, {-2.5f, -3.5f, 0.5f}};  // resting on the ground
+    for (const float *b : ball) {
+        const float r = b[2], ex = o.x - cx - b[0], ey = o.y - (ground(b[0], b[1], cy) + 0.93f * r), ez = o.z - cz - b[1], B = ex * d.x + ey * d.y + ez * d.z, D = B * B - (ex * ex + ey * ey + ez * ez - r * r);
+        if (D <= 0.0f) continue;
+        const float tt = -B - std::sqrt(D);
+        if (tt > 0.05f && (best < 0 || tt < best)) { best = tt; what = 2; n = {(ex + d.x * tt) / r, (ey + d.y * tt) / r, (ez + d.z * tt) / r}; }
     }
     return best;
 }
@@ -120,7 +128,7 @@ int main(int argc, char **argv) {
     float yaw = 0, pitch = 0, tanv = 0.9f; float level = -2.6f; int shots = 0; bool raw = false;
     for (int i = 5; i < argc; i++) {
         const std::string a = argv[i]; const size_t e = a.find('='); const std::string k = a.substr(0, e); const float v = (float)atof(a.c_str() + e + 1);
-        if (k == "clouds") s.clouds = v != 0; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
+        if (k == "clouds") s.clouds = v != 0; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "contact") s.contact = v; else if (k == "soft") s.soft = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
         else if (k == "q") s.quality = (int)v; else if (k == "yaw") yaw = v; else if (k == "pitch") pitch = v; else if (k == "tan") tanv = v; else if (k == "time") shots = (int)v; else if (k == "raw") raw = v != 0;
         else if (k == "t") cam[70] += v; else if (k == "x") cam[64] += v; else if (k == "sunup") { cam[73] = v; }
     }
@@ -130,6 +138,9 @@ int main(int argc, char **argv) {
     const float th = tanv * w / h;
     cam[16] = ri.x * th; cam[17] = ri.y * th; cam[18] = ri.z * th; cam[20] = up.x * tanv; cam[21] = up.y * tanv; cam[22] = up.z * tanv; cam[28] = fw.x; cam[29] = fw.y; cam[30] = fw.z;
     cam[80] = 0.0f;  // no haze here
+    const float ax[3][3] = {{ri.x, up.x, -fw.x}, {ri.y, up.y, -fw.y}, {ri.z, up.z, -fw.z}};
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) cam[48 + 4 * i + j] = ax[i][j];
+    cam[71] = 1.0f / 1024;
     const float cx = cam[64], cy = cam[65], cz = cam[66];
     float sl = std::sqrt(cam[72] * cam[72] + cam[73] * cam[73] + cam[74] * cam[74]);
     const V sun{cam[72] / sl, cam[73] / sl, cam[74] / sl};
@@ -162,7 +173,7 @@ int main(int argc, char **argv) {
         const float l = std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z); const V d{r.x / l, r.y / l, r.z / l};
         V n{0, 1, 0}; int what = 0; float t = trace(V{cx, cy, cz}, d, cx, cz, cy, n, what);
         const float tw = d.y < -1e-4f ? level / d.y : -1.0f;
-        if (tw > 0 && tw < 400 && (t < 0 || tw < t)) { t = tw; what = 3; }
+        if (tw > 0 && tw < 400 && (t < 0 || tw < t)) { t = tw; what = 3; n = {0, 1, 0}; }
         float *c = &col[((size_t)y * w + x) * 4], *q = &nd[((size_t)y * w + x) * 4];
         c[3] = 1;
         if (t < 0) {
@@ -175,12 +186,12 @@ int main(int argc, char **argv) {
             if (std::fabs(a) < 1 && std::fabs(b) < 1) lit = sh[(size_t)((0.5f - 0.5f * b) * 1023) * AW + (size_t)((0.5f + 0.5f * a) * 1023)] > z - 0.0006f ? 1.0f : 0.45f;
             const float base[3] = {what == 1 ? 0.62f : 0.75f, what == 1 ? 0.50f : 0.62f, what == 1 ? 0.34f : 0.2f}, nl = 0.6f + 0.4f * std::max(n.x * sun.x + n.y * sun.y + n.z * sun.z, 0.0f);
             for (int i = 0; i < 3; i++) c[i] = base[i] * lit * nl * cam[328 + i];
-            q[3] = t / l; q[1] = what == 1 ? 0.4f : 1.0f;  // the game writes 0.4 for ground as well
+            q[3] = t / l; const float ln = what == 1 ? 0.38f : what == 3 ? 0.36f : 0.99f;  // as air.h marks them
+            q[0] = ln * (n.x * ri.x + n.y * ri.y + n.z * ri.z); q[1] = ln * (n.x * up.x + n.y * up.y + n.z * up.z); q[2] = -ln * (n.x * fw.x + n.y * fw.y + n.z * fw.z);
             if (what == 3) {  // as water_fs: muddy water, the plain sky by the angle
                 const float F = 0.02f + 0.98f * std::pow(1.0f + d.y, 5.0f), k = std::pow(-d.y, cam[116]), mu = std::max(d.x * sun.x - d.y * sun.y + d.z * sun.z, 0.0f), gl = cam[117] * std::pow(mu, cam[118]) + 0.18f * std::pow(mu, 8.0f);
                 const float mud[3] = {0.34f, 0.27f, 0.17f};
                 for (int i = 0; i < 3; i++) c[i] = (F * (cam[84 + i] + (cam[88 + i] - cam[84 + i]) * k + gl * cam[92 + i]) + (1 - F) * mud[i]) * cam[328 + i];
-                q[1] = 0.36f;
             }
         }
     } });
@@ -194,10 +205,10 @@ int main(int argc, char **argv) {
     while (!r.prepare(g, dev, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT)) { if (r.failed()) { printf("failed: %s (%s)\n", r.error, SDL_GetError()); return 6; } SDL_Delay(1); }
     printf("ready in %.0f ms\n", (SDL_GetTicksNS() - t0) / 1e6);
     const float off[3] = {0, 0, 0};
-    const air::Params p = air::makeParams(cam, off, s, true);
+    air::Params p = air::makeParams(cam, off, s, true);
     auto frame = [&](int n) {
         SDL_GPUCommandBuffer *c = SDL_AcquireGPUCommandBuffer(dev);
-        if (!raw) for (int i = 0; i < n; i++) r.draw(g, dev, c, 0, p, s.quality, s.water, tc, w, h, tn, ts);
+        if (!raw) for (int i = 0; i < n; i++) r.draw(g, dev, c, 0, p, s.quality, s.water, true, tc, w, h, tn, ts);
         SDL_GPUFence *fe = SDL_SubmitGPUCommandBufferAndAcquireFence(c);
         SDL_WaitForGPUFences(dev, true, &fe, 1);
         SDL_ReleaseGPUFence(dev, fe);
@@ -219,7 +230,22 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < (size_t)w * h; i++) for (int k = 0; k < 3; k++) { const float v = px[i * 4 + k]; if (!(v >= 0 && v < 100)) bad++; out[i * 3 + k] = (unsigned char)(std::min(std::max(v, 0.0f), 1.0f) * 255 + 0.5f); }
     f = fopen(argv[2], "wb"); fprintf(f, "P6\n%u %u\n255\n", w, h); fwrite(out.data(), 1, out.size(), f); fclose(f);
     printf("bad values: %d\n", bad);
-    if (shots) {
+    if (shots == 1000) {  // each of the looks by itself, and all, at the three qualities
+        const air::Settings def = s;
+        for (int q = 0; q < 3; q++) {
+            printf("quality %d, ms per eye:", q);
+            for (int k = 0; k < 7; k++) {
+                s = def; s.quality = q;
+                if (k != 6) { if (k != 1) s.contact = 0; if (k != 2) s.soft = 0; if (k != 3) s.shore = 0; if (k != 4) s.detail = 0; if (k != 5) s.shine = 0; }
+                p = air::makeParams(cam, off, s, true);
+                frame(60);
+                const Uint64 a = SDL_GetTicksNS(); frame(100); const Uint64 b = SDL_GetTicksNS();
+                static const char *nm[] = {"none", "contact", "soft", "shore", "detail", "shine", "all"};
+                printf(" %s %.2f", nm[k], (b - a) / 1e8);
+            }
+            printf("\n");
+        }
+    } else if (shots) {
         frame(10);
         const Uint64 a = SDL_GetTicksNS(); frame(shots); const Uint64 b = SDL_GetTicksNS();
         printf("%.3f ms per eye at %ux%u, quality %d\n", (b - a) / 1e6 / shots, w, h, s.quality);

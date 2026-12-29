@@ -25,6 +25,10 @@
 #include "air_up_dxil.h"
 #include "air_water_dxil.h"
 #include "air_wmix_dxil.h"
+#include "air_lum_dxil.h"
+#include "air_look_dxil.h"
+#include "air_lblur_dxil.h"
+#include "air_lmix_dxil.h"
 
 namespace air {
 
@@ -36,14 +40,22 @@ struct Settings {
     float ripples = 0.4f;       // 0 .. 1
     float murk = 0.5f;          // water: 0 as clear as the game's, 1 hardly any of the bed shows
     int quality = 1;            // 0 low, 1 medium, 2 high
-    bool any() const { return clouds || water; }
+    // each 0 (off) .. 1
+    float contact = 0.6f;       // dark where things touch or stand close
+    float soft = 0.5f;          // soft edges of shadows
+    float shore = 0.6f;         // wet ground beside water
+    float detail = 0.5f;        // grain and bumps on the ground
+    float shine = 0.4f;         // sky and sun on paint, steel and glass
+    bool looks() const { return contact > 0.0f || soft > 0.0f || shore > 0.0f || detail > 0.0f || shine > 0.0f; }
+    bool any() const { return clouds || water || looks(); }
 };
 
 struct Params {  // the shaders' AirParams
     float rayC[4], rayX[4], rayY[4], cam[4], off[4], cld[4], cld2[4], cld3[4], lit[4], shade[4], sunDir[4], sunCol[4],
-        map[4], size[4], shMain[4], shFar[4], invX[4], invY[4], invZ[4], wat[4], skyLow[4], skyHigh[4], skySun[4], haze[4], wsize[4], lightVP[16], farVP[16];
+        map[4], size[4], shMain[4], shFar[4], invX[4], invY[4], invZ[4], wat[4], skyLow[4], skyHigh[4], skySun[4], haze[4], wsize[4], lightVP[16], farVP[16],
+        vm0[4], vm1[4], vm2[4], look[4], look2[4], look3[4], gnd[4];
 };
-static_assert(sizeof(Params) == 25 * 16 + 128, "must match AirParams in air.hlsl");
+static_assert(sizeof(Params) == 32 * 16 + 128, "must match AirParams in air.hlsl");
 
 inline void lowSize(int quality, Uint32 w, Uint32 h, Uint32 &lw, Uint32 &lh) {
     const Uint32 d = quality <= 0 ? 6u : quality == 1 ? 4u : 3u;
@@ -66,6 +78,9 @@ inline bool markWater(SDL_GPUColorTargetDescription &t) {
     b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
     return true;
 }
+
+// The same for the ground (0.4 long: 0.38) and for machines (1 or 0.4 long: 0.99 or 0.396). The game's ink lines hardly change with these.
+static const SDL_FColor kGroundMark = {0.95f, 0.95f, 0.95f, 1.0f}, kMachineMark = {0.99f, 0.99f, 0.99f, 1.0f}, kNoMark = {1.0f, 1.0f, 1.0f, 1.0f};
 
 // The game's water shaders: opacity = least + (1 - least) * (1 - exp(-depth / sight)), sight (m) and least in the camera block. The game
 // has 2.5 m and 0.35, so shallow water is mostly its bed.
@@ -131,8 +146,9 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
     const float cx[3] = {C[1] * X[2] - C[2] * X[1], C[2] * X[0] - C[0] * X[2], C[0] * X[1] - C[1] * X[0]};
     const float xy[3] = {X[1] * Y[2] - X[2] * Y[1], X[2] * Y[0] - X[0] * Y[2], X[0] * Y[1] - X[1] * Y[0]};
     const float det = X[0] * yc[0] + X[1] * yc[1] + X[2] * yc[2];
-    if (s.water && std::fabs(det) > 1e-6f) {
-        for (int i = 0; i < 3; i++) { p.invX[i] = yc[i] / det; p.invY[i] = cx[i] / det; p.invZ[i] = xy[i] / det; }
+    const bool turned = std::fabs(det) > 1e-6f;
+    if (turned) for (int i = 0; i < 3; i++) { p.invX[i] = yc[i] / det; p.invY[i] = cx[i] / det; p.invZ[i] = xy[i] / det; }
+    if (s.water && turned) {
         p.wat[0] = 0.4f * s.mirror;
         p.wat[1] = 0.30f * s.ripples;
         p.wat[2] = s.quality <= 0 ? 20.0f : s.quality == 1 ? 32.0f : 48.0f;
@@ -141,6 +157,21 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
     memcpy(p.farVP, cam + 404, sizeof p.farVP);
     memcpy(p.shMain, cam + 396, sizeof p.shMain);
     memcpy(p.shFar, cam + 420, sizeof p.shFar);
+    memcpy(p.vm0, cam + 48, sizeof p.vm0);
+    memcpy(p.vm1, cam + 52, sizeof p.vm1);
+    memcpy(p.vm2, cam + 56, sizeof p.vm2);
+    if (turned) {
+        const float v[4] = {s.contact, s.soft, s.shore, s.detail};
+        for (int i = 0; i < 4; i++) p.look[i] = std::min(std::max(v[i], 0.0f), 1.0f);
+        p.look2[0] = std::min(std::max(s.shine, 0.0f), 1.0f);
+    }
+    p.look2[2] = s.quality <= 0 ? 8.0f : s.quality == 1 ? 12.0f : 16.0f;
+    const float *M = p.lightVP;
+    const float lx = std::sqrt(M[0] * M[0] + M[4] * M[4] + M[8] * M[8]), lz = std::sqrt(M[2] * M[2] + M[6] * M[6] + M[10] * M[10]);
+    p.look2[3] = lz > 1e-9f ? 1.0f / lz : 0.0f;
+    p.look3[0] = lx > 1e-9f ? 2.0f * cam[71] / lx : 0.0f;
+    if (!(lx > 1e-9f) || !(lz > 1e-9f)) p.look[1] = 0.0f;
+    for (int i = 0; i < 3; i++) p.gnd[i] = 0.30f * cam[140 + i] * cam[328 + i];
     return p;
 }
 
@@ -217,6 +248,17 @@ public:
         SDL_GPUShader *fu = shader(g, dev, g_air_up, sizeof g_air_up, "fs_up", false, 3, 1);
         SDL_GPUShader *fw = shader(g, dev, g_air_water, sizeof g_air_water, "fs_water", false, 5, 1);
         SDL_GPUShader *fx = shader(g, dev, g_air_wmix, sizeof g_air_wmix, "fs_wmix", false, 2, 1);
+        SDL_GPUShader *l1 = shader(g, dev, g_air_lum, sizeof g_air_lum, "fs_lum", false, 1, 0);
+        SDL_GPUShader *l2 = shader(g, dev, g_air_look, sizeof g_air_look, "fs_look", false, 3, 1);
+        SDL_GPUShader *l3 = shader(g, dev, g_air_lblur, sizeof g_air_lblur, "fs_lblur", false, 3, 1);
+        SDL_GPUShader *l4 = shader(g, dev, g_air_lmix, sizeof g_air_lmix, "fs_lmix", false, 5, 1);
+        if (vs && l1 && l2 && l3 && l4) {  // without these the clouds and the water still work
+            const SDL_GPUTextureFormat f4 = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+            pLum_ = pipe(g, dev, vs, l1, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, SDL_GPU_TEXTUREFORMAT_INVALID, false);
+            pLook_ = pipe(g, dev, vs, l2, f4, f4, false);
+            pLblur_ = pipe(g, dev, vs, l3, f4, f4, false);
+            pLmix_ = pipe(g, dev, vs, l4, target, SDL_GPU_TEXTUREFORMAT_INVALID, true);
+        }
         if (vs && fm && fa && fb && fu && fw && fx) {
             const SDL_GPUTextureFormat rgba = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, r16 = SDL_GPU_TEXTUREFORMAT_R16_FLOAT;
             pMap_ = pipe(g, dev, vs, fm, r16, SDL_GPU_TEXTUREFORMAT_INVALID, false);
@@ -226,7 +268,7 @@ public:
             pWater_ = pipe(g, dev, vs, fw, rgba, SDL_GPU_TEXTUREFORMAT_INVALID, false);
             pMix_ = pipe(g, dev, vs, fx, target, SDL_GPU_TEXTUREFORMAT_INVALID, true);
         }
-        for (SDL_GPUShader *s : {vs, fm, fa, fb, fu, fw, fx}) if (s) g.SDL_ReleaseGPUShader(dev, s);
+        for (SDL_GPUShader *s : {vs, fm, fa, fb, fu, fw, fx, l1, l2, l3, l4}) if (s) g.SDL_ReleaseGPUShader(dev, s);
         smpNear_ = sampler(g, dev, SDL_GPU_FILTER_NEAREST, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE);
         smpLin_ = sampler(g, dev, SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE);
         smpWrap_ = sampler(g, dev, SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_REPEAT);
@@ -238,15 +280,18 @@ public:
         return true;
     }
 
+    bool looksReady() const { return st_ == 2 && pLum_ && pLook_ && pLblur_ && pLmix_; }
+
     // Draws over `target` (one eye's finished scene): the clouds when p has them, the reflections when `water` (there is water in the
     // picture). nd: the scene's normal / distance texture. shadow: the game's shadow map or null. eye: 0 / 1 (each has its own small
     // textures). Uses fragment uniform slot 0 of cmd: the caller puts its own data back.
-    void draw(const G &g, SDL_GPUDevice *dev, SDL_GPUCommandBuffer *cmd, int eye, Params p, int quality, bool water, SDL_GPUTexture *target, Uint32 w, Uint32 h,
+    void draw(const G &g, SDL_GPUDevice *dev, SDL_GPUCommandBuffer *cmd, int eye, Params p, int quality, bool water, bool looks, SDL_GPUTexture *target, Uint32 w, Uint32 h,
               SDL_GPUTexture *nd, SDL_GPUTexture *shadow) {
         if (st_ != 2) return;
         const bool clouds = p.cld[3] > 0.5f;
         water = water && p.wat[2] > 0.0f;
-        if (!clouds && !water) return;
+        looks = looks && looksReady() && (p.look[0] > 0.0f || p.look[1] > 0.0f || p.look[2] > 0.0f || p.look[3] > 0.0f || p.look2[0] > 0.0f);
+        if (!clouds && !water && !looks) return;
         const SDL_GPUTextureFormat rgba = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
         Low &lo = low_[eye & 1];
         Uint32 lw, lh, ww, wh;
@@ -266,6 +311,15 @@ public:
             lo.ww = ww; lo.wh = wh;
             if (!lo.r) { fail("no memory for its textures"); return; }
         }
+        if (looks && (lo.fw != w || lo.fh != h)) {
+            for (SDL_GPUTexture **t : {&lo.lum, &lo.l0, &lo.l1, &lo.l2, &lo.l3}) { if (*t) g.SDL_ReleaseGPUTexture(dev, *t); *t = nullptr; }
+            lo.lum = texture(g, dev, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, w, h);
+            for (SDL_GPUTexture **t : {&lo.l0, &lo.l1, &lo.l2, &lo.l3}) *t = texture(g, dev, rgba, (w + 1) / 2, (h + 1) / 2);
+            lo.fw = w; lo.fh = h;
+            if (!lo.lum || !lo.l0 || !lo.l1 || !lo.l2 || !lo.l3) { fail("no memory for its textures"); return; }
+        }
+        p.look3[1] = (float)((w + 1) / 2); p.look3[2] = (float)((h + 1) / 2);
+        p.look3[3] = 2.0f * std::sqrt(p.rayY[0] * p.rayY[0] + p.rayY[1] * p.rayY[1] + p.rayY[2] * p.rayY[2]) / (float)std::max<Uint32>(h, 1);
         p.size[0] = (float)lw; p.size[1] = (float)lh; p.size[2] = (float)w; p.size[3] = (float)h;
         p.wsize[0] = (float)ww; p.wsize[1] = (float)wh;
         p.wat[3] = 2.0f * std::sqrt(p.rayY[0] * p.rayY[0] + p.rayY[1] * p.rayY[1] + p.rayY[2] * p.rayY[2]) / (float)std::max<Uint32>(wh, 1);
@@ -277,6 +331,20 @@ public:
         if (!shadow) p.off[3] = 0.0f;
         g.SDL_PushGPUFragmentUniformData(cmd, 0, &p, sizeof p);
         if (redraw) { SDL_GPUTexture *t[1] = {map_}; pass(g, cmd, pMap_, t, 1, SDL_GPU_LOADOP_DONT_CARE, nullptr, 0); }
+        if (looks) {  // first: the water mirrors the ground as it looks then
+            if (p.look[1] > 0.0f || p.look2[0] > 0.0f) {
+                SDL_GPUTexture *t[1] = {lo.lum};
+                const SDL_GPUTextureSamplerBinding b[1] = {{target, smpNear_}};
+                pass(g, cmd, pLum_, t, 1, SDL_GPU_LOADOP_DONT_CARE, b, 1);
+            }
+            SDL_GPUTexture *t1[2] = {lo.l0, lo.l1}, *t2[2] = {lo.l2, lo.l3}, *t3[1] = {target};
+            const SDL_GPUTextureSamplerBinding b1[3] = {{nd, smpNear_}, {shadow ? shadow : white_, smpNear_}, {lo.lum, smpNear_}};
+            pass(g, cmd, pLook_, t1, 2, SDL_GPU_LOADOP_DONT_CARE, b1, 3);
+            const SDL_GPUTextureSamplerBinding b2[3] = {{lo.l0, smpNear_}, {lo.l1, smpNear_}, {nd, smpNear_}};
+            pass(g, cmd, pLblur_, t2, 2, SDL_GPU_LOADOP_DONT_CARE, b2, 3);
+            const SDL_GPUTextureSamplerBinding b3[5] = {{nd, smpNear_}, {lo.l2, smpNear_}, {lo.l3, smpNear_}, {noise_, smpWrap_}, {lo.lum, smpNear_}};
+            pass(g, cmd, pLmix_, t3, 1, SDL_GPU_LOADOP_LOAD, b3, 5);
+        }
         // target last: the water mirrors the clouds above, so they go first
         const SDL_GPUTextureSamplerBinding in[5] = {{nd, smpNear_}, {shadow ? shadow : white_, smpNear_}, {map_, smpLin_}, {noise_, smpWrap_}, {target, smpLin_}};
         if (clouds) {
@@ -301,13 +369,14 @@ public:
 private:
     static const Uint32 kMap = 1024;
     static constexpr float kMapHalf = 9000.0f;
-    struct Low { SDL_GPUTexture *c = nullptr, *d = nullptr, *b = nullptr, *r = nullptr; Uint32 w = 0, h = 0, ww = 0, wh = 0; } low_[2];
+    struct Low { SDL_GPUTexture *c = nullptr, *d = nullptr, *b = nullptr, *r = nullptr, *lum = nullptr, *l0 = nullptr, *l1 = nullptr, *l2 = nullptr, *l3 = nullptr; Uint32 fw = 0, fh = 0, w = 0, h = 0, ww = 0, wh = 0; } low_[2];
     int st_ = 0;  // 0 not started, 1 noise being made, 2 ready, -1 cannot
     std::thread work_;
     std::atomic<bool> noiseDone_{false};
     std::vector<unsigned char> noisePx_;
     SDL_GPUTextureFormat fmt_ = SDL_GPU_TEXTUREFORMAT_INVALID;
-    SDL_GPUGraphicsPipeline *pMap_ = nullptr, *pAir_ = nullptr, *pBlur_ = nullptr, *pUp_ = nullptr, *pWater_ = nullptr, *pMix_ = nullptr;
+    SDL_GPUGraphicsPipeline *pMap_ = nullptr, *pAir_ = nullptr, *pBlur_ = nullptr, *pUp_ = nullptr, *pWater_ = nullptr, *pMix_ = nullptr,
+        *pLum_ = nullptr, *pLook_ = nullptr, *pLblur_ = nullptr, *pLmix_ = nullptr;
     SDL_GPUSampler *smpNear_ = nullptr, *smpLin_ = nullptr, *smpWrap_ = nullptr;
     SDL_GPUTexture *map_ = nullptr, *white_ = nullptr, *noise_ = nullptr;
     float mapX_ = 0.0f, mapZ_ = 0.0f, mapScale_ = 0.0f;

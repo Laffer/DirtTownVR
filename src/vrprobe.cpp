@@ -86,7 +86,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test7"
+#define VR_VERSION "v1.1.8-test8"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -1149,6 +1149,11 @@ static void saveRest() {
     iniPutF("water_ripples", g_air.ripples);
     iniPutF("water_murkiness", g_air.murk);
     iniPutI("air_quality", g_air.quality);
+    iniPutF("look_contact", g_air.contact);
+    iniPutF("look_soft_shadows", g_air.soft);
+    iniPutF("look_wet_shores", g_air.shore);
+    iniPutF("look_ground_detail", g_air.detail);
+    iniPutF("look_shine", g_air.shine);
     iniPutI("fov_mode", g_fovMode);
     iniPutI("fov_inner_pct", g_fovInner);
     iniPutI("fov_outer_pct", g_fovOuter);
@@ -1478,6 +1483,11 @@ static void loadSettings() {
         g_air.ripples = clampf(iniF("water_ripples", d.ripples), 0.0f, 1.0f);
         g_air.murk = clampf(iniF("water_murkiness", d.murk), 0.0f, 1.0f);
         g_air.quality = (int)clampf(iniF("air_quality", (float)d.quality), 0.0f, 2.0f);
+        g_air.contact = clampf(iniF("look_contact", d.contact), 0.0f, 1.0f);
+        g_air.soft = clampf(iniF("look_soft_shadows", d.soft), 0.0f, 1.0f);
+        g_air.shore = clampf(iniF("look_wet_shores", d.shore), 0.0f, 1.0f);
+        g_air.detail = clampf(iniF("look_ground_detail", d.detail), 0.0f, 1.0f);
+        g_air.shine = clampf(iniF("look_shine", d.shine), 0.0f, 1.0f);
     }
     if (!g_rcRes || g_frame == 0) g_rcRes = ((int)clampf(iniF("rear_cam_resolution", 512.0f), 128.0f, 1024.0f) + 15) / 16 * 16;
     g_camHook = iniF("camera_hook", 1.0f) > 0.5f;
@@ -2382,6 +2392,18 @@ static std::unordered_map<SDL_GPUShader *, int> g_waterFsKind;
 static SDL_GPUShader *g_skyFs = nullptr, *g_outlineFs = nullptr;
 static std::unordered_set<void *> g_skyPipe, g_outlinePipe, g_markPipe;  // g_markPipe: water that air::markWater can mark
 static air::Renderer<JumpTable> g_airR;
+// v1.1.8-test8: ground and machine pipelines get marks of their own, for the looks (contact shadows .. shine)
+static std::unordered_map<SDL_GPUShader *, int> g_lookFs;  // 1 ground, 2 machine
+static std::unordered_set<void *> g_groundPipe, g_machPipe;
+// the blend constant to set while pipeline p is bound (null: none; the game sets no constants itself)
+static const SDL_FColor *airMark(void *p) {
+    if (!g_air.any()) return nullptr;
+    if (g_markPipe.count(p)) return &air::kWaterMark;
+    const bool on = g_air.looks();
+    if (g_groundPipe.count(p)) return on ? &air::kGroundMark : &air::kNoMark;
+    if (g_machPipe.count(p)) return on ? &air::kMachineMark : &air::kNoMark;
+    return nullptr;
+}
 static unsigned long long g_airWaterFrame = ~0ull;  // last frame with water in the picture
 static SDL_GPUTexture *g_airShadow = nullptr;     // the game's shadow map, as bound in this frame's scene pass
 static unsigned long long g_airShadowFrame = ~0ull, g_airFrame = ~0ull;  // g_airFrame: last frame ours was drawn
@@ -4429,7 +4451,7 @@ static void replayOne(SDL_GPUCommandBuffer *cmd, RecPass &rp) {
             switch (o.op) {
                 case OP_PIPE: {
                     g_real.SDL_BindGPUGraphicsPipeline(p, (SDL_GPUGraphicsPipeline *)o.p);
-                    if (g_air.water && rp.hasDepth && g_markPipe.count(o.p)) g_real.SDL_SetGPUBlendConstants(p, air::kWaterMark);
+                    if (const SDL_FColor *m = rp.hasDepth ? airMark(o.p) : nullptr) g_real.SDL_SetGPUBlendConstants(p, *m);
                     const bool w = g_waterPipe.count((SDL_GPUGraphicsPipeline *)o.p) != 0;
                     const bool sky = rp.hasDepth && airOwnClouds() && g_skyPipe.count(o.p) != 0;
                     const std::vector<float> &fc = g_fragCam[1];
@@ -4564,13 +4586,28 @@ static void airDraw(SDL_GPUCommandBuffer *cmd, const AirPass &a) {
     const Uint32 w = ci->second.width, h = ci->second.height;
     const bool water = g_air.water && g_airWaterFrame == g_frame && (ci->second.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER);
     for (int e = 0; e < 2; e++) {
-        const air::Params p = air::makeParams(g_fragCam[e].data(), g_vwOff[e], g_air, shadow != nullptr);
-        g_airR.draw(g_real, g_device, cmd, e, p, g_air.quality, water, e ? cloneOf(a.target, false) : a.target, w, h, e ? cloneOf(a.nd, false) : a.nd, shadow);
+        air::Params p = air::makeParams(g_fragCam[e].data(), g_vwOff[e], g_air, shadow != nullptr);
+        // the eye's place in the world, whichever pass pushed the block last (those with depth keep the game camera's): waves and dirt must lie at
+        // the same place for both eyes
+        for (int i = 0; i < 3; i++) {
+            const float at = g_fpCam[i] + g_vwOff[e][i];
+            static bool toldAt[2] = {false, false};
+            if (!toldAt[e] && std::fabs(at - p.cam[i]) > 0.002f) { toldAt[e] = true; logf("looks: eye %d, the block's position was %.3f m off on axis %d", e, p.cam[i] - at, i); }
+            p.cam[i] = at;
+        }
+        g_airR.draw(g_real, g_device, cmd, e, p, g_air.quality, water, (ci->second.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) != 0, e ? cloneOf(a.target, false) : a.target, w, h, e ? cloneOf(a.nd, false) : a.nd, shadow);
     }
     g_real.SDL_PushGPUFragmentUniformData(cmd, 0, gc, (Uint32)(g_fragCam[0].size() * sizeof(float)));  // the game's own data back
     g_airFrame = g_frame;
     static unsigned waterFrames = 0;
     if (water && waterFrames++ == 0) logf("water: reflections drawn (reflectivity %.2f, ripples %.2f, quality %d, haze %.5f)", g_air.mirror, g_air.ripples, g_air.quality, gc[80]);
+    static bool lookTold = false;
+    if (g_air.looks() && !lookTold) {
+        lookTold = true;
+        const air::Params p = air::makeParams(g_fragCam[0].data(), g_vwOff[0], g_air, shadow != nullptr);
+        logf("looks: contact shadows %.2f, soft shadows %.2f, wet shores %.2f, ground detail %.2f, shine %.2f; %s, %u ground and %u machine pipelines marked, shadow map texel %.3f m, depth %.0f m",
+             g_air.contact, g_air.soft, g_air.shore, g_air.detail, g_air.shine, g_airR.looksReady() ? "ready" : "NOT ready", (unsigned)g_groundPipe.size(), (unsigned)g_machPipe.size(), p.look3[0], p.look2[3]);
+    }
     if (g_airDrawn++ == 0 || g_airDrawn % 5400 == 0) {
         Uint32 lw, lh;
         air::lowSize(g_air.quality, w, h, lw, lh);
@@ -4993,7 +5030,7 @@ static int g_panelTab = 0;
 static const int NTAB = 13;
 static int g_panelSelTab[NTAB] = {};
 static HFONT g_pfontS = nullptr, g_pfontBig = nullptr;
-static const char *TAB_NAMES[NTAB] = {"View", "1st pers.", "Comfort", "UI/input", "SimHub", "FFB", "FFB fx", "Bindings", "Buttons", "Foveated", "Music", "Parking", "Sky/water"};
+static const char *TAB_NAMES[NTAB] = {"View", "1st pers.", "Comfort", "UI/input", "SimHub", "FFB", "FFB fx", "Bindings", "Buttons", "Foveated", "Music", "Parking", "Graphics"};
 static const char *TAB_I18N[NTAB] = {"tab.view", "tab.fp", "tab.comfort", "tab.ui", "tab.simhub", "tab.ffb", "tab.ffb_fx", "tab.bindings", "tab.buttons", "tab.foveated", "tab.music", "tab.parking", "tab.sky"};
 static const int TAB_MAX = 30;  // v0.9.98: rows per tab (tabs with more rows than fit scroll)
 static int g_panelScroll[NTAB] = {};  // first row shown, per tab
@@ -5012,7 +5049,7 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
     {171, 196, 197, 178, 198, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
-    {205, 206, 207, 211, 208, 209, 210, 213, -1},  // clouds: on, amount, thickness; water: murkiness, reflections, reflectivity, ripples; quality
+    {214, 215, 216, 217, 218, 211, 208, 209, 210, 205, 206, 207, 213, -1},  // contact shadows, soft shadows, wet shores, ground detail, shine; water: murkiness, reflections, reflectivity, ripples; clouds: on, amount, thickness; quality
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
@@ -5026,6 +5063,8 @@ static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the 
 }
 static int tabCount(int t) { int n = 0; while (tabItem(t, n) > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
 static int panelCurItem() { return tabItem(g_panelTab, g_panelSel); }
+static float &lookValue(int id, air::Settings &s = g_air) { return id == 214 ? s.contact : id == 215 ? s.soft : id == 216 ? s.shore : id == 217 ? s.detail : s.shine; }
+static float lookDefault(int id) { air::Settings d; return lookValue(id, d); }
 static bool rcTabOpen() { return g_panelTab == 11; }
 // v1.0.24: on the monitor (flat edition, or flat mode of the VR edition) the menu is drawn over the game, with only the SimHub, FFB and
 // FFB fx tabs.
@@ -5290,7 +5329,12 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 209: snprintf(name, ns, "%s", tr("item.water_mirror", "Water: reflectivity")); snprintf(val, vs, "%.0f %%", g_air.mirror * 100.0f); break;
         case 210: snprintf(name, ns, "%s", tr("item.water_ripples", "Water: waves")); snprintf(val, vs, "%.0f %%", g_air.ripples * 100.0f); break;
         case 211: snprintf(name, ns, "%s", tr("item.water_murk", "Water: murkiness")); snprintf(val, vs, "%.0f %%", g_air.murk * 100.0f); break;
-        case 213: { const char *q[] = {tr("val.low", "Low"), tr("val.medium", "Medium"), tr("val.high", "High")}; snprintf(name, ns, "%s", tr("item.air_quality", "Cloud and water quality")); snprintf(val, vs, "%s", q[g_air.quality]); break; }
+        case 214: snprintf(name, ns, "%s  [5]", tr("item.look_contact", "Contact shadows")); if (g_air.contact > 0.0f) snprintf(val, vs, "%.0f %%", g_air.contact * 100.0f); else snprintf(val, vs, "%s", sOff); break;
+        case 215: snprintf(name, ns, "%s  [5]", tr("item.look_soft_shadows", "Soft shadow edges")); if (g_air.soft > 0.0f) snprintf(val, vs, "%.0f %%", g_air.soft * 100.0f); else snprintf(val, vs, "%s", sOff); break;
+        case 216: snprintf(name, ns, "%s  [5]", tr("item.look_wet_shores", "Wet shorelines")); if (g_air.shore > 0.0f) snprintf(val, vs, "%.0f %%", g_air.shore * 100.0f); else snprintf(val, vs, "%s", sOff); break;
+        case 217: snprintf(name, ns, "%s  [5]", tr("item.look_ground_detail", "Ground detail")); if (g_air.detail > 0.0f) snprintf(val, vs, "%.0f %%", g_air.detail * 100.0f); else snprintf(val, vs, "%s", sOff); break;
+        case 218: snprintf(name, ns, "%s  [5]", tr("item.look_shine", "Shine on metal and glass")); if (g_air.shine > 0.0f) snprintf(val, vs, "%.0f %%", g_air.shine * 100.0f); else snprintf(val, vs, "%s", sOff); break;
+        case 213: { const char *q[] = {tr("val.low", "Low"), tr("val.medium", "Medium"), tr("val.high", "High")}; snprintf(name, ns, "%s", tr("item.air_quality", "Graphics quality")); snprintf(val, vs, "%s", q[g_air.quality]); break; }
         case 198: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_in_veh", "Camera in this vehicle")); snprintf(val, vs, "%s", rcS().on ? sOn : sOff); break;
         case 194: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_flip", "Mirror the picture")); snprintf(val, vs, "%s", rcS().flip ? sOn : sOff); break;
         case 195: snprintf(name, ns, "%s", tr("item.rear_cam_reset", "Reset this vehicle's settings")); break;
@@ -5540,6 +5584,7 @@ static void panelAdjust(int i, int d) {
         case 209: g_air.mirror = clampf(std::round(g_air.mirror * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
         case 210: g_air.ripples = clampf(std::round(g_air.ripples * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
         case 211: g_air.murk = clampf(std::round(g_air.murk * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
+        case 214: case 215: case 216: case 217: case 218: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break; }
         case 213: g_air.quality = (int)clampf((float)(g_air.quality + d), 0.0f, 2.0f); break;
         case 198: { RcSet &r = rcEdit(); r.on = !r.on; break; }
         case 182: case 183: case 184: case 185: case 186: case 187: rcMoveScreen(i, d, fine); break;
@@ -5614,6 +5659,7 @@ static void panelAction(int i) {
     else if (i == 194) { RcSet &r = rcEdit(); r.flip = !r.flip; }
     else if (i == 205) { g_air.clouds = !g_air.clouds; logf("clouds: %s", g_air.clouds ? "on" : "off"); }
     else if (i == 208) { g_air.water = !g_air.water; logf("water reflections: %s", g_air.water ? "on" : "off"); }
+    else if (i >= 214 && i <= 218) { float &v = lookValue(i); v = v > 0.0f ? 0.0f : lookDefault(i); logf("looks: item %d %.2f", i, v); }
     else if (i == 198) { RcSet &r = rcEdit(); r.on = !r.on; logf("reverse camera: %s in cab %d", r.on ? "used" : "not used", g_rcCabCur + 1); }
     else if (i == 195) rcReset();
     else if (i == 104) g_gameClock = !g_gameClock;
@@ -10305,15 +10351,17 @@ static void SDLCALL H_SDL_EndGPURenderPass(SDL_GPURenderPass *a) {
 static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SDL_GPUShaderCreateInfo *ci) {
     SDL_GPUShader *sh = g_real.SDL_CreateGPUShader(dev, ci);
     if (!sh || !ci || ci->stage != SDL_GPU_SHADERSTAGE_FRAGMENT || !ci->code || ci->code_size == 0) return sh;
-    static const char *kWater[] = {"water_fs", "water_patch_fs", "water_flow_fs", "water_patch_culvert_fs", "sky_fs", "outline_fs"};
-    static std::vector<unsigned char> files[6];
+    static const char *kWater[] = {"water_fs", "water_patch_fs", "water_flow_fs", "water_patch_culvert_fs", "sky_fs", "outline_fs", "terrain_fs", "terrain_fs_sheet", "terrain_culvert_fs",
+        "part_fs", "part_fade_fs", "mesh_fs", "mesh_fade_fs", "mesh_paint_fs", "mesh_paint_fade_fs", "mesh_glass_paint_fs"};
+    static const int kFiles = (int)(sizeof kWater / sizeof kWater[0]);
+    static std::vector<unsigned char> files[sizeof kWater / sizeof kWater[0]];
     static bool loaded = false;
     if (!loaded) {
         loaded = true;
         char dir[MAX_PATH];
         GetModuleFileNameA(nullptr, dir, MAX_PATH);
         if (char *sl = strrchr(dir, '\\')) sl[1] = 0;
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < kFiles; i++) {
             char path[MAX_PATH + 64];
             snprintf(path, sizeof path, "%sshaders\\%s.dxil", dir, kWater[i]);
             if (FILE *fp = fopen(path, "rb")) {
@@ -10323,9 +10371,10 @@ static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SD
             }
         }
     }
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < kFiles; i++)
         if (files[i].size() == ci->code_size && memcmp(files[i].data(), ci->code, ci->code_size) == 0) {
             Lock l;
+            if (i >= 6) { g_lookFs[sh] = i < 9 ? 1 : 2; logf("looks: shader %s recognised", kWater[i]); break; }
             if (i >= 4) { (i == 4 ? g_skyFs : g_outlineFs) = sh; logf("clouds and water: shader %s recognised", kWater[i]); break; }
             g_waterFs.insert(sh);
             g_waterFsKind[sh] = i;
@@ -10338,6 +10387,7 @@ static SDL_GPUGraphicsPipeline *SDLCALL H_SDL_CreateGPUGraphicsPipeline(SDL_GPUD
     SDL_GPUGraphicsPipelineCreateInfo mci;
     SDL_GPUColorTargetDescription mct[2];
     bool mark = false;
+    int look = 0;
     if (ci && ci->target_info.num_color_targets == 2 && ci->target_info.color_target_descriptions) {  // the water: so that its pixels can be told from the ground's
         Lock l;
         auto k = g_waterFsKind.find(ci->fragment_shader);
@@ -10345,6 +10395,12 @@ static SDL_GPUGraphicsPipeline *SDLCALL H_SDL_CreateGPUGraphicsPipeline(SDL_GPUD
             memcpy(mct, ci->target_info.color_target_descriptions, sizeof mct);
             mark = air::markWater(mct[1]);
             if (!mark) logf("water: this pipeline cannot be marked (format %d, blend %d), no reflections on it", (int)mct[1].format, (int)mct[1].blend_state.enable_blend);
+        }
+        auto f = g_lookFs.find(ci->fragment_shader);
+        if (f != g_lookFs.end()) {
+            memcpy(mct, ci->target_info.color_target_descriptions, sizeof mct);
+            mark = air::markWater(mct[1]);
+            if (mark) look = f->second;
         }
     }
     SDL_GPUGraphicsPipeline *pl = nullptr;
@@ -10357,7 +10413,8 @@ static SDL_GPUGraphicsPipeline *SDLCALL H_SDL_CreateGPUGraphicsPipeline(SDL_GPUD
     if (!pl) pl = g_real.SDL_CreateGPUGraphicsPipeline(dev, ci);
     if (pl && ci) {
         Lock l;
-        if (mark) { g_markPipe.insert(pl); logf("water: pipeline %p marked", (void *)pl); }
+        if (mark && look) (look == 1 ? g_groundPipe : g_machPipe).insert(pl);
+        else if (mark) { g_markPipe.insert(pl); logf("water: pipeline %p marked", (void *)pl); }
         if (g_skyFs && ci->fragment_shader == g_skyFs) g_skyPipe.insert(pl);
         if (g_outlineFs && ci->fragment_shader == g_outlineFs) g_outlinePipe.insert(pl);
         if (g_waterFs.count(ci->fragment_shader)) {
@@ -10383,9 +10440,9 @@ static void SDLCALL H_SDL_BindGPUGraphicsPipeline(SDL_GPURenderPass *a, SDL_GPUG
     }
     if (g_dual) { Lock l; if (RecPass *rp = recFor(a)) recOp(*rp, OP_PIPE).p = (void *)b; }
     g_real.SDL_BindGPUGraphicsPipeline(a, b);
-    if (g_air.water && g_stereo && !g_markPipe.empty()) {
+    if (g_stereo && g_air.any()) {
         Lock l;
-        if (g_markPipe.count(b)) g_real.SDL_SetGPUBlendConstants(a, air::kWaterMark);
+        if (const SDL_FColor *m = airMark((void *)b)) g_real.SDL_SetGPUBlendConstants(a, *m);
     }
     // First person hides the character by skipping draws after its bone palette until the next draw block arrives. Draws that
     // push no draw block (water, trees, instanced parts) were skipped too when the game drew them right after the character
