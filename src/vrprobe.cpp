@@ -87,7 +87,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test11"
+#define VR_VERSION "v1.1.8-test12"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -5077,7 +5077,7 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
     {171, 196, 197, 178, 198, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
-    {219, 214, 215, 216, 217, 218, 220, 221, 222, 223, 224, 225, 211, 208, 209, 210, 205, 206, 207, 213, -1},  // all of it on/off; contact shadows, soft shadows, wet shores, ground detail, shine; plants: light through leaves, patches, inner shade, grass height, sway, tree sway; water: murkiness, reflections, reflectivity, ripples; clouds: on, amount, thickness; quality
+    {219, 214, 215, 216, 217, 218, 220, 221, 222, 223, 225, 211, 208, 209, 210, 205, 206, 207, 213, -1},  // all of it on/off; contact shadows, soft shadows, wet shores, ground detail, shine; plants: light through leaves, patches, inner shade, grass height, tree sway (grass sway, 224, only in the ini: the game has its own); water: murkiness, reflections, reflectivity, ripples; clouds: on, amount, thickness; quality
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
