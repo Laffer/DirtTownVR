@@ -1,4 +1,4 @@
-// air_preview: draws the fog and clouds (src/air.h) over a made-up site without the game, and times them.
+// air_preview: draws the clouds and the water reflections (src/air.h) over a made-up site without the game, and times them.
 //   air_preview <camera block .bin (2128 bytes)> <out.ppm> [w h key=value ...]
 #include <SDL3/SDL.h>
 #include <cstdio>
@@ -74,12 +74,11 @@ int main(int argc, char **argv) {
     fclose(f);
     const Uint32 w = argc > 3 ? atoi(argv[3]) : 1200, h = argc > 4 ? atoi(argv[4]) : 1120;
     air::Settings s;
-    s.clouds = s.fog = true;
-    float yaw = 0, pitch = 0, tanv = 0.9f; int shots = 0; bool raw = false;
+    s.clouds = true;
+    float yaw = 0, pitch = 0, tanv = 0.9f; float level = -2.6f; int shots = 0; bool raw = false;
     for (int i = 5; i < argc; i++) {
         const std::string a = argv[i]; const size_t e = a.find('='); const std::string k = a.substr(0, e); const float v = (float)atof(a.c_str() + e + 1);
-        if (k == "clouds") s.clouds = v != 0; else if (k == "fog") s.fog = v != 0; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
-        else if (k == "sight") s.fogSight = v; else if (k == "height") s.fogHeight = v; else if (k == "patch") s.fogPatch = v; else if (k == "rays") s.rays = v;
+        if (k == "clouds") s.clouds = v != 0; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
         else if (k == "q") s.quality = (int)v; else if (k == "yaw") yaw = v; else if (k == "pitch") pitch = v; else if (k == "tan") tanv = v; else if (k == "time") shots = (int)v; else if (k == "raw") raw = v != 0;
         else if (k == "t") cam[70] += v; else if (k == "sunup") { cam[73] = v; }
     }
@@ -88,6 +87,7 @@ int main(int argc, char **argv) {
     const V up{ri.y * fw.z - ri.z * fw.y, ri.z * fw.x - ri.x * fw.z, ri.x * fw.y - ri.y * fw.x};
     const float th = tanv * w / h;
     cam[16] = ri.x * th; cam[17] = ri.y * th; cam[18] = ri.z * th; cam[20] = up.x * tanv; cam[21] = up.y * tanv; cam[22] = up.z * tanv; cam[28] = fw.x; cam[29] = fw.y; cam[30] = fw.z;
+    cam[80] = 0.0f;  // no haze here
     const float cx = cam[64], cy = cam[65], cz = cam[66];
     float sl = std::sqrt(cam[72] * cam[72] + cam[73] * cam[73] + cam[74] * cam[74]);
     const V sun{cam[72] / sl, cam[73] / sl, cam[74] / sl};
@@ -118,7 +118,9 @@ int main(int argc, char **argv) {
         const float nx = (x + 0.5f) / w * 2 - 1, ny = 1 - (y + 0.5f) / h * 2;
         const V r{cam[28] + nx * cam[16] + ny * cam[20], cam[29] + nx * cam[17] + ny * cam[21], cam[30] + nx * cam[18] + ny * cam[22]};
         const float l = std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z); const V d{r.x / l, r.y / l, r.z / l};
-        V n{0, 1, 0}; int what = 0; const float t = trace(V{cx, cy, cz}, d, cx, cz, cy, n, what);
+        V n{0, 1, 0}; int what = 0; float t = trace(V{cx, cy, cz}, d, cx, cz, cy, n, what);
+        const float tw = d.y < -1e-4f ? level / d.y : -1.0f;
+        if (tw > 0 && tw < 400 && (t < 0 || tw < t)) { t = tw; what = 3; }
         float *c = &col[((size_t)y * w + x) * 4], *q = &nd[((size_t)y * w + x) * 4];
         c[3] = 1;
         if (t < 0) {
@@ -132,6 +134,12 @@ int main(int argc, char **argv) {
             const float base[3] = {what == 1 ? 0.62f : 0.75f, what == 1 ? 0.50f : 0.62f, what == 1 ? 0.34f : 0.2f}, nl = 0.6f + 0.4f * std::max(n.x * sun.x + n.y * sun.y + n.z * sun.z, 0.0f);
             for (int i = 0; i < 3; i++) c[i] = base[i] * lit * nl * cam[328 + i];
             q[3] = t / l; q[1] = 1;
+            if (what == 3) {  // as water_fs: muddy water, the plain sky by the angle
+                const float F = 0.02f + 0.98f * std::pow(1.0f + d.y, 5.0f), k = std::pow(-d.y, cam[116]), mu = std::max(d.x * sun.x - d.y * sun.y + d.z * sun.z, 0.0f), gl = cam[117] * std::pow(mu, cam[118]) + 0.18f * std::pow(mu, 8.0f);
+                const float mud[3] = {0.34f, 0.27f, 0.17f};
+                for (int i = 0; i < 3; i++) c[i] = (F * (cam[84 + i] + (cam[88 + i] - cam[84 + i]) * k + gl * cam[92 + i]) + (1 - F) * mud[i]) * cam[328 + i];
+                q[1] = 0.4f;
+            }
         }
     } });
     if (!SDL_Init(SDL_INIT_VIDEO)) return 4;
@@ -143,10 +151,10 @@ int main(int argc, char **argv) {
     while (!r.prepare(g, dev, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT)) { if (r.failed()) { printf("failed: %s (%s)\n", r.error, SDL_GetError()); return 6; } SDL_Delay(1); }
     printf("ready in %.0f ms\n", (SDL_GetTicksNS() - t0) / 1e6);
     const float off[3] = {0, 0, 0};
-    const air::Params p = air::makeParams(cam, off, s, cy - 2.0f, true);
+    const air::Params p = air::makeParams(cam, off, s, true);
     auto frame = [&](int n) {
         SDL_GPUCommandBuffer *c = SDL_AcquireGPUCommandBuffer(dev);
-        if (!raw) for (int i = 0; i < n; i++) r.draw(g, dev, c, 0, p, s.quality, tc, w, h, tn, ts);
+        if (!raw) for (int i = 0; i < n; i++) r.draw(g, dev, c, 0, p, s.quality, s.water, tc, w, h, tn, ts);
         SDL_GPUFence *fe = SDL_SubmitGPUCommandBufferAndAcquireFence(c);
         SDL_WaitForGPUFences(dev, true, &fe, 1);
         SDL_ReleaseGPUFence(dev, fe);

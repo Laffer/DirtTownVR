@@ -182,7 +182,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lang")
 endif()
 
 # v1.1.1: release signing tool (not shipped): dtsign genkey / sign / verify, see tools/dtsign.cpp and src/relsig.h
-# draws the fog and clouds without the game: air_preview <camera block> <out.ppm>
+# draws the clouds and the water without the game: air_preview <camera block> <out.ppm>
 add_executable(air_preview EXCLUDE_FROM_ALL tools/air_preview.cpp)
 target_link_libraries(air_preview PRIVATE SDL3::SDL3)
 set_target_properties(air_preview PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")

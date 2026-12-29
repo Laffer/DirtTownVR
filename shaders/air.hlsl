@@ -1,19 +1,22 @@
-// air.hlsl - volumetric fog and clouds (src/air.h). Compiled to DXIL with dxc into src/air_*_dxil.h (see shaders/build.cmd).
+// air.hlsl - volumetric clouds and water reflections (src/air.h). Compiled to DXIL with dxc into src/air_*_dxil.h (see shaders/build.cmd).
 // SDL GPU register layout: fragment textures/samplers t/s space2, fragment uniform buffers b space3.
 struct AirParams {
     float4 rayC, rayX, rayY;    // the eye's view ray = C + x*X + y*Y (x, y -1..1, y up); its length along the view axis is 1
     float4 cam;                 // the eye in the world, w: time (s)
     float4 off;                 // the eye minus the game's camera (the shadow matrices start at that), w: 1 = shadow map bound
-    float4 fog;                 // density at the ground (1/m), height it thins out over (m), ground height, patchiness 0..1
-    float4 fog2;                // light shafts 0..1, how far it is marched (m), steps, 1 = fog on
     float4 cld;                 // cloud base (m), thickness (m), amount 0..1, 1 = clouds on
     float4 cld2;                // size of the pattern (m), edge softness, wind x, wind z (m/s)
-    float4 cld3;                // steps, light steps, -, -
+    float4 cld3;                // steps, light steps, clouds in reflections: 0 none, 1 the game's flat ones, 2 ours; the game's amount
     float4 lit, shade;          // cloud colours in the sun and in shade
-    float4 sunDir, sunCol, fogCol;
+    float4 sunDir, sunCol;
     float4 map;                 // cloud pattern map: centre x, z (moves with the wind), half size (m), 1 / its texels
     float4 size;                // low resolution w, h, full resolution w, h
     float4 shMain, shFar;       // the game's shadow map: main part, far part
+    float4 invX, invY, invZ;    // from a place relative to the eye to x*z, y*z and z of the picture
+    float4 wat;                 // water: extra mirror 0..1, size of the ripples (slope), steps, angle of a pixel; steps 0 = off
+    float4 skyLow, skyHigh;     // the game's sky; w: how fast it goes from low to high, haze density
+    float4 skySun, haze;        // its sun; w: glow, how narrow. haze: tint near by
+    float4 wsize;               // reflection picture w, h
     column_major float4x4 lightVP, farVP;
 };
 cbuffer A : register(b0, space3) { AirParams A; };
@@ -22,6 +25,7 @@ Texture2D<float4> T0 : register(t0, space2);  SamplerState S0 : register(s0, spa
 Texture2D<float4> T1 : register(t1, space2);  SamplerState S1 : register(s1, space2);
 Texture2D<float4> T2 : register(t2, space2);  SamplerState S2 : register(s2, space2);
 Texture3D<float4> T3 : register(t3, space2);  SamplerState S3 : register(s3, space2);
+Texture2D<float4> T4 : register(t4, space2);  SamplerState S4 : register(s4, space2);
 
 struct VOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 VOut vs_full(uint id : SV_VertexID) {
@@ -78,17 +82,6 @@ float sunAt(float3 p) {
     if (all(u > 0.004) && all(u < 0.996) && s.z < 1.0) return T1.SampleLevel(S1, float2(1.0 - A.shFar.w + u.x * A.shFar.w, 0.5 + 0.5 * u.y), 0).r > s.z - A.shFar.y ? 1.0 : 0.0;
     return 1.0;
 }
-float fogHeight(float y) { return exp(-max((y - A.fog.z) / A.fog.y, -0.5)); }
-float fogAt(float3 p) {
-    float d = fogHeight(p.y);
-    if (A.fog.w > 0.0) {
-        const float3 w = float3(p.x + A.cld2.z * 0.35 * A.cam.w, p.y * 1.7, p.z + A.cld2.w * 0.35 * A.cam.w);
-        const float n = T3.SampleLevel(S3, w / 190.0, 0).r * 0.65 + T3.SampleLevel(S3, w / 47.0 + 0.37, 0).r * 0.35;
-        d *= lerp(1.0, smoothstep(0.28, 0.72, n) * 2.0, A.fog.w);
-    }
-    return d;
-}
-
 struct AirOut { float4 c : SV_Target0; float d : SV_Target1; };  // c: light added, share of the scene that stays; d: distance along the view axis
 AirOut fs_air(VOut v) {
     AirOut o;
@@ -96,9 +89,7 @@ AirOut fs_air(VOut v) {
     const float vd = min(T0.Load(int3(int2(full), 0)).w, 60000.0);
     const bool sky = vd > 50000.0;
     const float3 r = A.rayC.xyz + (v.uv.x * 2.0 - 1.0) * A.rayX.xyz + (1.0 - v.uv.y * 2.0) * A.rayY.xyz;
-    const float len = length(r);
-    const float3 dir = r / len;
-    const float dist = sky ? 30000.0 : vd * len;
+    const float3 dir = normalize(r);
     static const float bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};  // smoothed away by fs_blur
     const uint2 px = uint2(v.pos.xy) & 3;
     const float j = (bayer[px.y * 4 + px.x] + 0.5) / 16.0;
@@ -106,30 +97,6 @@ AirOut fs_air(VOut v) {
     float3 L = 0.0;
     float T = 1.0;
 
-    if (A.fog2.w > 0.5) {
-        const float phase = 0.24 + 0.34 * pow(saturate(mu * 0.5 + 0.5), 8.0);  // brighter towards the sun
-        const float3 sunL = A.sunCol.rgb * phase * A.fog2.x;
-        const float end = min(dist, A.fog2.y);
-        const int n = (int)A.fog2.z;
-        float t0 = 0.0;
-        for (int i = 0; i < n && T > 0.01; i++) {
-            const float b = (i + 1.0) / n, t1 = end * b * b, t = lerp(t0, t1, j), dt = t1 - t0;
-            const float3 p = dir * t;
-            const float a = exp(-A.fog.x * fogAt(p + A.cam.xyz) * dt);
-            const float s = A.fog2.x > 0.0 ? sunAt(p + A.off.xyz) : 1.0;
-            L += T * (1.0 - a) * (A.fogCol.rgb + sunL * s);
-            T *= a;
-            t0 = t1;
-        }
-        if (dist > end) {  // the rest in one piece: even fog that thins out with the height
-            const float y0 = A.cam.y + dir.y * end, dy = dir.y * (dist - end);
-            const float h0 = fogHeight(y0), k = dy / A.fog.y;
-            const float mean = abs(k) < 1e-3 ? h0 : (dy < 0.0 ? lerp(h0, fogHeight(y0 + dy), 0.5) : h0 * (1.0 - exp(-k)) / k);
-            const float a = exp(-A.fog.x * mean * (dist - end));
-            L += T * (1.0 - a) * (A.fogCol.rgb + sunL);
-            T *= a;
-        }
-    }
     const float up = saturate((dir.y - 0.015) / 0.085), shown = up * up * (3.0 - 2.0 * up);  // fades out at the horizon like the game's
     if (sky && A.cld.w > 0.5 && shown > 0.0 && T > 0.01 && A.cam.y < A.cld.x) {
         const float t0 = (A.cld.x - A.cam.y) / dir.y, span = A.cld.y / dir.y;
@@ -193,4 +160,143 @@ float4 fs_up(VOut v) : SV_Target0 {
         w += k;
     }
     return s / w;
+}
+
+// ---- water. The game's shaders mix in a plain sky colour by the angle, as if the water were flat. This takes that out again and puts in
+// what a rippled surface would mirror: the picture itself where the ray meets it, else the sky with its clouds.
+bool isWater(float4 nd) { const float l = length(nd.xyz); return l > 0.36 && l < 0.44 && nd.w < 50000.0; }  // only its shaders write a normal this short
+float3 skyAt(float3 d) {  // sky_fs without sun disc and clouds
+    const float mu = saturate(dot(d, A.sunDir.xyz));
+    const float k = pow(max(saturate(d.y), 1e-6), max(A.skyLow.w, 0.001));
+    return lerp(A.skyLow.rgb, A.skyHigh.rgb, k) + A.skySun.rgb * (0.18 * pow(max(mu, 1e-6), 8.0) + A.skySun.w * pow(max(mu, 1e-6), max(A.haze.w, 0.1)));
+}
+float3 skyClouds(float3 d, float3 c) {
+    const float up = saturate((d.y - 0.015) / 0.085), shown = up * up * (3.0 - 2.0 * up);
+    if (A.cld3.z < 0.5 || shown <= 0.0 || A.cam.y >= A.cld.x) return c;
+    const float t0 = (A.cld.x - A.cam.y) / d.y;
+    if (A.cld3.z < 1.5) {
+        const float2 q = A.cam.xz + d.xz * t0 + A.cld2.zw * A.cam.w;
+        const float n = T2.SampleLevel(S2, (q - A.map.xy) / (2.0 * A.map.z) + 0.5, 0).r;
+        const float a = smoothstep(0.0, 1.0, (n - 1.0 + A.cld3.w + A.cld2.y * 0.5) / max(A.cld2.y, 1e-3));
+        return lerp(c, lerp(A.shade.rgb, A.lit.rgb, smoothstep(0.0, 1.0, (0.85 - a) * 1.3333)), a * shown);
+    }
+    const int n = 10;
+    const float dt = A.cld.y / d.y / n;
+    float T = 1.0;
+    float3 L = 0.0;
+    for (int i = 0; i < n && T > 0.03; i++) {
+        const float3 p = A.cam.xyz + d * (t0 + (i + 0.5) * dt);
+        const float a = 1.0 - exp(-cloudAt(p, false) * 0.055 * min(dt, 60.0));
+        L += T * a * lerp(A.shade.rgb, A.lit.rgb, 0.35 + 0.6 * saturate((p.y - A.cld.x) / A.cld.y));
+        T *= 1.0 - a;
+    }
+    return lerp(c, L + c * T, shown);
+}
+float3 noised(float2 p) {  // smooth noise and its slope
+    const float2 i = floor(p), f = frac(p);
+    const float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0), du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    const float a = cellHash(i), b = cellHash(i + float2(1, 0)), c = cellHash(i + float2(0, 1)), d = cellHash(i + float2(1, 1)), k = a - b - c + d;
+    return float3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * (float2(b - a, c - a) + k * u.yx));
+}
+// normal of the surface at xz (world); foot: size of a pixel on the water, smaller ripples are left out
+float3 ripple(float2 xz, float foot) {
+    const float t = A.cam.w;
+    const float2 wd = normalize(A.cld2.zw + float2(1e-3, 0.0)), wq = float2(-wd.y, wd.x);
+    float2 s = 0.0;
+    float len = 1.9, amp = 0.5;
+    for (int i = 0; i < 4; i++) {
+        const float k = saturate(1.5 - 3.0 * foot / len);
+        if (k > 0.0) {
+            const float v = 0.55 * sqrt(len);
+            s += amp * k * (noised((xz - (wd + 0.5 * wq) * v * t) / len + 7.3 * i).yz + noised((xz - (0.6 * wd - 0.8 * wq) * v * t) / len + 31.7 + 5.1 * i).yz);
+        }
+        len *= 0.43; amp *= 0.72;
+    }
+    return normalize(float3(-s.x * A.wat.y, 1.0, -s.y * A.wat.y));
+}
+float3 toPic(float3 p) { return float3(dot(A.invX.xyz, p), dot(A.invY.xyz, p), dot(A.invZ.xyz, p)); }
+float2 picUv(float3 q) { return float2(0.5 + 0.5 * q.x / q.z, 0.5 - 0.5 * q.y / q.z); }
+float edge(float2 uv) { const float2 e = saturate(min(uv, 1.0 - uv) / 0.07); return e.x * e.y; }
+float depthAt(float2 uv) { return T0.Load(int3(int2(min(uv * A.size.zw, A.size.zw - 1.0)), 0)).w; }
+
+// the mirrored light at one place of the small picture; a: 1 = water here. T0 normal / distance, T1 shadow map, T2 cloud pattern, T3 noise, T4 scene
+float4 fs_water(VOut v) : SV_Target0 {
+    const float4 nd = T0.Load(int3(int2(floor(v.uv * A.size.zw)), 0));
+    if (!isWater(nd)) return 0.0;
+    const float3 r = A.rayC.xyz + (v.uv.x * 2.0 - 1.0) * A.rayX.xyz + (1.0 - v.uv.y * 2.0) * A.rayY.xyz;
+    const float3 P = r * nd.w, dir = normalize(r);
+    if (dir.y > -0.002) return 0.0;  // seen from below
+    const float dist = length(P);
+    float3 R = reflect(dir, ripple(P.xz + A.cam.xz, dist * A.wat.w / -dir.y));
+    R.y = max(R.y, 0.015);
+    R = normalize(R);
+    float3 c = skyClouds(R, skyAt(R));
+    const float3 far = toPic(R);
+    if (far.z > 0.02) {  // the picture in that direction, when it is the sky or far away
+        const float2 uv = picUv(far);
+        if (all(uv > 0.0) && all(uv < 1.0) && depthAt(uv) > max(300.0, 4.0 * nd.w)) c = lerp(c, min(T4.SampleLevel(S4, uv, 0).rgb, 4.0), edge(uv));
+    }
+    const float3 a = toPic(P + float3(0.0, 0.01 + 0.002 * dist, 0.0)), g = toPic(R);
+    float L = 1500.0;
+    if (a.z + g.z * L < 0.1) L = (0.1 - a.z) / min(g.z, -1e-5);
+    const float3 b = a + g * max(L, 0.0);
+    if (a.z > 0.1 && b.z > 0.05) {
+        const float2 ua = picUv(a), ub = picUv(b), d = ub - ua;
+        float m = 1.0;  // up to the edge of the picture
+        if (d.x > 1e-6) m = min(m, (1.0 - ua.x) / d.x); else if (d.x < -1e-6) m = min(m, -ua.x / d.x);
+        if (d.y > 1e-6) m = min(m, (1.0 - ua.y) / d.y); else if (d.y < -1e-6) m = min(m, -ua.y / d.y);
+        m = saturate(m);
+        const float ka = 1.0 / a.z, kb = 1.0 / b.z;
+        const int n = (int)A.wat.z;
+        static const float bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+        const uint2 px = uint2(v.pos.xy) & 3;
+        const float j = (bayer[px.y * 4 + px.x] + 0.5) / 16.0;
+        float s0 = 0.0, z0 = a.z;
+        for (int i = 0; i < n; i++) {
+            const float s = m * (i + j) / n, z = 1.0 / lerp(ka, kb, s), df = z - depthAt(ua + d * s);
+            if (df > 0.0 && df < 0.25 + 0.03 * z + 1.5 * abs(z - z0)) {
+                float lo = s0, hi = s;
+                for (int k = 0; k < 6; k++) {
+                    const float h = 0.5 * (lo + hi);
+                    if (1.0 / lerp(ka, kb, h) > depthAt(ua + d * h)) hi = h; else lo = h;
+                }
+                const float zh = 1.0 / lerp(ka, kb, hi);
+                const float2 uv = ua + d * hi;
+                if (abs(zh - depthAt(uv)) < 0.25 + 0.03 * zh) {
+                    c = lerp(c, min(T4.SampleLevel(S4, uv, 0).rgb, 4.0), edge(uv) * saturate((g.z + 0.5) * 3.0));
+                    break;
+                }
+            }
+            s0 = s; z0 = z;
+        }
+    }
+    const float mu = saturate(dot(R, A.sunDir.xyz));
+    if (mu > 0.98) c += A.sunCol.rgb * 3.0 * pow(mu, 1500.0) * sunAt(P + A.off.xyz);  // the sun on the ripples
+    return float4(c, 1.0);
+}
+// onto the full picture (light + scene * a). T0: the small picture, T1: normal / distance
+float4 fs_wmix(VOut v) : SV_Target0 {
+    const float4 nd = T1.Load(int3(int2(v.pos.xy), 0));
+    if (!isWater(nd)) discard;
+    const float3 r = A.rayC.xyz + (v.uv.x * 2.0 - 1.0) * A.rayX.xyz + (1.0 - v.uv.y * 2.0) * A.rayY.xyz;
+    const float3 P = r * nd.w, dir = normalize(r);
+    if (dir.y > -0.002) discard;
+    const float2 f = v.uv * A.wsize.xy - 0.5, t = frac(f);
+    const int2 b = int2(floor(f)), hi = int2(A.wsize.xy) - 1;
+    float4 s = 0.0;
+    for (int i = 0; i < 4; i++) {
+        const int2 o = int2(i & 1, i >> 1);
+        const float2 g = lerp(1.0 - t, t, float2(o));
+        s += T0.Load(int3(clamp(b + o, 0, hi), 0)) * (g.x * g.y + 1e-4);
+    }
+    const float3 flat = float3(dir.x, -dir.y, dir.z), was = skyAt(flat);
+    const float3 now = s.a > 1e-4 ? s.rgb / s.a : was;
+    const float dist = length(P);
+    const float3 n = ripple(P.xz + A.cam.xz, dist * A.wat.w / -dir.y);
+    const float f0 = min(0.02 + 0.98 * pow(1.0 - saturate(-dir.y), 5.0), 0.995);
+    float f1 = 0.02 + 0.98 * pow(1.0 - saturate(dot(-dir, n)), 5.0);
+    f1 = min(f1 + (1.0 - f1) * A.wat.x, 0.995);
+    const float a = (1.0 - f1) / (1.0 - f0), clear = exp(-1.442695 * 0.693147 * dist * A.skyHigh.w);
+    const float3 hz = skyAt(float3(dir.x, 0.0, dir.z)) * lerp(1.0, A.haze.rgb, saturate(5.0 * clear));
+    return float4(clear * (f1 * now - a * f0 * was) + (1.0 - clear) * (1.0 - a) * hz, a);
 }

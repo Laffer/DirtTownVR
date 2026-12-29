@@ -21,12 +21,12 @@ TEST(air_params_follow_the_game) {
     const auto c = camBlock();
     const float off[3] = {0.03f, 0.0f, 0.0f};
     air::Settings s;
-    CHECK(!s.any());  // off unless asked for
-    s.clouds = s.fog = true;
-    const air::Params p = air::makeParams(c.data(), off, s, 9.0f, true);
+    CHECK(!s.clouds);  // off unless asked for
+    s.clouds = true;
+    const air::Params p = air::makeParams(c.data(), off, s, true);
     CHECK(p.cam[0] == 25.0f && p.cam[3] == 3600.0f && p.off[0] == 0.03f && p.off[3] == 1.0f);
     CHECK(p.cld[0] == 320.0f && std::fabs(p.cld[2] - 0.36f) < 1e-6f && p.cld[3] == 1.0f && p.cld2[2] == 6.0f);
-    CHECK(p.fog[2] == 9.0f && std::fabs(p.fog[0] * s.fogSight - 3.0f) < 1e-5f && p.farVP[0] == 0.0014f && p.shFar[3] == 0.333f);
+    CHECK(p.farVP[0] == 0.0014f && p.shFar[3] == 0.333f);
     CHECK(std::fabs(p.sunDir[0] * p.sunDir[0] + p.sunDir[1] * p.sunDir[1] + p.sunDir[2] * p.sunDir[2] - 1.0f) < 1e-5f);
 }
 
@@ -36,26 +36,45 @@ TEST(air_cloud_amount_stays_in_range_and_can_clear_the_sky) {
     air::Settings s;
     s.clouds = true;
     s.cloudAmount = -50.0f;
-    CHECK(air::makeParams(c.data(), off, s, 0.0f, false).cld[3] == 0.0f);
+    CHECK(air::makeParams(c.data(), off, s, false).cld[3] == 0.0f);
     c[123] = 0.9f;
     s.cloudAmount = 50.0f;
-    CHECK(air::makeParams(c.data(), off, s, 0.0f, false).cld[2] == 1.0f);
+    CHECK(air::makeParams(c.data(), off, s, false).cld[2] == 1.0f);
 }
 
 TEST(air_no_sun_from_below_the_ground) {
     auto c = camBlock();
     c[73] = -0.4f;
     const float off[3] = {0, 0, 0};
-    const air::Params p = air::makeParams(c.data(), off, air::Settings(), 0.0f, true);
+    const air::Params p = air::makeParams(c.data(), off, air::Settings(), true);
     CHECK(p.sunCol[0] == 0.0f && p.sunCol[1] == 0.0f);
 }
 
-TEST(air_fog_ground_moves_slowly_and_follows_a_new_site) {
-    air::Base b;
-    CHECK(b.step(12.0f, 0.0f) == 10.0f);
-    const float y = b.step(17.0f, 0.011f);  // climbing a bank
-    CHECK(y > 10.0f && y < 10.01f);
-    CHECK(b.step(300.0f, 0.011f) == 298.0f);  // another site
+TEST(water_ray_back_to_the_picture) {
+    auto c = camBlock();
+    c[16] = 1.1f; c[17] = 0.1f; c[18] = -0.3f; c[20] = 0.05f; c[21] = 0.9f; c[22] = 0.2f; c[28] = 0.2f; c[29] = -0.35f; c[30] = 0.95f;  // an off-centre eye, head tilted
+    const float off[3] = {0, 0, 0};
+    air::Settings s;
+    s.water = true;
+    const air::Params p = air::makeParams(c.data(), off, s, true);
+    const float z = 7.0f, x = 0.3f, y = -0.6f;  // place in the picture and distance
+    float q[3], r[3] = {0, 0, 0};
+    for (int i = 0; i < 3; i++) q[i] = z * (p.rayC[i] + x * p.rayX[i] + y * p.rayY[i]);
+    for (int i = 0; i < 3; i++) { r[0] += p.invX[i] * q[i]; r[1] += p.invY[i] * q[i]; r[2] += p.invZ[i] * q[i]; }
+    CHECK(std::fabs(r[0] / r[2] - x) < 1e-4f && std::fabs(r[1] / r[2] - y) < 1e-4f && std::fabs(r[2] - z) < 1e-3f);
+    s.water = false;
+    CHECK(air::makeParams(c.data(), off, s, true).wat[2] == 0.0f);
+}
+
+TEST(water_mirrors_the_clouds_that_are_shown) {
+    auto c = camBlock();
+    const float off[3] = {0, 0, 0};
+    air::Settings s;
+    CHECK(air::makeParams(c.data(), off, s, true).cld3[2] == 1.0f);  // the game's
+    s.clouds = true;
+    CHECK(air::makeParams(c.data(), off, s, true).cld3[2] == 2.0f);  // ours
+    s.cloudAmount = -50.0f;
+    CHECK(air::makeParams(c.data(), off, s, true).cld3[2] == 0.0f);  // cleared sky
 }
 
 TEST(air_noise_repeats_without_a_seam) {
