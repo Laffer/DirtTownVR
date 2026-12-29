@@ -36,6 +36,7 @@
 #include "aim_math.h"
 #include "outline_math.h"
 #include "rear_cam.h"
+#include "transfer_sizes.h"
 #include "rear_cam_defaults.h"
 #include "aim_depth_dxil.h"
 #include "core/SDL_core_unsupported.h"
@@ -84,7 +85,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test1"
+#define VR_VERSION "v1.1.8-test2"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -3144,6 +3145,7 @@ static bool patchDrawBlock(float *f) {
 struct TbSpan { Uint32 lo = 0xffffffffu, hi = 0; std::vector<unsigned char> snap; Uint32 snapLo = 0; bool snapOk = false; };
 static std::unordered_map<SDL_GPUTransferBuffer *, void *> g_tbPtr;     // mapped transfer buffers
 static std::unordered_map<SDL_GPUTransferBuffer *, TbSpan> g_tbPart;    // transfer buffers that feed the part rows
+static transfer::Sizes g_tbSize;                                        // every transfer buffer of the game
 // The game draws parts from more than one row buffer in a frame (two in the full game), so each is tracked on its own.
 struct PartBuf {
     SDL_GPUBuffer *b = nullptr; std::vector<float> rows; unsigned long long frame = 0, fed = ~0ull;
@@ -9944,7 +9946,12 @@ static SDL_GPUTexture *SDLCALL H_SDL_CreateGPUTexture(SDL_GPUDevice *a, const SD
 }
 
 static void SDLCALL H_SDL_ReleaseGPUBuffer(SDL_GPUDevice *a, SDL_GPUBuffer *b) {
-    { Lock l; rcWaterDrop(b); }
+    {
+        Lock l;
+        rcWaterDrop(b);
+        if (PartBuf *pb = b ? partBufFind(b) : nullptr) { pb->b = nullptr; pb->used = 0; }  // its address may come back as another buffer
+        if (g_lastVsb == b) g_lastVsb = nullptr;
+    }
     g_real.SDL_ReleaseGPUBuffer(a, b);
 }
 static void SDLCALL H_SDL_ReleaseGPUGraphicsPipeline(SDL_GPUDevice *a, SDL_GPUGraphicsPipeline *b) {
@@ -10427,6 +10434,7 @@ static void toolOnMap(SDL_GPUTransferBuffer *tb, const void *p) {
     static unsigned rows = 0;
     const double now = qpcSeconds();
     for (const ToolDl &d : it->second) {
+        if (!g_tbSize.holds(tb, d.dstOff, (std::uint64_t)d.dstOff + d.size)) continue;
         if (d.size >= 49152) {  // tool force readback (v0.9.66 test): int3 + pad per entry in the first 49152 bytes, all zero while the tool is free
             const int k = toolBufIdx(d.buf);
             auto w = g_bufWriters.find(k);
@@ -10509,6 +10517,17 @@ static void toolSummary() {
     g_dlCount.clear();
 }
 
+// v1.1.8: what is remembered about a transfer buffer goes with it. SDL gives the address of a freed one to the next, which can be
+// smaller: the range remembered for the old one was then read past the new one's end (crash while the game drew pictures of mods).
+static SDL_GPUTransferBuffer *SDLCALL H_SDL_CreateGPUTransferBuffer(SDL_GPUDevice *dev, const SDL_GPUTransferBufferCreateInfo *ci) {
+    SDL_GPUTransferBuffer *tb = g_real.SDL_CreateGPUTransferBuffer(dev, ci);
+    if (tb && ci) { Lock l; g_tbPtr.erase(tb); g_tbPart.erase(tb); g_dlPend.erase(tb); g_tbSize.created(tb, ci->size); }
+    return tb;
+}
+static void SDLCALL H_SDL_ReleaseGPUTransferBuffer(SDL_GPUDevice *dev, SDL_GPUTransferBuffer *tb) {
+    if (tb) { Lock l; g_tbPtr.erase(tb); g_tbPart.erase(tb); g_dlPend.erase(tb); g_tbSize.released(tb); }
+    g_real.SDL_ReleaseGPUTransferBuffer(dev, tb);
+}
 static void *SDLCALL H_SDL_MapGPUTransferBuffer(SDL_GPUDevice *dev, SDL_GPUTransferBuffer *tb, bool cycle) {
     void *p = g_real.SDL_MapGPUTransferBuffer(dev, tb, cycle);
     if (p) { Lock l; g_tbPtr[tb] = p; toolOnMap(tb, p); }
@@ -10552,7 +10571,7 @@ static void SDLCALL H_SDL_UnmapGPUTransferBuffer(SDL_GPUDevice *dev, SDL_GPUTran
         auto it = g_tbPtr.find(tb);
         if (it != g_tbPtr.end()) {
             auto pt = g_tbPart.find(tb);
-            if (pt != g_tbPart.end() && pt->second.hi > pt->second.lo && pt->second.hi - pt->second.lo <= (32u << 20)) {
+            if (pt != g_tbPart.end() && pt->second.hi > pt->second.lo && pt->second.hi - pt->second.lo <= (32u << 20) && g_tbSize.holds(tb, pt->second.lo, pt->second.hi)) {
                 TbSpan &sp = pt->second;
                 const double t0 = qpcNow();
                 sp.snap.resize(sp.hi - sp.lo);
@@ -11418,6 +11437,8 @@ extern "C" __declspec(dllexport) Sint32 SDLCALL SDL_DYNAPI_entry(Uint32 apiver, 
     memcpy(&g_real, table, tablesize < sizeof(JumpTable) ? tablesize : sizeof(JumpTable));
     int hooked = 0;
     HOOK(SDL_CreateWindow);
+    HOOK(SDL_CreateGPUTransferBuffer);
+    HOOK(SDL_ReleaseGPUTransferBuffer);
     HOOK(SDL_MapGPUTransferBuffer);
     HOOK(SDL_UnmapGPUTransferBuffer);
     HOOK(SDL_UploadToGPUBuffer);
