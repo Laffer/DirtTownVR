@@ -13,7 +13,7 @@ struct AirParams {
     float4 size;                // low resolution w, h, full resolution w, h
     float4 shMain, shFar;       // the game's shadow map: main part, far part
     float4 invX, invY, invZ;    // from a place relative to the eye to x*z, y*z and z of the picture
-    float4 wat;                 // water: extra mirror 0..1, size of the ripples (slope), steps, angle of a pixel; steps 0 = off
+    float4 wat;                 // water: extra mirror 0..1, size of the waves (slope), steps, angle of a pixel; steps 0 = off
     float4 skyLow, skyHigh;     // the game's sky; w: how fast it goes from low to high, haze density
     float4 skySun, haze;        // its sun; w: glow, how narrow. haze: tint near by
     float4 wsize;               // reflection picture w, h
@@ -198,25 +198,43 @@ float3 noised(float2 p) {  // smooth noise and its slope
     const float a = cellHash(i), b = cellHash(i + float2(1, 0)), c = cellHash(i + float2(0, 1)), d = cellHash(i + float2(1, 1)), k = a - b - c + d;
     return float3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * (float2(b - a, c - a) + k * u.yx));
 }
-// normal of the surface at xz (world); foot: size of a pixel on the water, smaller ripples are left out
-float3 ripple(float2 xz, float foot) {
+// Height (m, around 0) and slope of the surface at xz (world): five sizes of waves, the larger ones as two crossing trains, whose crests are longer than
+// they are deep. foot: size of a pixel on the water, smaller waves are left out. gust: how rough the wind makes the short ones here.
+float3 waves(float2 xz, float foot, int sizes, float gust) {
+    static const float2 turn[5] = {float2(0.95, 0.31), float2(0.80, 0.60), float2(0.99, 0.14), float2(0.70, 0.71), float2(0.88, 0.47)};
+    static const float slope[5] = {0.34, 0.46, 0.50, 0.55, 0.45};
     const float t = A.cam.w;
     const float2 wd = normalize(A.cld2.zw + float2(1e-3, 0.0)), wq = float2(-wd.y, wd.x);
-    float2 s = 0.0;
-    float len = 1.9, amp = 0.5;
-    for (int i = 0; i < 4; i++) {
-        const float k = saturate(1.5 - 3.0 * foot / len);
+    float3 o = 0.0;
+    float len = 6.5;
+    for (int i = 0; i < sizes; i++) {
+        const float k = saturate(1.5 - 3.0 * foot / len) * slope[i] * (i < 2 ? 1.0 : gust);
         if (k > 0.0) {
-            const float v = 0.55 * sqrt(len);
-            s += amp * k * (noised((xz - (wd + 0.5 * wq) * v * t) / len + 7.3 * i).yz + noised((xz - (0.6 * wd - 0.8 * wq) * v * t) / len + 31.7 + 5.1 * i).yz);
+            const float v = 0.55 * sqrt(len) * t;
+            for (int m = 0; m < (i < 3 ? 2 : 1); m++) {
+                const float2 d = wd * turn[i].x + wq * (m ? -turn[i].y : turn[i].y), q = float2(-d.y, d.x);
+                const float3 n = noised(float2((dot(xz, d) - v) / len, dot(xz, q) / (2.2 * len)) + 7.3 * i + 31.7 * m);
+                o += k * float3((n.x - 0.5) * len, d * n.y + q * (n.z / 2.2));
+            }
         }
-        len *= 0.43; amp *= 0.72;
+        len *= 0.42;
     }
-    return normalize(float3(-s.x * A.wat.y, 1.0, -s.y * A.wat.y));
+    return o * A.wat.y;
+}
+// The surface seen at xz along dir, x: height, yzw: normal. The place slides along the ray by the height of the waves there, so they
+// stand up and lie at their own distance for each eye.
+float4 surface(float2 xz, float3 dir, float dist) {
+    const float foot = dist * A.wat.w / -dir.y;
+    const float2 wind = A.cld2.zw * (0.12 * A.cam.w);
+    const float gust = lerp(0.35, 1.45, smoothstep(0.25, 0.75, noised((xz - wind) / 19.0).x));  // calm and rough patches
+    const float2 slide = dir.xz / max(-dir.y, 0.22);
+    const float2 q = xz - slide * waves(xz, foot, 2, gust).x;
+    const float3 w = waves(q, foot, 5, gust);
+    return float4(w.x, normalize(float3(-w.y, 1.0, -w.z)));
 }
 float3 toPic(float3 p) { return float3(dot(A.invX.xyz, p), dot(A.invY.xyz, p), dot(A.invZ.xyz, p)); }
 float2 picUv(float3 q) { return float2(0.5 + 0.5 * q.x / q.z, 0.5 - 0.5 * q.y / q.z); }
-float edge(float2 uv) { const float2 e = saturate(min(uv, 1.0 - uv) / 0.07); return e.x * e.y; }
+float edge(float2 uv) { const float2 e = saturate(min(uv, 1.0 - uv) / 0.14); return e.x * e.y; }
 float depthAt(float2 uv) { return T0.Load(int3(int2(min(uv * A.size.zw, A.size.zw - 1.0)), 0)).w; }
 
 // the mirrored light at one place of the small picture; a: 1 = water here. T0 normal / distance, T1 shadow map, T2 cloud pattern, T3 noise, T4 scene
@@ -227,7 +245,7 @@ float4 fs_water(VOut v) : SV_Target0 {
     const float3 P = r * nd.w, dir = normalize(r);
     if (dir.y > -0.002) return 0.0;  // seen from below
     const float dist = length(P);
-    float3 R = reflect(dir, ripple(P.xz + A.cam.xz, dist * A.wat.w / -dir.y));
+    float3 R = reflect(dir, surface(P.xz + A.cam.xz, dir, dist).yzw);
     R.y = max(R.y, 0.015);
     R = normalize(R);
     float3 c = skyClouds(R, skyAt(R));
@@ -271,7 +289,7 @@ float4 fs_water(VOut v) : SV_Target0 {
         }
     }
     const float mu = saturate(dot(R, A.sunDir.xyz));
-    if (mu > 0.98) c += A.sunCol.rgb * 3.0 * pow(mu, 1500.0) * sunAt(P + A.off.xyz);  // the sun on the ripples
+    if (mu > 0.95) c += A.sunCol.rgb * (3.0 * pow(mu, 1500.0) + 0.45 * pow(mu, 220.0)) * sunAt(P + A.off.xyz);  // the sun on the ripples
     return float4(c, 1.0);
 }
 // onto the full picture (light + scene * a). T0: the small picture, T1: normal / distance
@@ -292,11 +310,15 @@ float4 fs_wmix(VOut v) : SV_Target0 {
     const float3 flat = float3(dir.x, -dir.y, dir.z), was = skyAt(flat);
     const float3 now = s.a > 1e-4 ? s.rgb / s.a : was;
     const float dist = length(P);
-    const float3 n = ripple(P.xz + A.cam.xz, dist * A.wat.w / -dir.y);
+    const float4 w = surface(P.xz + A.cam.xz, dir, dist);
+    const float3 n = w.yzw;
     const float f0 = min(0.02 + 0.98 * pow(1.0 - saturate(-dir.y), 5.0), 0.995);
     float f1 = 0.02 + 0.98 * pow(1.0 - saturate(dot(-dir, n)), 5.0);
-    f1 = min(f1 + (1.0 - f1) * A.wat.x, 0.995);
-    const float a = (1.0 - f1) / (1.0 - f0), clear = exp(-1.442695 * 0.693147 * dist * A.skyHigh.w);
+    const float graze = 1.0 - saturate(dot(-dir, n));
+    f1 = min(f1 + (1.0 - f1) * A.wat.x * lerp(0.6, 1.5, graze * graze), 0.995);  // less mirror looking down, more along the water
+    // the water itself: lighter where a wave leans to the sun and at its top, darker in the troughs
+    const float body = clamp(1.0 + 1.6 * dot(n.xz, A.sunDir.xz) + 1.2 * w.x, 0.6, 1.5);
+    const float a = body * (1.0 - f1) / (1.0 - f0), clear = exp(-1.442695 * 0.693147 * dist * A.skyHigh.w);
     const float3 hz = skyAt(float3(dir.x, 0.0, dir.z)) * lerp(1.0, A.haze.rgb, saturate(5.0 * clear));
     return float4(clear * (f1 * now - a * f0 * was) + (1.0 - clear) * (1.0 - a) * hz, a);
 }

@@ -91,3 +91,16 @@ TEST(water_mark_keeps_the_distance_and_leaves_blended_targets_alone) {
     CHECK(!air::markWater(t));  // blends already
     CHECK(std::fabs(0.4f * air::kWaterMark.r - 0.36f) < 1e-6f);  // fs isWater
 }
+
+TEST(water_murk_hides_the_bed_and_zero_is_the_games) {
+    std::vector<float> c(532, 0.0f);
+    c[air::kWaterSight] = 2.5f; c[air::kWaterLeast] = 0.35f;
+    auto opacity = [&](float m, float depth) {
+        std::vector<float> b = c;
+        air::murkWater(b.data(), m);
+        return b[air::kWaterLeast] + (1.0f - b[air::kWaterLeast]) * (1.0f - std::exp(-depth / b[air::kWaterSight]));
+    };
+    CHECK(std::fabs(opacity(0.0f, 0.3f) - 0.4235f) < 1e-3f);
+    CHECK(opacity(0.5f, 0.3f) > 0.68f && opacity(0.5f, 1.0f) > 0.84f);
+    CHECK(opacity(1.0f, 0.3f) > opacity(0.5f, 0.3f) && opacity(1.0f, 5.0f) <= 1.0f);
+}

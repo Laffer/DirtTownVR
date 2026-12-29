@@ -34,6 +34,7 @@ struct Settings {
     float cloudThick = 150.0f;  // m
     float mirror = 0.4f;        // water: more mirror than the angle gives, 0 .. 1
     float ripples = 0.4f;       // 0 .. 1
+    float murk = 0.5f;          // water: 0 as clear as the game's, 1 hardly any of the bed shows
     int quality = 1;            // 0 low, 1 medium, 2 high
     bool any() const { return clouds || water; }
 };
@@ -64,6 +65,17 @@ inline bool markWater(SDL_GPUColorTargetDescription &t) {
     b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
     b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
     return true;
+}
+
+// The game's water shaders: opacity = least + (1 - least) * (1 - exp(-depth / sight)), sight (m) and least in the camera block. The game
+// has 2.5 m and 0.35, so shallow water is mostly its bed.
+static const int kWaterSight = 192, kWaterLeast = 193;
+inline void murkWater(float *cam, float murk) {
+    const float m = std::min(std::max(murk, 0.0f), 1.0f);
+    if (m <= 0.0f || !(cam[kWaterSight] > 0.0f)) return;
+    cam[kWaterSight] *= std::pow(0.15f, m);
+    const float least = std::min(std::max(cam[kWaterLeast], 0.0f), 1.0f);
+    cam[kWaterLeast] = least + (1.0f - least) * 0.8f * m;
 }
 
 inline void waterSize(int quality, Uint32 w, Uint32 h, Uint32 &lw, Uint32 &lh) {
@@ -122,7 +134,7 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
     if (s.water && std::fabs(det) > 1e-6f) {
         for (int i = 0; i < 3; i++) { p.invX[i] = yc[i] / det; p.invY[i] = cx[i] / det; p.invZ[i] = xy[i] / det; }
         p.wat[0] = 0.4f * s.mirror;
-        p.wat[1] = 0.08f * s.ripples;
+        p.wat[1] = 0.30f * s.ripples;
         p.wat[2] = s.quality <= 0 ? 20.0f : s.quality == 1 ? 32.0f : 48.0f;
     }
     memcpy(p.lightVP, cam + 32, sizeof p.lightVP);

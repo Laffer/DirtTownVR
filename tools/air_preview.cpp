@@ -122,7 +122,7 @@ int main(int argc, char **argv) {
         const std::string a = argv[i]; const size_t e = a.find('='); const std::string k = a.substr(0, e); const float v = (float)atof(a.c_str() + e + 1);
         if (k == "clouds") s.clouds = v != 0; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
         else if (k == "q") s.quality = (int)v; else if (k == "yaw") yaw = v; else if (k == "pitch") pitch = v; else if (k == "tan") tanv = v; else if (k == "time") shots = (int)v; else if (k == "raw") raw = v != 0;
-        else if (k == "t") cam[70] += v; else if (k == "sunup") { cam[73] = v; }
+        else if (k == "t") cam[70] += v; else if (k == "x") cam[64] += v; else if (k == "sunup") { cam[73] = v; }
     }
     const float ya = yaw * 0.0174533f, pi = pitch * 0.0174533f;
     const V fw{std::cos(pi) * std::sin(ya), std::sin(pi), std::cos(pi) * std::cos(ya)}, ri{-std::cos(ya), 0, std::sin(ya)};

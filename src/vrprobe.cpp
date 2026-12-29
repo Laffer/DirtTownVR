@@ -86,7 +86,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test6"
+#define VR_VERSION "v1.1.8-test7"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -1147,6 +1147,7 @@ static void saveRest() {
     iniPutI("water_reflections", g_air.water ? 1 : 0);
     iniPutF("water_reflectivity", g_air.mirror);
     iniPutF("water_ripples", g_air.ripples);
+    iniPutF("water_murkiness", g_air.murk);
     iniPutI("air_quality", g_air.quality);
     iniPutI("fov_mode", g_fovMode);
     iniPutI("fov_inner_pct", g_fovInner);
@@ -1475,6 +1476,7 @@ static void loadSettings() {
         g_air.water = iniF("water_reflections", 1.0f) > 0.5f;
         g_air.mirror = clampf(iniF("water_reflectivity", d.mirror), 0.0f, 1.0f);
         g_air.ripples = clampf(iniF("water_ripples", d.ripples), 0.0f, 1.0f);
+        g_air.murk = clampf(iniF("water_murkiness", d.murk), 0.0f, 1.0f);
         g_air.quality = (int)clampf(iniF("air_quality", (float)d.quality), 0.0f, 2.0f);
     }
     if (!g_rcRes || g_frame == 0) g_rcRes = ((int)clampf(iniF("rear_cam_resolution", 512.0f), 128.0f, 1024.0f) + 15) / 16 * 16;
@@ -2417,6 +2419,7 @@ static void waterBlock(const float *src, size_t nfl, int eye, float *out) {
     const float *e = g_eyeOffW[eye & 1];
     out[64] += e[0]; out[65] += e[1]; out[66] += e[2];
     for (int r = 0; r < 4; r++) out[12 + r] += out[r] * e[0] + out[4 + r] * e[1] + out[8 + r] * e[2];
+    if (nfl == 532) air::murkWater(out, g_air.murk);
     static int logged = 0;
     if (logged < 3 && (e[0] != 0.0f || e[1] != 0.0f || e[2] != 0.0f) && (g_frame % 300) == 0) {
         logged++;
@@ -5009,7 +5012,7 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
     {171, 196, 197, 178, 198, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
-    {205, 206, 207, 208, 209, 210, 213, -1},  // clouds: on, amount, thickness; water: reflections, reflectivity, ripples; quality
+    {205, 206, 207, 211, 208, 209, 210, 213, -1},  // clouds: on, amount, thickness; water: murkiness, reflections, reflectivity, ripples; quality
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
@@ -5285,7 +5288,8 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 207: snprintf(name, ns, "%s", tr("item.air_thick", "Cloud thickness")); snprintf(val, vs, "%.0f m", g_air.cloudThick); break;
         case 208: snprintf(name, ns, "%s  [5]", tr("item.water_refl", "Water reflections")); snprintf(val, vs, "%s", g_air.water ? sOn : sOff); break;
         case 209: snprintf(name, ns, "%s", tr("item.water_mirror", "Water: reflectivity")); snprintf(val, vs, "%.0f %%", g_air.mirror * 100.0f); break;
-        case 210: snprintf(name, ns, "%s", tr("item.water_ripples", "Water: ripples")); snprintf(val, vs, "%.0f %%", g_air.ripples * 100.0f); break;
+        case 210: snprintf(name, ns, "%s", tr("item.water_ripples", "Water: waves")); snprintf(val, vs, "%.0f %%", g_air.ripples * 100.0f); break;
+        case 211: snprintf(name, ns, "%s", tr("item.water_murk", "Water: murkiness")); snprintf(val, vs, "%.0f %%", g_air.murk * 100.0f); break;
         case 213: { const char *q[] = {tr("val.low", "Low"), tr("val.medium", "Medium"), tr("val.high", "High")}; snprintf(name, ns, "%s", tr("item.air_quality", "Cloud and water quality")); snprintf(val, vs, "%s", q[g_air.quality]); break; }
         case 198: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_in_veh", "Camera in this vehicle")); snprintf(val, vs, "%s", rcS().on ? sOn : sOff); break;
         case 194: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_flip", "Mirror the picture")); snprintf(val, vs, "%s", rcS().flip ? sOn : sOff); break;
@@ -5535,6 +5539,7 @@ static void panelAdjust(int i, int d) {
         case 208: g_air.water = !g_air.water; break;
         case 209: g_air.mirror = clampf(std::round(g_air.mirror * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
         case 210: g_air.ripples = clampf(std::round(g_air.ripples * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
+        case 211: g_air.murk = clampf(std::round(g_air.murk * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
         case 213: g_air.quality = (int)clampf((float)(g_air.quality + d), 0.0f, 2.0f); break;
         case 198: { RcSet &r = rcEdit(); r.on = !r.on; break; }
         case 182: case 183: case 184: case 185: case 186: case 187: rcMoveScreen(i, d, fine); break;
