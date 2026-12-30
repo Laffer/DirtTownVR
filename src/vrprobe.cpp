@@ -88,7 +88,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test16"
+#define VR_VERSION "v1.1.8-test17"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -5399,7 +5399,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 215: snprintf(name, ns, "%s  [5]", tr("item.look_soft_shadows", "Soft shadow edges")); if (g_air.soft > 0.0f) snprintf(val, vs, "%.0f %%", g_air.soft * 100.0f); else snprintf(val, vs, "%s", sOff); break;
         case 216: snprintf(name, ns, "%s  [5]", tr("item.look_wet_shores", "Wet shorelines")); if (g_air.shore > 0.0f) snprintf(val, vs, "%.0f %%", g_air.shore * 100.0f); else snprintf(val, vs, "%s", sOff); break;
         case 217: snprintf(name, ns, "%s  [5]", tr("item.look_ground_detail", "Ground detail")); if (g_air.detail > 0.0f) snprintf(val, vs, "%.0f %%", g_air.detail * 100.0f); else snprintf(val, vs, "%s", sOff); break;
-        case 218: snprintf(name, ns, "%s  [5]", tr("item.look_shine", "Shine on metal")); if (g_air.shine > 0.0f) snprintf(val, vs, "%.0f %%", g_air.shine * 100.0f); else snprintf(val, vs, "%s", sOff); break;
+        case 218: snprintf(name, ns, "%s  [5]", tr("item.look_shine", "Vehicle shader")); if (g_air.shine > 0.0f) snprintf(val, vs, "%.0f %%", g_air.shine * 100.0f); else snprintf(val, vs, "%s", sOff); break;
         case 220: snprintf(name, ns, "%s  [5]", tr("item.look_leaf_light", "Light through leaves")); if (g_air.leaf > 0.0f) snprintf(val, vs, "%.0f %%", g_air.leaf * 100.0f); else snprintf(val, vs, "%s", sOff); break;
         case 221: snprintf(name, ns, "%s  [5]", tr("item.look_plant_patches", "Grass and tree colour patches")); if (g_air.patches > 0.0f) snprintf(val, vs, "%.0f %%", g_air.patches * 100.0f); else snprintf(val, vs, "%s", sOff); break;
         case 222: snprintf(name, ns, "%s  [5]", tr("item.look_plant_shade", "Shade in grass and trees")); if (g_air.inner > 0.0f) snprintf(val, vs, "%.0f %%", g_air.inner * 100.0f); else snprintf(val, vs, "%s", sOff); break;
