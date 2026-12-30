@@ -33,6 +33,7 @@
 #include "mirror_math.h"
 #include "cab_motion.h"
 #include "ride_view.h"
+#include "vehicles.h"
 #include "aim_math.h"
 #include "outline_math.h"
 #include "rear_cam.h"
@@ -87,7 +88,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test15"
+#define VR_VERSION "v1.1.8-test16"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -737,16 +738,37 @@ static float g_simSmoothMs = 100.0f;
 static float g_simRampS = 0.8f;                    // SimHub: how long the output eases after switching between cockpit / third person
 static float g_refWorld[3] = {0, 0, 0};            // world position of the tracked cab part
 // vehicle identity for SimHub (VehicleId / VehicleName): detected from the game's cockpit FOV (each vehicle has its own cab_fov) or chosen by hand
-static const int kVehN = 7;
-static const int kVehBike = 6;  // the character rides it (g_riding): never g_inVeh, so nothing meant for cabs runs
-static const char *kVehId[kVehN] = {"truck", "loaders", "hauler", "dozer", "excavator", "hooklift", "dirtbike"};
-static const char *kVehName[kVehN] = {"Truck", "Loaders", "Hauler", "Dozer", "Excavator", "Hooklift truck", "Dirt bike"};
-static const char *kVehI18n[kVehN] = {"veh.truck", "veh.loaders", "veh.hauler", "veh.dozer", "veh.excavator", "veh.hooklift", "veh.dirtbike"};
-static const char *trVehName(int i) { return (i >= 0 && i < kVehN) ? i18n::tr(kVehI18n[i], kVehName[i]) : ""; }
+static const int kVehN = vehicles::kAll;  // the known ones, then those of the game's mods as they are met (src/vehicles.h)
+static const int kVehBike = vehicles::kDirtBike;  // the character rides it (g_riding): never g_inVeh, so nothing meant for cabs runs
+static vehicles::List g_vehicles;
+static const char *vehId(int i) { return g_vehicles.id(i); }
+static const char *vehName(int i) { return g_vehicles.name(i); }
+static const char *trVehName(int i) { return i >= 0 && i < vehicles::kKnown ? i18n::tr(vehicles::kKinds[i].text, vehName(i)) : vehName(i); }
 static int g_vehSel = 0;                                     // 0 = auto (HUD panel), 1..4 = the vehicle chosen by hand
 static bool g_tpTrack = false;                               // SimHub motion in third person from the camera orbit pivot (experimental)
 static float g_liveSpeed = 0.0f, g_livePitch = 0.0f, g_liveRoll = 0.0f;   // what is being sent to SimHub (for the panel)
 static int vehEffective();
+// v1.1.8-test16: what the game itself says the player drives. -2: it cannot be read (a game update?), -1: on foot, in a menu or no name.
+static int gameVehicle(std::string *said = nullptr) {
+    static std::mutex mx;
+    std::lock_guard<std::mutex> held(mx);
+    static unsigned known = 0;
+    static int now = -2;
+    static std::string name;
+    if (gamedata::seatChanged(known)) {
+        const gamedata::SeatInfo s = gamedata::seatInfo();
+        known = s.change;
+        for (const std::string &m : s.all) if (!m.empty()) { if (now == -2) now = -1; break; }
+        name = s.name;
+        if (now != -2) {
+            const int had = g_vehicles.count();
+            now = g_vehicles.find(name);
+            if (g_vehicles.count() != had) logf("vehicle: '%s' is new to the mod, it gets settings of its own", vehId(now));
+        }
+    }
+    if (said) *said = name;
+    return now;
+}
 static int g_vehDet = -1;                                    // vehicle detected from the HUD panel (0..3), -1 = not decided yet
 static bool g_vehSure = false;                               // v1.0.21: recognised (cab parts or HUD panel), not the fallback "Truck"
 // v1.0.21: seat forward / back per vehicle, added to g_cabFwd (all vehicles). ini cockpit_forward_truck_m ...
@@ -766,7 +788,7 @@ static void seatOffset(float &fwd, float &up) {  // eased over a moment: the veh
     up = cur[1];
 }
 static int g_vehCand = -2;                                   // candidate seen in the recent frames (-1 = no panel)
-static ULONGLONG g_vehCandT = 0, g_vehEnterT = 0;
+static ULONGLONG g_vehCandT = 0, g_vehEnterT = 0, g_vehGoneT = 0;
 static int g_panelW = 0, g_panelH = 0;
 // button bindings (joysticks, gamepads, wheels, button boxes) and the mouse-motion block
 struct PadBind { char dev[64]; int nb; int btn[3]; float hold; int ax, axDir, axRest; };  // ax = axis index + 1 (0 = buttons only)
@@ -963,6 +985,11 @@ static void iniPut(const char *k, const char *v) {
     if (WritePrivateProfileStringA("vr", k, v, iniPath().c_str())) last[k] = now;
 }
 static void iniPutF(const char *k, float v) { char b[32]; snprintf(b, sizeof b, "%.3f", v); iniPut(k, b); }
+static void iniVehicles() {  // vehicles of the game's mods met before, in their order
+    char b[1024];
+    GetPrivateProfileStringA("vr", "mod_vehicles", "", b, sizeof b, iniPath().c_str());
+    g_vehicles.readModded(b);
+}
 static void iniPutI(const char *k, int v) { char b[32]; snprintf(b, sizeof b, "%d", v); iniPut(k, b); }
 
 static void saveSimFfb() {  // the SimHub and force feedback settings (the flat edition writes only these)
@@ -1188,14 +1215,15 @@ static void saveRest() {
     iniPutI("game_clock_steady", g_gameClock ? 1 : 0);
     iniPutI("recenter_on_vehicle", g_vehRecenter ? 1 : 0);
     iniPutF("height_offset_m", g_heightOff);
-    for (int i = 0; i < kVehN; i++) iniPutF((std::string("cockpit_height_") + kVehId[i] + "_m").c_str(), g_cabUpVeh[i]);
+    iniPut("mod_vehicles", g_vehicles.count() > vehicles::kKnown ? g_vehicles.modded().c_str() : nullptr);
+    for (int i = 0; i < g_vehicles.count(); i++) iniPutF((std::string("cockpit_height_") + vehId(i) + "_m").c_str(), g_cabUpVeh[i]);
     iniPutI("hide_driver", g_hideDriver ? 1 : 0);
     iniPut("spray_offset_x_pct", nullptr);  // v1.0.28: the HUD offset is gone (the aim marker replaces it)
     iniPut("spray_offset_y_pct", nullptr);
     iniPutI("aim_marker_mode", g_aimMode);
     iniPutI("aim_hide_crosshair", g_aimHideCross ? 1 : 0);
     iniPutF("cockpit_forward_m", g_cabFwd);
-    for (int i = 0; i < kVehN; i++) iniPutF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), g_cabFwdVeh[i]);
+    for (int i = 0; i < g_vehicles.count(); i++) iniPutF((std::string("cockpit_forward_") + vehId(i) + "_m").c_str(), g_cabFwdVeh[i]);
     iniPutI("dual_eye", g_dualSetting ? 1 : 0);
     iniPutI("cursor_mode", g_cursorMode);
     iniPutF("cursor_hide_s", g_cursorHide);
@@ -1230,7 +1258,8 @@ static void loadSimFfb() {  // v0.10.3: also on a change of vrprobe.ini while th
     g_simPort = (int)clampf(iniF("simhub_port", 30777.0f), 1024.0f, 65535.0f);
     g_simSmoothMs = clampf(iniF("simhub_smooth_ms", 100.0f), 20.0f, 500.0f);
     g_simRampS = clampf(iniF("simhub_ramp_s", 0.8f), 0.1f, 3.0f);
-    g_vehSel = (int)clampf(iniF("simhub_vehicle", 0.0f), 0.0f, (float)kVehN);
+    iniVehicles();
+    g_vehSel = (int)clampf(iniF("simhub_vehicle", 0.0f), 0.0f, (float)g_vehicles.count());
     g_simStrength = (int)clampf(iniF("simhub_strength_pct", 100.0f), 0.0f, 200.0f);
     g_simTiltMax = (int)clampf(iniF("simhub_tilt_max_deg", 60.0f), 10.0f, 90.0f);
 }
@@ -1392,14 +1421,15 @@ static void loadSettings() {
     g_gameClock = iniF("game_clock_steady", 1.0f) != 0.0f;
     g_vehRecenter = iniF("recenter_on_vehicle", 0.0f) != 0.0f;
     g_heightOff = clampf(iniF("height_offset_m", 0.0f), -0.5f, 0.5f);
-    for (int i = 0; i < kVehN; i++) g_cabUpVeh[i] = clampf(iniF((std::string("cockpit_height_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
+    iniVehicles();
+    for (int i = 0; i < g_vehicles.count(); i++) g_cabUpVeh[i] = clampf(iniF((std::string("cockpit_height_") + vehId(i) + "_m").c_str(), 0.0f), -0.5f, 0.5f);
     g_hideDriver = iniF("hide_driver", 0.0f) > 0.5f;
     g_aimMode = (int)clampf(iniF("aim_marker_mode", 1.0f), 0.0f, 2.0f);
     g_hideTabSim = iniF("menu_hide_simhub", 0.0f) > 0.5f;
     g_hideTabFfb = iniF("menu_hide_ffb", 0.0f) > 0.5f;
     g_aimHideCross = iniF("aim_hide_crosshair", 1.0f) > 0.5f;
     g_cabFwd = clampf(iniF("cockpit_forward_m", 0.0f), -0.5f, 0.5f);
-    for (int i = 0; i < kVehN; i++) g_cabFwdVeh[i] = clampf(iniF((std::string("cockpit_forward_") + kVehId[i] + "_m").c_str(), 0.0f), -0.5f, 0.5f);
+    for (int i = 0; i < g_vehicles.count(); i++) g_cabFwdVeh[i] = clampf(iniF((std::string("cockpit_forward_") + vehId(i) + "_m").c_str(), 0.0f), -0.5f, 0.5f);
     g_dualSetting = iniF("dual_eye", 1.0f) != 0.0f;
     g_cursorMode = (int)clampf(iniF("cursor_mode", 0.0f), 0.0f, 2.0f);
     g_cursorHide = clampf(iniF("cursor_hide_s", 2.5f), 0.3f, 30.0f);
@@ -2650,13 +2680,15 @@ static bool patchCameraBlockXR(float *f, int eye, bool patchCamPos) {
                 had = tr;
                 memcpy(was, g_fpWorld, sizeof was);
                 if (g_inVeh) det.reset();
-                const bool r = det.update(tr, g_rideTilt, g_rideSpeed, dt);
+                const bool moves = det.update(tr, g_rideTilt, g_rideSpeed, dt);
+                const int gv = gameVehicle();  // the game knows better; how the character moves decides only for vehicles of mods, or when it cannot be read
+                const bool r = gv == -2 || gv >= vehicles::kKnown ? moves : vehicles::ridden(gv) && !g_inVeh && (tr || g_riding);
                 if (tr) { mostTilt = std::fmax(mostTilt, g_rideTilt); mostSpeed = std::fmax(mostSpeed, g_rideSpeed); }
                 if (r != g_riding) {
                     g_riding = r;
                     g_rideRows.reset();
                     g_rideParts.reset();
-                    if (r) logf("vehicle detected: %s (the character rides it)", kVehName[kVehBike]);
+                    if (r) logf("vehicle detected: %s (the character rides it)", vehName(gv >= 0 ? gv : kVehBike));
                     logf("riding: %s (tilt %.1f deg, %.1f m/s, camera %.1f m from the character, f[27]=%.2f, first person %s)", r ? "on a bike or snowmobile" : "no longer", g_rideTilt, g_rideSpeed, dist, f[27], g_rideOn ? "on" : "off");
                 }
                 if (tr && g_frame - logF > (g_riding ? 450u : 1800u)) {
@@ -4773,7 +4805,7 @@ static bool rideSolve(const float *f, float at[3], float up[3]) {
 }
 // Game thread, before the frame is drawn: the game's parts around the rider.
 // v1.1.8-test1: the game's own name for the vehicle you are in, in the log next to what the mod makes of it (once per change, after
-// the mod's own detection had time to settle). Nothing uses it yet.
+// the mod's own detection had time to settle). Decides since v1.1.8-test16 (gameVehicle).
 static int vehEffective();
 static void machineLog() {
     static unsigned known = 0;
@@ -4802,7 +4834,7 @@ static void machineLog() {
         if (nLog < 300) {
             nLog++;
             logf("machine: '%s' (number %d, mode %d) is '%s' for the mod (in a cab %d, on a bike %d, drawn vehicle number %u, %u parts)", s.name.c_str(), s.seat, s.mode,
-                 v >= 0 ? kVehName[v] : "none", g_inVeh ? 1 : 0, g_riding ? 1 : 0, g_machOwner.load(), (unsigned)g_rcParts.size());
+                 v >= 0 ? vehName(v) : "none", g_inVeh ? 1 : 0, g_riding ? 1 : 0, g_machOwner.load(), (unsigned)g_rcParts.size());
         }
     }
 }
@@ -5524,7 +5556,7 @@ static void panelAdjust(int i, int d) {
         case 84: ffbCycle(g_ffbStick, sizeof g_ffbStick, d); break;
         case 23: g_simPort = (int)clampf((float)(g_simPort + d), 1024.0f, 65535.0f); break;
         case 24: g_simSmoothMs = clampf(g_simSmoothMs + 10.0f * d, 20.0f, 500.0f); break;
-        case 43: g_vehSel = (g_vehSel + kVehN + 1 + d) % (kVehN + 1); break;
+        case 43: { const int n = g_vehicles.count() + 1; g_vehSel = (g_vehSel + n + d) % n; } break;
         case 53: g_tpTrack = !g_tpTrack; break;
         case 42: g_simRampS = clampf(g_simRampS + 0.1f * d, 0.1f, 3.0f); break;
         case 27: g_cplAxes = 1 - g_cplAxes; break;
@@ -7140,7 +7172,22 @@ static void vehDetect() {
     const ULONGLONG now = GetTickCount64();
     static bool hudLogged = false;
     if (!g_inVeh) { g_vehDet = -1; g_vehSure = false; g_vehCand = -2; g_vehCandT = 0; g_vehEnterT = 0; hudLogged = false; return; }
-    if (!g_vehEnterT) g_vehEnterT = now;
+    if (!g_vehEnterT) { g_vehEnterT = now; g_vehGoneT = 0; }
+    std::string said;
+    const int byGame = gameVehicle(&said);
+    if (byGame != -1) g_vehGoneT = 0;
+    if (byGame >= 0) {
+        if (!g_vehSure || g_vehDet != byGame) {
+            g_vehSure = true;
+            g_vehDet = byGame;
+            logf("vehicle detected: %s (the game's name: %s)", vehName(byGame), said.c_str());
+            g_panelDirty = true;
+        }
+        static ULONGLONG checked = 0;  // the old way beside it, for the log
+        const int cab = cabVehicle();
+        if (cab >= 0 && cab != byGame && checked != g_vehEnterT) { checked = g_vehEnterT; logf("vehicle: the cab parts look like %s, the game says %s", vehName(cab), said.c_str()); }
+        return;
+    }
     if (!hudLogged && now - g_vehEnterT > 2500) {  // full game: learn its HUD panel sizes (the demo's sizes do not show up there)
         hudLogged = true;
         char b[1024]; int o = 0, k = 0;
@@ -7159,7 +7206,15 @@ static void vehDetect() {
     if (cabV >= 0) {
         if (!g_vehSure) g_panelDirty = true;
         g_vehSure = true;
-        if (g_vehDet != cabV) { g_vehDet = cabV; logf("vehicle detected: %s (cab parts)", kVehName[cabV]); g_panelDirty = true; }
+        if (g_vehDet != cabV) { g_vehDet = cabV; logf("vehicle detected: %s (cab parts)", vehName(cabV)); g_panelDirty = true; }
+        return;
+    }
+    if (byGame == -1) {  // the game knows of no vehicle: a menu or a loading screen, no guess from the HUD
+        // getting out: the camera follows a moment later, the seat must not jump before that
+        if (g_vehDet >= 0 && vehicles::onFoot(said)) {
+            if (!g_vehGoneT) g_vehGoneT = now;
+            if (now - g_vehGoneT > 1500) { g_vehDet = -1; g_vehSure = false; g_panelDirty = true; }
+        }
         return;
     }
     const int hudHgt = (int)hudH();
@@ -7189,7 +7244,7 @@ static void vehDetect() {
                 const SDL_Rect &r = g_hud[i].r;
                 if (r.x > (int)(60.0 * sc) || r.y < hudHgt / 2) continue;
                 loggedEnter = g_vehEnterT;
-                logf("vehicle: unknown HUD panel %dx%d at %d,%d (HUD %dx%d): reported as %s", r.w, r.h, r.x, r.y, (int)hudW(), (int)hudH(), kVehName[0]);
+                logf("vehicle: unknown HUD panel %dx%d at %d,%d (HUD %dx%d): reported as %s", r.w, r.h, r.x, r.y, (int)hudW(), (int)hudH(), vehName(0));
                 break;
             }
     }
@@ -7199,8 +7254,8 @@ static void vehDetect() {
     if (cand >= 0 && !g_vehSure) { g_vehSure = true; g_panelDirty = true; }
     if ((cand < 0 ? 0 : cand) != g_vehDet) {
         g_vehDet = cand < 0 ? 0 : cand;
-        if (cand < 0) logf("vehicle detected: %s (no HUD panel)", kVehName[0]);
-        else logf("vehicle detected: %s (HUD panel %dx%d)", kVehName[g_vehDet], g_panelW, g_panelH);
+        if (cand < 0) logf("vehicle detected: %s (no HUD panel)", vehName(0));
+        else logf("vehicle detected: %s (HUD panel %dx%d)", vehName(g_vehDet), g_panelW, g_panelH);
         g_panelDirty = true;
     }
 }
@@ -7342,7 +7397,7 @@ static_assert(sizeof(SimHubPacket) == 467, "SimHub packet layout mismatch");
 
 struct SimShared {
     float speed, yaw, pitch, roll, surge, sway, heave;
-    int veh;  // vehicle index into kVehId / kVehName, -1 unknown
+    int veh;  // vehicle number (g_vehicles), -1 unknown
     bool inCtl;
     bool held;     // third person (no cab part): speed and attitude are the last cockpit values, held
     double stamp;  // QPC seconds of the last pose update
@@ -7363,7 +7418,7 @@ static double qpcSeconds() {
 static bool rideCtl() { return g_riding && !g_inVeh && !ride::fallen(g_rideTilt, g_rideSpeed); }  // on the bike and driving
 static bool vehCtl() { return g_inVeh || rideCtl(); }
 static int vehEffective() {
-    if (!g_inVeh && g_riding) return g_vehSel > 0 ? g_vehSel - 1 : kVehBike;
+    if (!g_inVeh && g_riding) { const int gv = gameVehicle(); return g_vehSel > 0 ? g_vehSel - 1 : gv >= 0 ? gv : kVehBike; }
     if (!g_inVeh) return -1;
     return g_vehSel > 0 ? g_vehSel - 1 : g_vehDet;
 }
@@ -7606,8 +7661,8 @@ static DWORD WINAPI simThread(LPVOID) {
         memset(pk.VehicleName, 0, sizeof pk.VehicleName);
         memset(pk.VehicleId, 0, sizeof pk.VehicleId);
         if (fresh && sh.inCtl && sh.veh >= 0 && sh.veh < kVehN) {
-            strncpy(pk.VehicleName, kVehName[sh.veh], sizeof pk.VehicleName - 1);
-            strncpy(pk.VehicleId, kVehId[sh.veh], sizeof pk.VehicleId - 1);
+            strncpy(pk.VehicleName, vehName(sh.veh), sizeof pk.VehicleName - 1);
+            strncpy(pk.VehicleId, vehId(sh.veh), sizeof pk.VehicleId - 1);
         }
         ::sendto(sock, (const char *)&pk, (int)sizeof pk, 0, (const sockaddr *)&addr, (int)sizeof addr);
     }
@@ -7866,8 +7921,8 @@ static DWORD WINAPI ffbThread(LPVOID) {
         const float G = g_ffbGain * 0.01f, inv = g_ffbInvert ? -1.0f : 1.0f;
         const int veh = sh.veh;
         const bool tracked = (veh == 3 || veh == 4);  // dozer, excavator
-        static const float base[kVehN] = {0.45f, 0.55f, 0.6f, 0.7f, 0.6f, 0.55f, 0.35f};
-        const float b = (veh >= 0 && veh < kVehN) ? base[veh] : 0.5f;
+        static const float base[] = {0.45f, 0.55f, 0.6f, 0.7f, 0.6f, 0.55f, 0.35f};
+        const float b = veh >= 0 && veh < (int)(sizeof base / sizeof base[0]) ? base[veh] : 0.5f;
         const float spd = live ? sh.speed * tpFade : 0.0f, sp01 = clampf(spd / 30.0f, 0.0f, 1.0f);
 
         // Effect components before the per-device effect settings (v0.9.70: each device has its own g_fx row).
@@ -8699,7 +8754,7 @@ static int musCardPose(float X[3], float q[4], float &w, float &h) {
                 else { g_musSpots.back() = sp; g_musSpotCur = (int)g_musSpots.size() - 1; }
                 g_musMatchNeed = true;
                 logf("music: player placed in cab %d (%s, HUD says %s) at %.2f %.2f %.2f (camera relative, cab axes), recognised by %zu cab parts", g_musSpotCur + 1,
-                     known ? "moved" : "new", musCabSlot() < 0 ? "-" : (musCabSlot() < kVehN ? kVehName[musCabSlot()] : "other"), sp.A[0], sp.A[1], sp.A[2], sp.pts.size() / 3);
+                     known ? "moved" : "new", musCabSlot() < 0 ? "-" : (musCabSlot() < kVehN ? vehName(musCabSlot()) : "other"), sp.A[0], sp.A[1], sp.A[2], sp.pts.size() / 3);
                 saveSettings();
                 musicShow();
             }
@@ -8805,7 +8860,7 @@ static RcSet &rcEdit() {
     g_rcCabs.push_back(q);
     g_rcCabCur = (int)g_rcCabs.size() - 1;
     g_rcCabNeed = true;
-    logf("reverse camera: cab %d (%s) has its own settings now, recognised by %zu parts", g_rcCabCur + 1, musCabSlot() >= 0 && musCabSlot() < kVehN ? kVehName[musCabSlot()] : "other", q.spot.pts.size() / 3);
+    logf("reverse camera: cab %d (%s) has its own settings now, recognised by %zu parts", g_rcCabCur + 1, musCabSlot() >= 0 && musCabSlot() < kVehN ? vehName(musCabSlot()) : "other", q.spot.pts.size() / 3);
     return rcS();
 }
 static void rcReset() {
@@ -9851,7 +9906,7 @@ static void flatOnlyFrame() {
     }
     if (FILE *f = fopen((std::string(g_dir) + "vrprobe_status.txt").c_str(), "w")) {
         const int v = vehEffective();
-        fprintf(f, "simhub=%d\nin_vehicle=%d\nvehicle=%s\nffb=%s\ntest=%d\n", g_simStatus, vehCtl() ? 1 : 0, v >= 0 ? kVehName[v] : "-", g_ffbStatus, g_ffbTestMs ? 1 : 0);
+        fprintf(f, "simhub=%d\nin_vehicle=%d\nvehicle=%s\nffb=%s\ntest=%d\n", g_simStatus, vehCtl() ? 1 : 0, v >= 0 ? vehName(v) : "-", g_ffbStatus, g_ffbTestMs ? 1 : 0);
         fclose(f);
     }
 }
