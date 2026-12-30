@@ -135,7 +135,7 @@ static void markTest(SDL_GPUDevice *dev, bool kind) {
         printf("mark %d (%d): %.4f %.4f %.4f %.2f\n", m, ok, hf(h[0]), hf(h[1]), hf(h[2]), hf(h[3]));
     }
 }
-static bool halfN = true;
+static bool halfN = true, reach = false;  // reach: the game highlights the machines
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
     float cam[532];
@@ -148,7 +148,7 @@ int main(int argc, char **argv) {
     float yaw = 0, pitch = 0, tanv = 0.9f; float level = -2.6f; int shots = 0; bool raw = false;
     for (int i = 5; i < argc; i++) {
         const std::string a = argv[i]; const size_t e = a.find('='); const std::string k = a.substr(0, e); const float v = (float)atof(a.c_str() + e + 1);
-        if (k == "clouds") s.clouds = v != 0; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "meadow") meadow = v != 0; else if (k == "leaf") s.leaf = v; else if (k == "patches") s.patches = v; else if (k == "inner") s.inner = v; else if (k == "contact") s.contact = v; else if (k == "soft") s.soft = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
+        if (k == "clouds") s.clouds = v != 0; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "reach") reach = v != 0; else if (k == "meadow") meadow = v != 0; else if (k == "leaf") s.leaf = v; else if (k == "patches") s.patches = v; else if (k == "inner") s.inner = v; else if (k == "contact") s.contact = v; else if (k == "soft") s.soft = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
         else if (k == "q") s.quality = (int)v; else if (k == "yaw") yaw = v; else if (k == "pitch") pitch = v; else if (k == "tan") tanv = v; else if (k == "time") shots = (int)v; else if (k == "raw") raw = v != 0;
         else if (k == "t") cam[70] += v; else if (k == "x") cam[64] += v; else if (k == "sunup") { cam[73] = v; }
     }
@@ -207,7 +207,7 @@ int main(int argc, char **argv) {
             const bool green = what == 4 || what == 6 || (what == 1 && meadow);
             const float base[3] = {green ? 0.30f : what == 5 ? 0.35f : what == 1 ? 0.62f : 0.75f, green ? 0.42f : what == 5 ? 0.25f : what == 1 ? 0.50f : 0.62f, green ? 0.13f : what == 5 ? 0.17f : what == 1 ? 0.34f : 0.2f}, nl = 0.6f + 0.4f * std::max(n.x * sun.x + n.y * sun.y + n.z * sun.z, 0.0f);
             for (int i = 0; i < 3; i++) c[i] = base[i] * lit * nl * cam[328 + i];
-            q[3] = t / l; const float ln = what == 1 ? 0.38f : what == 3 ? 0.36f : what == 4 ? 0.4f : what >= 5 ? 1.12f : 1.08f; c[3] = what == 2 ? 0.5f : what == 4 ? 0.75f : what >= 5 ? 0.25f : 1.0f;  // as air.h marks them
+            q[3] = t / l; const float ln = what == 1 ? 0.38f : what == 3 ? 0.36f : what == 4 ? 0.4f : what >= 5 ? 1.12f : reach ? 1.5f : 1.08f; c[3] = what == 2 ? 0.5f : what == 4 ? 0.75f : what >= 5 ? 0.25f : 1.0f;  // as air.h marks them
             q[0] = ln * (n.x * ri.x + n.y * ri.y + n.z * ri.z); q[1] = ln * (n.x * up.x + n.y * up.y + n.z * up.z); q[2] = -ln * (n.x * fw.x + n.y * fw.y + n.z * fw.z);
             if (what == 3) {  // as water_fs: muddy water, the plain sky by the angle
                 const float F = 0.02f + 0.98f * std::pow(1.0f + d.y, 5.0f), k = std::pow(-d.y, cam[116]), mu = std::max(d.x * sun.x - d.y * sun.y + d.z * sun.z, 0.0f), gl = cam[117] * std::pow(mu, cam[118]) + 0.18f * std::pow(mu, 8.0f);

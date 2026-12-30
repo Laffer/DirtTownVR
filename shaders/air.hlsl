@@ -332,6 +332,7 @@ float4 fs_wmix(VOut v) : SV_Target0 {
 // ---- looks (v1.1.8-test8): contact shadows, soft shadow edges, wet shores, ground detail, shine. A half-size pass finds the shade, the wetness
 // and the light around a shadow's edge; fs_lblur smooths them; fs_lmix puts them on the full picture as light + scene * a.
 float len3(float4 nd) { return length(nd.xyz); }
+static const float kLongest = 4.0;  // what the game highlights (the machine within reach) is 1.5 long and more: 1 + half its kind of highlight
 bool isGround(float l) { return abs(l - 0.38) < 0.003; }                         // air::kGroundMark
 // k: the scene's alpha as air::markKind leaves it (1: nothing special). The normals' lengths say nothing here: the game keeps the weight of its ink in them.
 float kindOf(float a) { const float q = round(a * 4.0); return q > 0.5 && q < 3.5 && abs(a * 4.0 - q) < 0.08 ? q : 0.0; }
@@ -364,7 +365,7 @@ LookOut fs_look(VOut v) {
     const float2 uv = (floor(v.uv * A.size.zw) + 0.5) / A.size.zw;
     const float4 nd = T0.Load(int3(int2(uv * A.size.zw), 0));
     const float z = nd.w, l = len3(nd);
-    if (z > 400.0 || z < 0.05 || l < 0.2 || l > 1.4 || isWater(nd)) return o;
+    if (z > 400.0 || z < 0.05 || l < 0.2 || l > kLongest || isWater(nd)) return o;
     const float3 P = rayAt(uv) * z, n = worldN(nd.xyz);
     const float j = dither(v.pos.xy), turn = 6.2831853 * j;
     const float kind = floor(T2.Load(int3(int2(uv * A.size.zw), 0)).g);
@@ -407,8 +408,8 @@ LookOut fs_look(VOut v) {
         }
         o.a.y = wet;
     }
-    // edges of shadows: the wider, the higher what casts it. Not in the cab, whose shadows come from a finer map of the game's, nor on grass
-    const float near = saturate((38.0 - z) / 10.0), away = machine ? saturate((z - 2.5) / 1.0) : 1.0;
+    // edges of shadows: the wider, the higher what casts it. Not in the cab one sits in, whose shadows come from a finer map of the game's, nor on grass
+    const float near = saturate((38.0 - z) / 10.0), away = machine && A.look2.y > 0.0 ? saturate((z - 2.5) / 1.0) : 1.0;
     const bool grass = grassy;
     if (A.look.y > 0.0 && A.off.w > 0.5 && near * away > 0.0 && !grass && dot(n, A.sunDir.xyz) > 0.08) {
         const float3 t = normalize(cross(n, abs(n.x) < 0.7 ? float3(1, 0, 0) : float3(0, 0, 1))), b = cross(n, t);
@@ -495,7 +496,7 @@ float grain(float3 W, float3 sun, float3 from, float3 k, float lit) {
 float4 fs_lmix(VOut v) : SV_Target0 {
     const float4 nd = T0.Load(int3(int2(v.pos.xy), 0));
     const float z = nd.w, l = len3(nd);
-    if (z > 400.0 || z < 0.05 || l < 0.2 || l > 1.4 || isWater(nd)) discard;
+    if (z > 400.0 || z < 0.05 || l < 0.2 || l > kLongest || isWater(nd)) discard;
     const float2 up = A.size.zw / A.look3.yz, f = v.uv * A.look3.yz, t = frac(f);
     const int2 b = int2(floor(f)), hi = int2(A.look3.yz) - 1;
     float4 s = 0.0, e = 0.0;

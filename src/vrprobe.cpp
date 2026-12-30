@@ -87,7 +87,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test13"
+#define VR_VERSION "v1.1.8-test14"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -10457,7 +10457,7 @@ static SDL_GPUGraphicsPipeline *SDLCALL H_SDL_CreateGPUGraphicsPipeline(SDL_GPUD
             memcpy(mct, ci->target_info.color_target_descriptions, sizeof mct);
             mark = f->second == 1 ? air::markWater(mct[1]) : air::markKind(mct[0]);
             if (mark) look = f->second;
-            else logf("looks: a pipeline of kind %d cannot be marked (formats %d %d, blend %d %d)", f->second, (int)mct[0].format, (int)mct[1].format, (int)mct[0].blend_state.enable_blend, (int)mct[1].blend_state.enable_blend);
+            else logf("looks: a pipeline of kind %d cannot be marked (write mask %d %x, formats %d %d, blend %d %d)", f->second, (int)mct[0].blend_state.enable_color_write_mask, (unsigned)mct[0].blend_state.color_write_mask, (int)mct[0].format, (int)mct[1].format, (int)mct[0].blend_state.enable_blend, (int)mct[1].blend_state.enable_blend);
         }
     }
     SDL_GPUGraphicsPipeline *pl = nullptr;
