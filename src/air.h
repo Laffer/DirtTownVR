@@ -36,6 +36,7 @@ struct Settings {
     bool clouds = false, water = true;
     float cloudAmount = 0.0f;   // added to the game's own share of cloud, -50 .. 50 (%)
     float cloudThick = 150.0f;  // m
+    float cloudContrast = 1.0f; // darker shaded sides, brighter sunny ones and crisper edges, 0 .. 2
     float mirror = 0.4f;        // water: more mirror than the angle gives, 0 .. 1
     float ripples = 0.4f;       // 0 .. 1
     float murk = 0.5f;          // water: 0 as clear as the game's, 1 hardly any of the bed shows
@@ -145,6 +146,11 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
         p.skyHigh[i] = cam[88 + i] * night;
         p.skySun[i] = cam[92 + i] * night;
         p.haze[i] = cam[132 + i];
+    }
+    if (s.clouds) {  // the game's flat clouds, mirrored in water, keep their own light
+        const float k = std::min(std::max(s.cloudContrast, 0.0f), 2.0f);
+        for (int i = 0; i < 3; i++) { p.lit[i] *= 1.0f + 0.10f * k; p.shade[i] *= 1.0f - 0.24f * k; }
+        p.shade[3] = k;
     }
     p.cam[3] = cam[70];
     p.off[3] = shadow ? 1.0f : 0.0f;

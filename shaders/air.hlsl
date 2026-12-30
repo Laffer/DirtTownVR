@@ -72,7 +72,7 @@ float cloudAt(float3 p, bool fine) {
     const float3 lo = T3.SampleLevel(S3, w / 210.0, 0).rgb;
     e -= 0.26 * (1.0 - lo.g) + 0.10 * (lo.r - 0.5) - 0.12;
     if (fine) e -= 0.10 * (1.0 - T3.SampleLevel(S3, w / 61.0, 0).g) - 0.02;
-    return saturate(e / 0.12);
+    return saturate(e / (0.12 - 0.035 * A.shade.w));
 }
 float hg(float c, float g) { const float k = 1.0 + g * g - 2.0 * g * c; return (1.0 - g * g) / (k * sqrt(k)); }
 
@@ -117,10 +117,10 @@ AirOut fs_air(VOut v) {
             if (d <= 0.0) continue;
             float tau = 0.0, ls = A.cld.y * 0.05, lt = ls;
             for (int k = 0; k < m; k++) { tau += cloudAt(p + A.sunDir.xyz * lt, false) * ls; ls *= 1.6; lt += ls; }
-            tau *= 0.032;
-            const float e = max(exp(-tau), 0.65 * exp(-0.3 * tau));  // light bounced inside keeps the shaded side from going black
+            tau *= 0.032 * (1.0 + 0.35 * A.shade.w);
+            const float e = max(exp(-tau), (0.65 - 0.12 * A.shade.w) * exp(-0.3 * tau));  // light bounced inside keeps the shaded side from going black
             const float h = saturate((p.y - A.cld.x) / A.cld.y);
-            const float3 c = lerp(A.shade.rgb * (0.86 + 0.22 * h), A.lit.rgb * 1.06, saturate(e * 1.12 - 0.06)) + A.sunCol.rgb * sil * exp(-tau * 0.8);
+            const float3 c = lerp(A.shade.rgb * (0.86 - 0.06 * A.shade.w + (0.22 + 0.18 * A.shade.w) * h), A.lit.rgb * 1.06, saturate(e * 1.12 - 0.06)) + A.sunCol.rgb * sil * exp(-tau * 0.8);
             const float a = exp(-d * 0.055 * min(dt, 60.0));
             cL += cT * (1.0 - a) * c;
             cT *= a;

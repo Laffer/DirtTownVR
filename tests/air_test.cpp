@@ -31,6 +31,21 @@ TEST(air_params_follow_the_game) {
     CHECK(std::fabs(p.sunDir[0] * p.sunDir[0] + p.sunDir[1] * p.sunDir[1] + p.sunDir[2] * p.sunDir[2] - 1.0f) < 1e-5f);
 }
 
+TEST(cloud_contrast_darkens_shade_brightens_sun_and_spares_the_games_own_clouds) {
+    std::vector<float> cam(532, 1.0f);
+    const float off[3] = {0, 0, 0};
+    air::Settings s;
+    s.clouds = true; s.cloudContrast = 0.0f;
+    const air::Params none = air::makeParams(cam.data(), off, s, false);
+    CHECK(none.lit[0] == 1.0f && none.shade[0] == 1.0f && none.shade[3] == 0.0f);
+    s.cloudContrast = 2.0f;
+    const air::Params most = air::makeParams(cam.data(), off, s, false);
+    CHECK(most.lit[0] > 1.1f && most.shade[0] > 0.3f && most.shade[0] < 0.6f && most.shade[3] == 2.0f);
+    s.clouds = false;
+    const air::Params flat = air::makeParams(cam.data(), off, s, false);
+    CHECK(flat.lit[0] == 1.0f && flat.shade[0] == 1.0f && flat.shade[3] == 0.0f);
+}
+
 TEST(air_cloud_amount_stays_in_range_and_can_clear_the_sky) {
     auto c = camBlock();
     const float off[3] = {0, 0, 0};

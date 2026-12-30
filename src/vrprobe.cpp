@@ -87,7 +87,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test14"
+#define VR_VERSION "v1.1.8-test15"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -1146,6 +1146,7 @@ static void saveRest() {
     iniPutI("air_clouds", g_air.clouds ? 1 : 0);
     iniPutF("air_cloud_amount", g_air.cloudAmount);
     iniPutF("air_cloud_thickness_m", g_air.cloudThick);
+    iniPutF("air_cloud_contrast", g_air.cloudContrast);
     iniPutI("water_reflections", g_air.water ? 1 : 0);
     iniPutF("water_reflectivity", g_air.mirror);
     iniPutF("water_ripples", g_air.ripples);
@@ -1487,6 +1488,7 @@ static void loadSettings() {
         g_air.clouds = iniF("air_clouds", 0.0f) > 0.5f;
         g_air.cloudAmount = clampf(iniF("air_cloud_amount", d.cloudAmount), -50.0f, 50.0f);
         g_air.cloudThick = clampf(iniF("air_cloud_thickness_m", d.cloudThick), 50.0f, 400.0f);
+        g_air.cloudContrast = clampf(iniF("air_cloud_contrast", d.cloudContrast), 0.0f, 2.0f);
         g_air.water = iniF("water_reflections", 1.0f) > 0.5f;
         g_air.mirror = clampf(iniF("water_reflectivity", d.mirror), 0.0f, 1.0f);
         g_air.ripples = clampf(iniF("water_ripples", d.ripples), 0.0f, 1.0f);
@@ -5077,13 +5079,13 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
     {171, 196, 197, 178, 198, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
-    {219, 214, 215, 216, 217, 218, 220, 221, 222, 223, 225, 211, 208, 209, 210, 205, 206, 207, 213, -1},  // all of it on/off; contact shadows, soft shadows, wet shores, ground detail, shine; plants: light through leaves, patches, inner shade, grass height, tree sway (grass sway, 224, only in the ini: the game has its own); water: murkiness, reflections, reflectivity, ripples; clouds: on, amount, thickness; quality
+    {219, 214, 215, 216, 217, 218, 220, 221, 222, 223, 225, 211, 208, 209, 210, 205, 206, 207, 226, 213, -1},  // all of it on/off; contact shadows, soft shadows, wet shores, ground detail, shine; plants: light through leaves, patches, inner shade, grass height, tree sway (grass sway, 224, only in the ini: the game has its own); water: murkiness, reflections, reflectivity, ripples; clouds: on, amount, thickness; quality
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
     if (id == 17 || id == 27 || id == 19) return !(g_camHook && gamecam::status() == 2);
     if (id == 225 && !g_treeVs) return false;  // another version of the game's shaders
-    if ((id >= 205 && id <= 218) || (id >= 220 && id <= 225)) return g_air.graphics;  // everything under the master switch
+    if ((id >= 205 && id <= 218) || (id >= 220 && id <= 226)) return g_air.graphics;  // everything under the master switch
     return true;
 }
 static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the end)
@@ -5093,7 +5095,7 @@ static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the 
 }
 static int tabCount(int t) { int n = 0; while (tabItem(t, n) > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
 static int panelCurItem() { return tabItem(g_panelTab, g_panelSel); }
-static float &lookValue(int id, air::Settings &s = g_air) { return id == 214 ? s.contact : id == 215 ? s.soft : id == 216 ? s.shore : id == 217 ? s.detail : id == 220 ? s.leaf : id == 221 ? s.patches : id == 222 ? s.inner : id == 223 ? s.grassTall : id == 224 ? s.grassSway : id == 225 ? s.treeSway : s.shine; }
+static float &lookValue(int id, air::Settings &s = g_air) { return id == 214 ? s.contact : id == 215 ? s.soft : id == 216 ? s.shore : id == 217 ? s.detail : id == 220 ? s.leaf : id == 221 ? s.patches : id == 222 ? s.inner : id == 223 ? s.grassTall : id == 224 ? s.grassSway : id == 225 ? s.treeSway : id == 226 ? s.cloudContrast : s.shine; }
 static float lookDefault(int id) { air::Settings d; return lookValue(id, d); }
 static bool rcTabOpen() { return g_panelTab == 11; }
 // v1.0.24: on the monitor (flat edition, or flat mode of the VR edition) the menu is drawn over the game, with only the SimHub, FFB and
@@ -5354,6 +5356,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 193: snprintf(name, ns, "%s", tr("item.rear_cam_sat", "Picture colour")); snprintf(val, vs, "%.0f %%", rcS().sat); break;
         case 205: snprintf(name, ns, "%s  [5]", tr("item.air_clouds", "Volumetric clouds")); snprintf(val, vs, "%s", g_air.clouds ? sOn : sOff); break;
         case 206: snprintf(name, ns, "%s", tr("item.air_amount", "Cloud amount")); if (g_air.cloudAmount != 0.0f) snprintf(val, vs, "%+.0f %%", g_air.cloudAmount); else snprintf(val, vs, "%s", tr("val.as_game", "As the game")); break;
+        case 226: snprintf(name, ns, "%s  [5]", tr("item.air_contrast", "Cloud contrast")); snprintf(val, vs, "%.0f %%", g_air.cloudContrast * 100.0f); break;
         case 207: snprintf(name, ns, "%s", tr("item.air_thick", "Cloud thickness")); snprintf(val, vs, "%.0f m", g_air.cloudThick); break;
         case 208: snprintf(name, ns, "%s  [5]", tr("item.water_refl", "Water reflections")); snprintf(val, vs, "%s", g_air.water ? sOn : sOff); break;
         case 209: snprintf(name, ns, "%s", tr("item.water_mirror", "Water: reflectivity")); snprintf(val, vs, "%.0f %%", g_air.mirror * 100.0f); break;
@@ -5623,6 +5626,7 @@ static void panelAdjust(int i, int d) {
         case 210: g_air.ripples = clampf(std::round(g_air.ripples * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
         case 211: g_air.murk = clampf(std::round(g_air.murk * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
         case 223: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.5f, 2.0f); break; }
+        case 226: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 2.0f); break; }
         case 224: case 225: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 3.0f); break; }
         case 220: case 221: case 222: case 214: case 215: case 216: case 217: case 218: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break; }
         case 213: g_air.quality = (int)clampf((float)(g_air.quality + d), 0.0f, 2.0f); break;
@@ -5700,7 +5704,7 @@ static void panelAction(int i) {
     else if (i == 219) { g_air.graphics = !g_air.graphics; logf("graphics improvements: %s", g_air.graphics ? "on" : "off"); }
     else if (i == 205) { g_air.clouds = !g_air.clouds; logf("clouds: %s", g_air.clouds ? "on" : "off"); }
     else if (i == 208) { g_air.water = !g_air.water; logf("water reflections: %s", g_air.water ? "on" : "off"); }
-    else if (i >= 223 && i <= 225) { lookValue(i) = lookDefault(i); logf("looks: item %d %.2f", i, lookValue(i)); }
+    else if (i >= 223 && i <= 226) { lookValue(i) = lookDefault(i); logf("looks: item %d %.2f", i, lookValue(i)); }
     else if ((i >= 214 && i <= 218) || (i >= 220 && i <= 222)) { float &v = lookValue(i); v = v > 0.0f ? 0.0f : lookDefault(i); logf("looks: item %d %.2f", i, v); }
     else if (i == 198) { RcSet &r = rcEdit(); r.on = !r.on; logf("reverse camera: %s in cab %d", r.on ? "used" : "not used", g_rcCabCur + 1); }
     else if (i == 195) rcReset();
