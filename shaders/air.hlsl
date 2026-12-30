@@ -468,6 +468,29 @@ LookOut fs_lblur(VOut v) {  // T0, T1: fs_look's; T2: normal / distance
     o.b /= w;
     return o;
 }
+// The noise is a block that repeats. Every use of it on the ground is turned its own way, by angles that never bring two copies in line.
+static const float3x3 kTurn1 = {0.6533, 0.4193, 0.6305, -0.7071, 0.6409, 0.3065, -0.2756, -0.6461, 0.7151};
+static const float3x3 kTurn2 = {0.8021, -0.3772, 0.4629, 0.5736, 0.6816, -0.4544, -0.1441, 0.6300, 0.7631};
+static const float3x3 kTurn3 = {0.3569, 0.7880, 0.5017, -0.8910, 0.1360, 0.4331, 0.2730, -0.6006, 0.7515};
+static const float3 kStep = float3(0.6180, 0.7549, 0.5698);
+// grain, small stones and grit at a place of the ground, taken from "from" on in the noise; k: how much of each
+float grain(float3 W, float3 sun, float3 from, float3 k, float lit) {
+    const float3 w1 = mul(kTurn1, W) / 1.3 + from, h1 = mul(kTurn1, sun);
+    const float h = T3.SampleLevel(S3, w1, 0).r;
+    float d = k.x * (0.42 * (h - 0.5) + 2.2 * (h - T3.SampleLevel(S3, w1 + h1 * (0.03 / 1.3), 0).r) * lit);
+    if (k.y > 0.0) {
+        const float3 w = mul(kTurn2, W) / 0.27 + from.yzx;
+        const float g = T3.SampleLevel(S3, w, 0).g;
+        d += k.y * (0.55 * (g - 0.45) + 1.5 * (g - T3.SampleLevel(S3, w + mul(kTurn2, sun) * (0.006 / 0.27), 0).g) * lit);
+    }
+    if (k.z > 0.0) {
+        const float3 w = mul(kTurn3, W) / 0.083 + from.zxy;
+        const float g = T3.SampleLevel(S3, w, 0).g;
+        d += k.z * (0.45 * (g - 0.45) + 1.3 * (g - T3.SampleLevel(S3, w + mul(kTurn3, sun) * (0.002 / 0.083), 0).g) * lit);
+    }
+    return d;
+}
+
 // T0: normal / distance, T1, T2: fs_lblur's, T3: noise, T4: brightness of the scene
 float4 fs_lmix(VOut v) : SV_Target0 {
     const float4 nd = T0.Load(int3(int2(v.pos.xy), 0));
@@ -506,22 +529,20 @@ float4 fs_lmix(VOut v) : SV_Target0 {
     if (A.look.w > 0.0 && isGround(l) && wide < 0.034) {  // grain and small bumps, lying still on the ground
         const float3 W = P + A.cam.xyz, sd = A.sunDir.xyz - n * dot(n, A.sunDir.xyz), sun = sd / max(length(sd), 0.2);
         const float k1 = saturate(2.0 - wide / 0.017), k2 = saturate(2.0 - wide / 0.0035), k3 = saturate(2.0 - wide / 0.0012);
-        const float2 h = T3.SampleLevel(S3, W / 1.3, 0).rg;
-        float d = k1 * (0.42 * (h.r - 0.5) + 2.2 * (h.r - T3.SampleLevel(S3, (W + sun * 0.03) / 1.3, 0).r) * s.z);
-        if (k2 > 0.0) {
-            const float g = T3.SampleLevel(S3, W / 0.27, 0).g;
-            d += k2 * (0.55 * (g - 0.45) + 1.5 * (g - T3.SampleLevel(S3, (W + sun * 0.006) / 0.27, 0).g) * s.z);
-        }
-        if (k3 > 0.0) {  // grit
-            const float g = T3.SampleLevel(S3, W / 0.083, 0).g;
-            d += k3 * (0.45 * (g - 0.45) + 1.3 * (g - T3.SampleLevel(S3, (W + sun * 0.002) / 0.083, 0).g) * s.z);
-        }
+        // the ground in patches a metre or two wide that run into one another, each with its grain from another place, some stronger than others
+        const float2 low = T3.SampleLevel(S3, mul(kTurn2, W) / 9.7, 0).rg;
+        const float at = low.r * 8.0, b = smoothstep(0.1, 0.9, frac(at));
+        const float3 k = float3(k1, k2, k3);
+        float d = 0.0;
+        if (b < 1.0) d += (1.0 - b) * grain(W, sun, frac(floor(at) * kStep), k, s.z);
+        if (b > 0.0) d += b * grain(W, sun, frac((floor(at) + 1.0) * kStep), k, s.z);
+        d *= (0.7 + 0.65 * low.g) / sqrt(b * b + (1.0 - b) * (1.0 - b));  // two mixed are flatter than one
         a *= clamp(1.0 + A.look.w * d, 0.6, 1.5);
     }
     const float leaf = grassy ? 1.0 : tree || isGround(l) ? smoothstep(0.08, 0.30, seen.y) : 0.0;  // trunks and bare dirt are left alone
     if (A.veg.y > 0.0 && leaf > 0.0) {  // patches, metres to tens of metres wide
         const float3 W = float3(P.x + A.cam.x, 0.0, P.z + A.cam.z);
-        const float v1 = T3.SampleLevel(S3, W / 61.0 + 0.37, 0).r - 0.5, v2 = T3.SampleLevel(S3, W / 13.0 + 0.11, 0).r - 0.5, dry = T3.SampleLevel(S3, W / 83.0 + 0.71, 0).r - 0.45;
+        const float v1 = T3.SampleLevel(S3, mul(kTurn1, W) / 61.0 + 0.37, 0).r - 0.5, v2 = T3.SampleLevel(S3, mul(kTurn2, W) / 13.0 + 0.11, 0).r - 0.5, dry = T3.SampleLevel(S3, mul(kTurn3, W) / 83.0 + 0.71, 0).r - 0.45;
         const float k = A.veg.y * leaf, far = foot / (isGround(l) ? max(nv, 0.05) : 1.0);  // gone before a pixel covers more than their detail
         const float f1 = saturate(1.5 - far / 0.8), f2 = saturate(1.5 - far / 0.17);
         a *= clamp(1.0 + k * (1.3 * v1 * f1 + 0.9 * v2 * f2), 0.55, 1.5);
