@@ -159,9 +159,9 @@ TEST(looks_each_have_an_off_switch) {
     air::Settings s;
     s.clouds = s.water = false;
     CHECK(s.looks() && s.any());
-    s.contact = s.soft = s.shore = s.detail = s.shine = s.leaf = s.patches = s.inner = 0.0f;
+    s.shore = s.detail = s.shine = s.leaf = s.patches = 0.0f;
     CHECK(!s.looks() && !s.any());
-    for (float *v : {&s.contact, &s.soft, &s.shore, &s.detail, &s.shine, &s.leaf, &s.patches, &s.inner}) { *v = 0.1f; CHECK(s.looks() && s.any()); *v = 0.0f; }
+    for (float *v : {&s.shore, &s.detail, &s.shine, &s.leaf, &s.patches}) { *v = 0.1f; CHECK(s.looks() && s.any()); *v = 0.0f; }
 }
 
 TEST(distances_are_from_the_eye_not_the_games_camera) {
@@ -185,4 +185,38 @@ TEST(graphics_master_switch_turns_everything_off) {
     CHECK(s.any());
     s.graphics = false;
     CHECK(!s.any());
+}
+
+TEST(graphics_switches_keep_the_numbers_and_give_the_games_own) {
+    air::Settings s;
+    s.clouds = true;
+    s.cloudAmount = 20.0f; s.shine = 0.7f; s.grassTall = 1.6f; s.treeSway = 2.0f; s.cloudLayers = 3;
+    for (int w = 0; w < air::Settings::kSwitches; w++) { CHECK(s.isOn(w)); s.turn(w, false); CHECK(!s.isOn(w)); }
+    const air::Settings a = s.active();
+    CHECK(a.cloudAmount == 0.0f && a.shine == 0.0f && a.grassTall == 1.0f && a.treeSway == 0.0f && a.cloudLayers == 1 && a.mirror == 0.0f && a.murk == 0.0f && !s.looks());
+    for (int w = 0; w < air::Settings::kSwitches; w++) s.turn(w, true);
+    CHECK(s.off == 0 && s.active().shine == 0.7f && s.active().grassTall == 1.6f && s.active().cloudAmount == 20.0f && s.looks());
+}
+
+TEST(cloud_shadows_follow_our_clouds_and_the_clouds_do_not_grow_twice) {
+    auto c = camBlock();
+    c[air::kCloudDark] = 0.35f;
+    const float off[3] = {0, 0, 0};
+    air::Settings s;
+    auto b = c;
+    air::cloudLight(b.data(), s);  // the game's flat clouds: its own shadows
+    CHECK(b == c);
+    s.clouds = true; s.cloudAmount = 20.0f; s.cloudShadow = 0.8f;
+    air::cloudLight(b.data(), s.active());
+    CHECK(b[air::kCloudDark] == 0.8f && std::fabs(b[air::kCloudShare] - 0.56f) < 1e-5f);
+    const air::Params p = air::makeParams(b.data(), off, s, true, true), q = air::makeParams(c.data(), off, s, true);
+    CHECK(std::fabs(p.cld[2] - 0.56f) < 1e-5f && std::fabs(q.cld[2] - p.cld[2]) < 1e-5f && p.sunCol[3] == 0.8f && q.sunCol[3] == 0.8f);
+    s.turn(air::Settings::kShadow, false);  // off: as dark as the game has them
+    b = c;
+    air::cloudLight(b.data(), s.active());
+    CHECK(b[air::kCloudDark] == 0.35f);
+    s.graphics = false;
+    b = c;
+    air::cloudLight(b.data(), s.active());
+    CHECK(b == c);
 }

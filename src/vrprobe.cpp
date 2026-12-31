@@ -41,6 +41,7 @@
 #include "rear_cam_defaults.h"
 #include "aim_depth_dxil.h"
 #include "air.h"
+#include "box_stack.h"
 #include "tree.h"
 #include "core/SDL_core_unsupported.h"
 #include "video/SDL_video_unsupported.h"
@@ -88,7 +89,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test17"
+#define VR_VERSION "v1.1.8-test18"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -484,6 +485,17 @@ static float g_rcShow = 1.0f;   // how strongly it shows now
 static bool g_rcFrameOn = true;  // ini rear_cam_frame: frame with rounded corners around the picture
 // v1.1.8-test3: volumetric clouds, test4: water reflections (air.h), ini air_... and water_...
 static air::Settings g_air;
+// The rows of the graphics tab that hold a number: each can be switched off and on again ([5]) and keeps its number meanwhile.
+struct GfxSwitch { int id, sw; const char *key; };
+static const GfxSwitch kGfx[] = {
+    {206, air::Settings::kAmount, "air_cloud_amount"}, {207, air::Settings::kThick, "air_cloud_thickness"}, {226, air::Settings::kContrast, "air_cloud_contrast"},
+    {227, air::Settings::kShadow, "air_cloud_shadows"}, {228, air::Settings::kLayers, "air_cloud_layers"}, {209, air::Settings::kMirror, "water_reflectivity"},
+    {210, air::Settings::kRipples, "water_ripples"}, {211, air::Settings::kMurk, "water_murkiness"}, {216, air::Settings::kShore, "look_wet_shores"},
+    {217, air::Settings::kDetail, "look_ground_detail"}, {218, air::Settings::kShine, "look_shine"}, {220, air::Settings::kLeaf, "look_leaf_light"},
+    {221, air::Settings::kPatches, "look_plant_patches"}, {223, air::Settings::kGrassTall, "grass_height"}, {225, air::Settings::kTreeSway, "tree_sway"},
+};
+static int gfxSwitch(int id) { for (const GfxSwitch &g : kGfx) if (g.id == id) return g.sw; return -1; }
+static bool g_boxSpread = true;  // ini grade_stick_fix
 static bool g_rcWaterOn = true;  // ini rear_cam_water: water in the picture
 static int g_outlinePct = 100;  // v1.1.6: the game's black outlines, 100 = as wide against the objects as on a monitor (outline_math.h); ini outline_width_pct
 static int g_fovPctH = 100, g_fovPctV = 100;  // v1.0.34: field of view in % of the headset's (View tab); ini fov_horizontal_pct / fov_vertical_pct
@@ -1179,14 +1191,17 @@ static void saveRest() {
     iniPutF("water_ripples", g_air.ripples);
     iniPutF("water_murkiness", g_air.murk);
     iniPutI("air_quality", g_air.quality);
-    iniPutF("look_contact", g_air.contact);
-    iniPutF("look_soft_shadows", g_air.soft);
+    iniPut("look_contact", nullptr);  // gone in v1.1.8
+    iniPut("look_soft_shadows", nullptr);
     iniPutF("look_wet_shores", g_air.shore);
     iniPutF("look_ground_detail", g_air.detail);
     iniPutF("look_shine", g_air.shine);
     iniPutF("look_leaf_light", g_air.leaf);
     iniPutF("look_plant_patches", g_air.patches);
-    iniPutF("look_plant_shade", g_air.inner);
+    iniPut("look_plant_shade", nullptr);
+    iniPutF("air_cloud_shadows", g_air.cloudShadow);
+    iniPutI("air_cloud_layers", g_air.cloudLayers);
+    for (const GfxSwitch &g : kGfx) iniPutI((std::string(g.key) + "_on").c_str(), g_air.isOn(g.sw) ? 1 : 0);
     iniPutF("grass_height", g_air.grassTall);
     iniPutF("grass_sway", g_air.grassSway);
     iniPutF("tree_sway", g_air.treeSway);
@@ -1514,6 +1529,7 @@ static void loadSettings() {
     g_rcFadeS = clampf(iniF("rear_cam_fade_s", 3.0f), 0.0f, 10.0f);
     {
         const air::Settings d;
+        g_boxSpread = iniF("grade_stick_fix", 1.0f) > 0.5f;
         g_air.graphics = iniF("graphics_improvements", 1.0f) > 0.5f;
         g_air.clouds = iniF("air_clouds", 0.0f) > 0.5f;
         g_air.cloudAmount = clampf(iniF("air_cloud_amount", d.cloudAmount), -50.0f, 50.0f);
@@ -1524,14 +1540,14 @@ static void loadSettings() {
         g_air.ripples = clampf(iniF("water_ripples", d.ripples), 0.0f, 1.0f);
         g_air.murk = clampf(iniF("water_murkiness", d.murk), 0.0f, 1.0f);
         g_air.quality = (int)clampf(iniF("air_quality", (float)d.quality), 0.0f, 2.0f);
-        g_air.contact = clampf(iniF("look_contact", d.contact), 0.0f, 1.0f);
-        g_air.soft = clampf(iniF("look_soft_shadows", d.soft), 0.0f, 1.0f);
         g_air.shore = clampf(iniF("look_wet_shores", d.shore), 0.0f, 1.0f);
         g_air.detail = clampf(iniF("look_ground_detail", d.detail), 0.0f, 1.0f);
         g_air.shine = clampf(iniF("look_shine", d.shine), 0.0f, 1.0f);
         g_air.leaf = clampf(iniF("look_leaf_light", d.leaf), 0.0f, 1.0f);
         g_air.patches = clampf(iniF("look_plant_patches", d.patches), 0.0f, 1.0f);
-        g_air.inner = clampf(iniF("look_plant_shade", d.inner), 0.0f, 1.0f);
+        g_air.cloudShadow = clampf(iniF("air_cloud_shadows", d.cloudShadow), 0.0f, 1.0f);
+        g_air.cloudLayers = (int)clampf(iniF("air_cloud_layers", (float)d.cloudLayers), 1.0f, 3.0f);
+        for (const GfxSwitch &g : kGfx) g_air.turn(g.sw, iniF((std::string(g.key) + "_on").c_str(), 1.0f) > 0.5f);
         g_air.grassTall = clampf(iniF("grass_height", d.grassTall), 0.5f, 2.0f);
         g_air.grassSway = clampf(iniF("grass_sway", d.grassSway), 0.0f, 3.0f);
         g_air.treeSway = clampf(iniF("tree_sway", d.treeSway), 0.0f, 3.0f);
@@ -2462,6 +2478,7 @@ static unsigned long long g_airShadowFrame = ~0ull, g_airFrame = ~0ull;  // g_ai
 static unsigned g_airDrawn = 0;
 static bool g_replaySky = false;  // the right-eye replay is drawing the sky
 static bool airOwnClouds() { return g_air.graphics && g_air.clouds && g_airR.ready() && g_airFrame != ~0ull && g_frame - g_airFrame < 5; }  // the game's flat ones are left out
+static bool g_cloudLit = false;  // this frame's camera blocks went through air::cloudLight
 static const int kCloudCover = 123;  // float in the camera block: the game's share of cloud
 static std::unordered_map<SDL_GPUGraphicsPipeline *, WaterPipeInfo> g_waterInfo;
 // Water diagnostics: water draws and instances (visible water cells, culled by the game against its own camera) per frame.
@@ -2493,7 +2510,7 @@ static void waterBlock(const float *src, size_t nfl, int eye, float *out) {
     const float *e = g_eyeOffW[eye & 1];
     out[64] += e[0]; out[65] += e[1]; out[66] += e[2];
     for (int r = 0; r < 4; r++) out[12 + r] += out[r] * e[0] + out[4 + r] * e[1] + out[8 + r] * e[2];
-    if (nfl == 532 && g_air.graphics) air::murkWater(out, g_air.murk);
+    if (nfl == 532 && g_air.graphics) air::murkWater(out, g_air.active().murk);
     static int logged = 0;
     if (logged < 3 && (e[0] != 0.0f || e[1] != 0.0f || e[2] != 0.0f) && (g_frame % 300) == 0) {
         logged++;
@@ -3259,7 +3276,7 @@ static bool patchDrawBlock(float *f) {
 // parts (levers, the loader boom, the dump bed) and drifted with them. The rows are read as the game uploads them: the buffer
 // bound while the part block is pushed is the row buffer, uploads into it are remembered by transfer buffer, and that transfer
 // buffer's bytes are copied when the game unmaps it the next time. The rows near the camera feed the cab lock like draw blocks.
-struct TbSpan { Uint32 lo = 0xffffffffu, hi = 0; std::vector<unsigned char> snap; Uint32 snapLo = 0; bool snapOk = false; };
+struct TbSpan { Uint32 lo = 0xffffffffu, hi = 0; std::vector<unsigned char> snap; Uint32 snapLo = 0; bool snapOk = false; int phase = -1; };  // phase: where its 96-byte rows begin, -2: nowhere in particular
 static std::unordered_map<SDL_GPUTransferBuffer *, void *> g_tbPtr;     // mapped transfer buffers
 static std::unordered_map<SDL_GPUTransferBuffer *, TbSpan> g_tbPart;    // transfer buffers that feed the part rows
 static transfer::Sizes g_tbSize;                                        // every transfer buffer of the game
@@ -4647,7 +4664,7 @@ static void airDraw(SDL_GPUCommandBuffer *cmd, const AirPass &a) {
     const Uint32 w = ci->second.width, h = ci->second.height;
     const bool water = g_air.water && g_airWaterFrame == g_frame && (ci->second.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER);
     for (int e = 0; e < 2; e++) {
-        air::Params p = air::makeParams(g_fragCam[e].data(), g_vwOff[e], g_air, shadow != nullptr);
+        air::Params p = air::makeParams(g_fragCam[e].data(), g_vwOff[e], g_air, shadow != nullptr, g_cloudLit);
         p.look2[1] = g_inVeh && g_cplMode == 2 ? 1.8f : 0.0f;  // from the seat: no sky mirrored in the cab
         // the eye's place in the world, whichever pass pushed the block last (those with depth keep the game camera's): waves and dirt must lie at
         // the same place for both eyes
@@ -4666,15 +4683,16 @@ static void airDraw(SDL_GPUCommandBuffer *cmd, const AirPass &a) {
     static bool lookTold = false;
     if (g_air.looks() && !lookTold) {
         lookTold = true;
-        const air::Params p = air::makeParams(g_fragCam[0].data(), g_vwOff[0], g_air, shadow != nullptr);
-        logf("looks: contact shadows %.2f, soft shadows %.2f, wet shores %.2f, ground detail %.2f, shine %.2f, light through leaves %.2f, patches %.2f, inner shade %.2f; %s, %u ground, %u machine, %u tree and %u grass pipelines marked%s, shadow map texel %.3f m, depth %.0f m",
-             g_air.contact, g_air.soft, g_air.shore, g_air.detail, g_air.shine, g_air.leaf, g_air.patches, g_air.inner, g_airR.looksReady() ? "ready" : "NOT ready", (unsigned)g_groundPipe.size(), (unsigned)g_machPipe.size(), (unsigned)g_treePipe.size(), (unsigned)g_grassPipe.size(), a.lit ? "" : ", scene texture NOT found", p.look3[0], p.look2[3]);
+        const air::Params p = air::makeParams(g_fragCam[0].data(), g_vwOff[0], g_air, shadow != nullptr, g_cloudLit);
+        const air::Settings now = g_air.active();
+        logf("looks: wet shores %.2f, ground detail %.2f, shine %.2f, light through leaves %.2f, patches %.2f; %s, %u ground, %u machine, %u tree and %u grass pipelines marked%s, shadow map texel %.3f m, depth %.0f m",
+             now.shore, now.detail, now.shine, now.leaf, now.patches, g_airR.looksReady() ? "ready" : "NOT ready", (unsigned)g_groundPipe.size(), (unsigned)g_machPipe.size(), (unsigned)g_treePipe.size(), (unsigned)g_grassPipe.size(), a.lit ? "" : ", scene texture NOT found", p.look3[0], p.look2[3]);
     }
     if (g_airDrawn++ == 0 || g_airDrawn % 5400 == 0) {
         Uint32 lw, lh;
         air::lowSize(g_air.quality, w, h, lw, lh);
-        logf("clouds and water: %u frames, water in %u; clouds %s at %ux%u for %ux%u (the game's share %.2f %+.0f %%, base %.0f m, %.0f m thick), reflections %s (%.2f, ripples %.2f), shadow map %s, eye at %.1f %.1f %.1f, sun %.2f %.2f %.2f",
-             g_airDrawn, waterFrames, g_air.clouds ? "on" : "off", lw, lh, w, h, gc[kCloudCover], g_air.cloudAmount, gc[128], g_air.cloudThick, g_air.water ? "on" : "off", g_air.mirror, g_air.ripples,
+        logf("clouds and water: %u frames, water in %u; clouds %s at %ux%u for %ux%u (share %.2f, set %+.0f %%, %d layers, shadows %.2f, base %.0f m, %.0f m thick), reflections %s (%.2f, ripples %.2f), shadow map %s, eye at %.1f %.1f %.1f, sun %.2f %.2f %.2f",
+             g_airDrawn, waterFrames, g_air.clouds ? "on" : "off", lw, lh, w, h, gc[kCloudCover], g_air.active().cloudAmount, g_air.active().cloudLayers, gc[air::kCloudDark], gc[128], g_air.cloudThick, g_air.water ? "on" : "off", g_air.mirror, g_air.ripples,
              shadow ? "yes" : "no", gc[64], gc[65], gc[66], gc[72], gc[73], gc[74]);
     }
 }
@@ -5111,13 +5129,13 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
     {171, 196, 197, 178, 198, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
-    {219, 214, 215, 216, 217, 218, 220, 221, 222, 223, 225, 211, 208, 209, 210, 205, 206, 207, 226, 213, -1},  // all of it on/off; contact shadows, soft shadows, wet shores, ground detail, shine; plants: light through leaves, patches, inner shade, grass height, tree sway (grass sway, 224, only in the ini: the game has its own); water: murkiness, reflections, reflectivity, ripples; clouds: on, amount, thickness; quality
+    {219, 216, 217, 218, 220, 221, 223, 225, 211, 208, 209, 210, 205, 228, 206, 207, 226, 227, 213, -1},  // all of it on/off; wet shores, ground detail, vehicles; plants: light through leaves, patches, grass height, tree sway (grass sway, 224, only in the ini: the game has its own); water: murkiness, reflections, reflectivity, waves; clouds: on, layers, amount, thickness, contrast, their shadows; quality
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
     if (id == 17 || id == 27 || id == 19) return !(g_camHook && gamecam::status() == 2);
     if (id == 225 && !g_treeVs) return false;  // another version of the game's shaders
-    if ((id >= 205 && id <= 218) || (id >= 220 && id <= 226)) return g_air.graphics;  // everything under the master switch
+    if ((id >= 205 && id <= 218) || (id >= 220 && id <= 228)) return g_air.graphics;  // everything under the master switch
     return true;
 }
 static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the end)
@@ -5127,8 +5145,15 @@ static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the 
 }
 static int tabCount(int t) { int n = 0; while (tabItem(t, n) > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
 static int panelCurItem() { return tabItem(g_panelTab, g_panelSel); }
-static float &lookValue(int id, air::Settings &s = g_air) { return id == 214 ? s.contact : id == 215 ? s.soft : id == 216 ? s.shore : id == 217 ? s.detail : id == 220 ? s.leaf : id == 221 ? s.patches : id == 222 ? s.inner : id == 223 ? s.grassTall : id == 224 ? s.grassSway : id == 225 ? s.treeSway : id == 226 ? s.cloudContrast : s.shine; }
+static float &lookValue(int id, air::Settings &s = g_air) { return id == 216 ? s.shore : id == 217 ? s.detail : id == 220 ? s.leaf : id == 221 ? s.patches : id == 223 ? s.grassTall : id == 224 ? s.grassSway : id == 225 ? s.treeSway : id == 226 ? s.cloudContrast : id == 227 ? s.cloudShadow : id == 209 ? s.mirror : id == 210 ? s.ripples : id == 211 ? s.murk : s.shine; }
 static float lookDefault(int id) { air::Settings d; return lookValue(id, d); }
+// "Off", or the number. Those that do nothing at 0 are off there too.
+static bool gfxOff(int id) { const int sw = gfxSwitch(id); return !g_air.isOn(sw) || (id != 206 && id != 207 && id != 223 && id != 228 && lookValue(id) <= 0.0f); }
+static void gfxToggle(int id) {
+    const bool on = gfxOff(id);
+    g_air.turn(gfxSwitch(id), on);
+    if (on && gfxOff(id)) lookValue(id) = lookDefault(id);  // stood at 0
+}
 static bool rcTabOpen() { return g_panelTab == 11; }
 // v1.0.24: on the monitor (flat edition, or flat mode of the VR edition) the menu is drawn over the game, with only the SimHub, FFB and
 // FFB fx tabs.
@@ -5387,26 +5412,25 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 192: snprintf(name, ns, "%s", tr("item.rear_cam_contrast", "Picture contrast")); snprintf(val, vs, "%.0f %%", rcS().contrast); break;
         case 193: snprintf(name, ns, "%s", tr("item.rear_cam_sat", "Picture colour")); snprintf(val, vs, "%.0f %%", rcS().sat); break;
         case 205: snprintf(name, ns, "%s  [5]", tr("item.air_clouds", "Volumetric clouds")); snprintf(val, vs, "%s", g_air.clouds ? sOn : sOff); break;
-        case 206: snprintf(name, ns, "%s", tr("item.air_amount", "Cloud amount")); if (g_air.cloudAmount != 0.0f) snprintf(val, vs, "%+.0f %%", g_air.cloudAmount); else snprintf(val, vs, "%s", tr("val.as_game", "As the game")); break;
-        case 226: snprintf(name, ns, "%s  [5]", tr("item.air_contrast", "Cloud contrast")); snprintf(val, vs, "%.0f %%", g_air.cloudContrast * 100.0f); break;
-        case 207: snprintf(name, ns, "%s", tr("item.air_thick", "Cloud thickness")); snprintf(val, vs, "%.0f m", g_air.cloudThick); break;
+        case 206: snprintf(name, ns, "%s  [5]", tr("item.air_amount", "Cloud amount")); if (gfxOff(206)) snprintf(val, vs, "%s", sOff); else if (g_air.cloudAmount != 0.0f) snprintf(val, vs, "%+.0f %%", g_air.cloudAmount); else snprintf(val, vs, "%s", tr("val.as_game", "As the game")); break;
+        case 226: snprintf(name, ns, "%s  [5]", tr("item.air_contrast", "Cloud contrast")); if (gfxOff(226)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(226) * 100.0f); break;
+        case 207: snprintf(name, ns, "%s  [5]", tr("item.air_thick", "Cloud thickness")); if (gfxOff(207)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f m", g_air.cloudThick); break;
         case 208: snprintf(name, ns, "%s  [5]", tr("item.water_refl", "Water reflections")); snprintf(val, vs, "%s", g_air.water ? sOn : sOff); break;
-        case 209: snprintf(name, ns, "%s", tr("item.water_mirror", "Water: reflectivity")); snprintf(val, vs, "%.0f %%", g_air.mirror * 100.0f); break;
-        case 210: snprintf(name, ns, "%s", tr("item.water_ripples", "Water: waves")); snprintf(val, vs, "%.0f %%", g_air.ripples * 100.0f); break;
-        case 211: snprintf(name, ns, "%s", tr("item.water_murk", "Water: murkiness")); snprintf(val, vs, "%.0f %%", g_air.murk * 100.0f); break;
+        case 209: snprintf(name, ns, "%s  [5]", tr("item.water_mirror", "Water: reflectivity")); if (gfxOff(209)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(209) * 100.0f); break;
+        case 210: snprintf(name, ns, "%s  [5]", tr("item.water_ripples", "Water: waves")); if (gfxOff(210)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(210) * 100.0f); break;
+        case 211: snprintf(name, ns, "%s  [5]", tr("item.water_murk", "Water: murkiness")); if (gfxOff(211)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(211) * 100.0f); break;
         case 219: snprintf(name, ns, "%s  [5]", tr("item.graphics_all", "Graphics improvements")); snprintf(val, vs, "%s", g_air.graphics ? sOn : sOff); break;
-        case 214: snprintf(name, ns, "%s  [5]", tr("item.look_contact", "Contact shadows")); if (g_air.contact > 0.0f) snprintf(val, vs, "%.0f %%", g_air.contact * 100.0f); else snprintf(val, vs, "%s", sOff); break;
-        case 215: snprintf(name, ns, "%s  [5]", tr("item.look_soft_shadows", "Soft shadow edges")); if (g_air.soft > 0.0f) snprintf(val, vs, "%.0f %%", g_air.soft * 100.0f); else snprintf(val, vs, "%s", sOff); break;
-        case 216: snprintf(name, ns, "%s  [5]", tr("item.look_wet_shores", "Wet shorelines")); if (g_air.shore > 0.0f) snprintf(val, vs, "%.0f %%", g_air.shore * 100.0f); else snprintf(val, vs, "%s", sOff); break;
-        case 217: snprintf(name, ns, "%s  [5]", tr("item.look_ground_detail", "Ground detail")); if (g_air.detail > 0.0f) snprintf(val, vs, "%.0f %%", g_air.detail * 100.0f); else snprintf(val, vs, "%s", sOff); break;
-        case 218: snprintf(name, ns, "%s  [5]", tr("item.look_shine", "Vehicle shader")); if (g_air.shine > 0.0f) snprintf(val, vs, "%.0f %%", g_air.shine * 100.0f); else snprintf(val, vs, "%s", sOff); break;
-        case 220: snprintf(name, ns, "%s  [5]", tr("item.look_leaf_light", "Light through leaves")); if (g_air.leaf > 0.0f) snprintf(val, vs, "%.0f %%", g_air.leaf * 100.0f); else snprintf(val, vs, "%s", sOff); break;
-        case 221: snprintf(name, ns, "%s  [5]", tr("item.look_plant_patches", "Grass and tree colour patches")); if (g_air.patches > 0.0f) snprintf(val, vs, "%.0f %%", g_air.patches * 100.0f); else snprintf(val, vs, "%s", sOff); break;
-        case 222: snprintf(name, ns, "%s  [5]", tr("item.look_plant_shade", "Shade in grass and trees")); if (g_air.inner > 0.0f) snprintf(val, vs, "%.0f %%", g_air.inner * 100.0f); else snprintf(val, vs, "%s", sOff); break;
-        case 223: snprintf(name, ns, "%s  [5]", tr("item.grass_height", "Grass height")); snprintf(val, vs, "%.0f %%", g_air.grassTall * 100.0f); break;
-        case 224: snprintf(name, ns, "%s  [5]", tr("item.grass_sway", "Grass sway in the wind")); snprintf(val, vs, "%.0f %%", g_air.grassSway * 100.0f); break;
-        case 225: snprintf(name, ns, "%s  [5]", tr("item.tree_sway", "Tree sway in the wind")); if (g_air.treeSway > 0.0f) snprintf(val, vs, "%.0f %%", g_air.treeSway * 100.0f); else snprintf(val, vs, "%s", sOff); break;
-        case 213: { const char *q[] = {tr("val.low", "Low"), tr("val.medium", "Medium"), tr("val.high", "High")}; snprintf(name, ns, "%s", tr("item.air_quality", "Graphics quality")); snprintf(val, vs, "%s", q[g_air.quality]); break; }
+        case 216: snprintf(name, ns, "%s  [5]", tr("item.look_wet_shores", "Wet shorelines")); if (gfxOff(216)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(216) * 100.0f); break;
+        case 217: snprintf(name, ns, "%s  [5]", tr("item.look_ground_detail", "Ground detail")); if (gfxOff(217)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(217) * 100.0f); break;
+        case 218: snprintf(name, ns, "%s  [5]", tr("item.look_shine", "Vehicle shader")); if (gfxOff(218)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(218) * 100.0f); break;
+        case 220: snprintf(name, ns, "%s  [5]", tr("item.look_leaf_light", "Light through leaves")); if (gfxOff(220)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(220) * 100.0f); break;
+        case 221: snprintf(name, ns, "%s  [5]", tr("item.look_plant_patches", "Grass and tree colour patches")); if (gfxOff(221)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(221) * 100.0f); break;
+        case 223: snprintf(name, ns, "%s  [5]", tr("item.grass_height", "Grass height")); if (gfxOff(223)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(223) * 100.0f); break;
+        case 224: snprintf(name, ns, "%s", tr("item.grass_sway", "Grass sway in the wind")); snprintf(val, vs, "%.0f %%", g_air.grassSway * 100.0f); break;
+        case 227: snprintf(name, ns, "%s  [5]", tr("item.air_shadows", "Cloud shadows")); if (gfxOff(227)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", g_air.cloudShadow * 100.0f); break;
+        case 228: snprintf(name, ns, "%s  [5]", tr("item.air_layers", "Cloud layers")); if (gfxOff(228)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%d", g_air.cloudLayers); break;
+        case 225: snprintf(name, ns, "%s  [5]", tr("item.tree_sway", "Tree sway in the wind")); if (gfxOff(225)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(225) * 100.0f); break;
+        case 213: { const char *q[] = {tr("val.low", "Low"), tr("val.medium", "Medium"), tr("val.high", "High")}; snprintf(name, ns, "%s  [5]", tr("item.air_quality", "Graphics quality")); snprintf(val, vs, "%s", q[g_air.quality]); break; }
         case 198: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_in_veh", "Camera in this vehicle")); snprintf(val, vs, "%s", rcS().on ? sOn : sOff); break;
         case 194: snprintf(name, ns, "%s  [5]", tr("item.rear_cam_flip", "Mirror the picture")); snprintf(val, vs, "%s", rcS().flip ? sOn : sOff); break;
         case 195: snprintf(name, ns, "%s", tr("item.rear_cam_reset", "Reset this vehicle's settings")); break;
@@ -5501,6 +5525,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
 }
 static bool g_adjFine = false;  // v1.0.7: Shift held (or Shift + numpad 4 / 6, which Windows turns into the arrow keys): finer music-card steps
 static void panelAdjust(int i, int d) {
+    if (gfxSwitch(i) >= 0) g_air.turn(gfxSwitch(i), true);  // a new number: on again
     const bool fine = g_adjFine || (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     switch (i) {
         case 1: g_pitchOff = clampf(g_pitchOff + 1.0f * d, -60.0f, 60.0f); break;
@@ -5650,17 +5675,15 @@ static void panelAdjust(int i, int d) {
         }
         case 194: { RcSet &r = rcEdit(); r.flip = !r.flip; break; }
         case 219: g_air.graphics = !g_air.graphics; break;
+        case 228: g_air.cloudLayers = (int)clampf((float)(g_air.cloudLayers + d), 1.0f, 3.0f); break;
         case 205: g_air.clouds = !g_air.clouds; break;
         case 206: g_air.cloudAmount = clampf(g_air.cloudAmount + (fine ? 1.0f : 5.0f) * d, -50.0f, 50.0f); break;
         case 207: g_air.cloudThick = clampf(g_air.cloudThick + (fine ? 5.0f : 25.0f) * d, 50.0f, 400.0f); break;
         case 208: g_air.water = !g_air.water; break;
-        case 209: g_air.mirror = clampf(std::round(g_air.mirror * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
-        case 210: g_air.ripples = clampf(std::round(g_air.ripples * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
-        case 211: g_air.murk = clampf(std::round(g_air.murk * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break;
         case 223: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.5f, 2.0f); break; }
         case 226: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 2.0f); break; }
         case 224: case 225: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 3.0f); break; }
-        case 220: case 221: case 222: case 214: case 215: case 216: case 217: case 218: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break; }
+        case 209: case 210: case 211: case 216: case 217: case 218: case 220: case 221: case 227: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break; }
         case 213: g_air.quality = (int)clampf((float)(g_air.quality + d), 0.0f, 2.0f); break;
         case 198: { RcSet &r = rcEdit(); r.on = !r.on; break; }
         case 182: case 183: case 184: case 185: case 186: case 187: rcMoveScreen(i, d, fine); break;
@@ -5736,8 +5759,8 @@ static void panelAction(int i) {
     else if (i == 219) { g_air.graphics = !g_air.graphics; logf("graphics improvements: %s", g_air.graphics ? "on" : "off"); }
     else if (i == 205) { g_air.clouds = !g_air.clouds; logf("clouds: %s", g_air.clouds ? "on" : "off"); }
     else if (i == 208) { g_air.water = !g_air.water; logf("water reflections: %s", g_air.water ? "on" : "off"); }
-    else if (i >= 223 && i <= 226) { lookValue(i) = lookDefault(i); logf("looks: item %d %.2f", i, lookValue(i)); }
-    else if ((i >= 214 && i <= 218) || (i >= 220 && i <= 222)) { float &v = lookValue(i); v = v > 0.0f ? 0.0f : lookDefault(i); logf("looks: item %d %.2f", i, v); }
+    else if (gfxSwitch(i) >= 0) { gfxToggle(i); logf("graphics: item %d %s", i, gfxOff(i) ? "off" : "on"); }
+    else if (i == 213) g_air.quality = (g_air.quality + 1) % 3;
     else if (i == 198) { RcSet &r = rcEdit(); r.on = !r.on; logf("reverse camera: %s in cab %d", r.on ? "used" : "not used", g_rcCabCur + 1); }
     else if (i == 195) rcReset();
     else if (i == 104) g_gameClock = !g_gameClock;
@@ -6141,8 +6164,9 @@ static void drawPanel() {
                 const std::string v = val;
                 const char *sOn = i18n::tr("val.on", "On"), *sOff = i18n::tr("val.off", "Off");
                 const bool isToggle = id != 9 && id != 54 && id != 70 && (v == sOn || v == sOff || v.rfind(std::string(sOff) + " (", 0) == 0);  // "Off", "Off (held)"; not "Non reconnu"
-                if (isToggle) {
-                    const bool on = v == sOn;
+                const bool withBox = gfxSwitch(id) >= 0 && !isToggle;  // switched on, and its number beside the box
+                if (isToggle || withBox) {
+                    const bool on = withBox || v == sOn;
                     Pen box(cInk, 2.5f);
                     g.DrawRectangle(&box, 702.0f, y + 1.0f, 26.0f, 26.0f);
                     if (on) {
@@ -6154,6 +6178,8 @@ static void drawPanel() {
                     }
                     g_panelHits.push_back({694.0f, y - 3.0f, 738.0f, y + 31.0f, 5, row});
                     valStart = 694;
+                }
+                if (isToggle) {
                     if (id == 3 && g_fpOn && g_inVeh) {
                         const std::wstring w = i18n::trWS("panel.paused_in_veh", L"PAUSED IN VEHICLE");
                         text(w, fHint, cRed, 694 - 240, y + 6, 240, StringAlignmentFar);
@@ -6182,12 +6208,12 @@ static void drawPanel() {
                 } else {
                     const std::wstring vv = wide(val);
                     const bool adj = rowAdjustable(id);
-                    const float rx1 = adj ? 690.0f : 728.0f;
+                    const float rx1 = withBox ? 648.0f : adj ? 690.0f : 728.0f;
                     text(vv, fVal, cInk, rx1 - 300, y + 1, 300, StringAlignmentFar);
                     const float tw = textW(vv, fVal);
                     valStart = rx1 - tw - 4;
                     if (adj) {
-                        const float lx = valStart - 30.0f, rx = 698.0f;
+                        const float lx = valStart - 30.0f, rx = rx1 + 8.0f;
                         g_panelHits.push_back({lx, y - 3.0f, rx + 30.0f, y + 31.0f, 6, row});  // v0.9.98: the value control (wheel changes it here only)
                         auto arrowBtn = [&](float x0, bool left, int kind) {
                             const bool hot = mcIn(x0, y - 3.0f, x0 + 30.0f, y + 31.0f);
@@ -10912,6 +10938,25 @@ static bool SDLCALL H_SDL_WaitForGPUIdle(SDL_GPUDevice *dev) {
     g_tfGWaitN++;
     return r;
 }
+// v1.1.8-test18: grade sticks flickered where their colour bands and the ribbon's knot lie in one plane (box_stack.h). Only the rows the graphics
+// card gets are changed: the copy keeps the game's sizes, by which the cab lock knows its parts.
+static void spreadBoxes(const TbSpan &sp, unsigned char *mapped) {
+    static std::vector<boxes::Box> work;
+    const Uint32 skip = ((Uint32)sp.phase + 96 - sp.snapLo % 96) % 96;
+    if (sp.snap.size() < skip + 96u || (sp.snapLo + skip) % 4) return;
+    const double t0 = qpcNow();
+    const float *rows = (const float *)(sp.snap.data() + skip);
+    const int n = (int)((sp.snap.size() - skip) / 96);
+    const int wide = boxes::spread(rows, n, work, [&](int row, const float *m) { memcpy(mapped + sp.snapLo + skip + (size_t)row * 96, m, 48); });
+    static int most = 0, logs = 0;
+    static double slow = 0.0;
+    const double ms = qpcToMs(qpcNow() - t0);
+    if ((wide > most || ms > slow * 1.5 + 0.2) && logs < 20) {
+        logs++;
+        most = (std::max)(most, wide); slow = (std::max)(slow, ms);
+        logf("grade sticks: %d boxes with shared faces set apart (%d thin ones among %d parts, %.2f ms)", wide, (int)work.size(), n, ms);
+    }
+}
 static void SDLCALL H_SDL_UnmapGPUTransferBuffer(SDL_GPUDevice *dev, SDL_GPUTransferBuffer *tb) {
     {
         Lock l;
@@ -10927,6 +10972,7 @@ static void SDLCALL H_SDL_UnmapGPUTransferBuffer(SDL_GPUDevice *dev, SDL_GPUTran
                 g_tfCopyB += (double)(sp.hi - sp.lo);
                 sp.snapLo = sp.lo;
                 sp.snapOk = true;
+                if (g_boxSpread && sp.phase >= 0) spreadBoxes(sp, (unsigned char *)it->second);
             }
             g_tbPtr.erase(it);
         }
@@ -10940,6 +10986,9 @@ static void SDLCALL H_SDL_UploadToGPUBuffer(SDL_GPUCopyPass *cp, const SDL_GPUTr
         Lock l;
         TbSpan &sp = g_tbPart[src->transfer_buffer];
         const Uint32 lo = src->offset, hi = src->offset + dst->size;
+        const int ph = dst->offset % 96 == 0 && dst->size % 96 == 0 ? (int)(lo % 96) : -2;
+        if (sp.phase >= 0 && ph != sp.phase) { static int told = 0; if (told++ < 3) logf("grade sticks: the rows do not keep their place in the buffer (%d, %d), left as they are", sp.phase, ph); }
+        sp.phase = sp.phase == -1 || sp.phase == ph ? ph : -2;
         if (sp.snapOk && lo >= sp.snapLo && hi <= sp.snapLo + (Uint32)sp.snap.size() && (dst->offset % 96) == 0 && (dst->size % 96) == 0) {
             const size_t first = dst->offset / 96, cnt = dst->size / 96;
             if (pb->frame != g_frame) { pb->rows.clear(); pb->frame = g_frame; }
@@ -11020,8 +11069,9 @@ static void SDLCALL H_SDL_PushGPUVertexUniformData(SDL_GPUCommandBuffer *a, Uint
     float buf[kCamMax / 4], plants[532];
     if (b == 0 && c && d == sizeof plants && g_xrOk && !g_flat && !g_flatOnly && g_air.graphics) {  // grass and trees: in every pass alike (picture, shadows, mirrors)
         memcpy(plants, c, sizeof plants);
-        air::grassBlock(plants, g_air.grassTall, g_air.grassSway);
-        plants[tree::kSway] = g_treeVs ? g_air.treeSway : 0.0f;
+        const air::Settings now = g_air.active();
+        air::grassBlock(plants, now.grassTall, now.grassSway);
+        plants[tree::kSway] = g_treeVs ? now.treeSway : 0.0f;
         c = plants;
         static bool told = false;
         static float at[4] = {};
@@ -11046,7 +11096,11 @@ static void SDLCALL H_SDL_PushGPUVertexUniformData(SDL_GPUCommandBuffer *a, Uint
     g_real.SDL_PushGPUVertexUniformData(a, b, use, d);
 }
 static void SDLCALL H_SDL_PushGPUFragmentUniformData(SDL_GPUCommandBuffer *a, Uint32 b, const void *c, Uint32 d) {
-    float buf[kCamMax / 4];
+    float buf[kCamMax / 4], lit[532];
+    if (b == 0 && c && d == sizeof lit && g_xrOk && !g_flat && !g_flatOnly) {  // the shadows of our clouds: in the picture and the mirrors alike
+        g_cloudLit = airOwnClouds();
+        if (g_cloudLit) { memcpy(lit, c, sizeof lit); air::cloudLight(lit, g_air.active()); c = lit; }
+    }
     const void *use = c;
     { Lock l; if (c) { if (g_collect) scanUniform("FRAG", a, b, c, d); if (g_dual) recPush(a, 1, b, c, d); use = maybePatch(a, c, d, buf, 1, b);
         if (g_rcCapFrom != ~0ull && b < 4 && d <= 65536) g_cmd[a].sent[1][b].assign((const unsigned char *)use, (const unsigned char *)use + d); } }

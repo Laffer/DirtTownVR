@@ -148,7 +148,7 @@ int main(int argc, char **argv) {
     float yaw = 0, pitch = 0, tanv = 0.9f; float level = -2.6f; int shots = 0; bool raw = false;
     for (int i = 5; i < argc; i++) {
         const std::string a = argv[i]; const size_t e = a.find('='); const std::string k = a.substr(0, e); const float v = (float)atof(a.c_str() + e + 1);
-        if (k == "clouds") s.clouds = v != 0; else if (k == "contrast") s.cloudContrast = v; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "reach") reach = v != 0; else if (k == "meadow") meadow = v != 0; else if (k == "leaf") s.leaf = v; else if (k == "patches") s.patches = v; else if (k == "inner") s.inner = v; else if (k == "contact") s.contact = v; else if (k == "soft") s.soft = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
+        if (k == "clouds") s.clouds = v != 0; else if (k == "shadow") s.cloudShadow = v; else if (k == "layers") s.cloudLayers = (int)v; else if (k == "contrast") s.cloudContrast = v; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "reach") reach = v != 0; else if (k == "meadow") meadow = v != 0; else if (k == "leaf") s.leaf = v; else if (k == "patches") s.patches = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
         else if (k == "q") s.quality = (int)v; else if (k == "yaw") yaw = v; else if (k == "pitch") pitch = v; else if (k == "tan") tanv = v; else if (k == "time") shots = (int)v; else if (k == "raw") raw = v != 0;
         else if (k == "t") cam[70] += v; else if (k == "x") cam[64] += v; else if (k == "sunup") { cam[73] = v; }
     }
@@ -257,13 +257,13 @@ int main(int argc, char **argv) {
         const air::Settings def = s;
         for (int q = 0; q < 3; q++) {
             printf("quality %d, ms per eye:", q);
-            for (int k = 0; k < 8; k++) {
+            for (int k = 0; k < 6; k++) {
                 s = def; s.quality = q;
-                if (k != 7 && k != 6) { s.leaf = s.patches = s.inner = 0; } if (k != 7) { if (k != 1) s.contact = 0; if (k != 2) s.soft = 0; if (k != 3) s.shore = 0; if (k != 4) s.detail = 0; if (k != 5) s.shine = 0; }
+                if (k != 5) { if (k != 4) s.leaf = s.patches = 0; if (k != 1) s.shore = 0; if (k != 2) s.detail = 0; if (k != 3) s.shine = 0; }
                 p = air::makeParams(cam, off, s, true);
                 for (int i = 0; i < 6; i++) frame(20);
                 const Uint64 a = SDL_GetTicksNS(); for (int i = 0; i < 5; i++) frame(20); const Uint64 b = SDL_GetTicksNS();
-                static const char *nm[] = {"none", "contact", "soft", "shore", "detail", "shine", "plants", "all"};
+                static const char *nm[] = {"none", "shore", "detail", "shine", "plants", "all"};
                 printf(" %s %.2f", nm[k], (b - a) / 1e8);
             }
             printf("\n");

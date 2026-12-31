@@ -8,7 +8,7 @@ struct AirParams {
     float4 cld2;                // size of the pattern (m), edge softness, wind x, wind z (m/s)
     float4 cld3;                // steps, light steps, clouds in reflections: 0 none, 1 the game's flat ones, 2 ours; the game's amount
     float4 lit, shade;          // cloud colours in the sun and in shade
-    float4 sunDir, sunCol;
+    float4 sunDir, sunCol;      // sunCol.w: how dark the shadows of the clouds are, 0..1
     float4 map;                 // cloud pattern map: centre x, z (moves with the wind), half size (m), 1 / its texels
     float4 size;                // low resolution w, h, full resolution w, h
     float4 shMain, shFar;       // the game's shadow map: main part, far part
@@ -19,11 +19,11 @@ struct AirParams {
     float4 wsize;               // reflection picture w, h
     column_major float4x4 lightVP, farVP;
     float4 vm0, vm1, vm2;       // from the camera's axes to the world's
-    float4 look;                // contact shadows, soft shadow edges, wet shores, ground detail, each 0..1
-    float4 look2;               // shine 0..1, nearest it is drawn (m), samples, metres in the depth of the shadow map
-    float4 look3;               // size of a shadow map texel (m), half-size picture w, h, angle of a full pixel
+    float4 look;                // layers of cloud 1..3, -, wet shores, ground detail, each 0..1
+    float4 look2;               // shine 0..1, nearest it is drawn (m)
+    float4 look3;               // -, half-size picture w, h, angle of a full pixel
     float4 gnd;                 // light from the ground
-    float4 veg;                 // light through leaves, patches of colour, shade inside grass and trees, each 0..1
+    float4 veg;                 // light through leaves, patches of colour, each 0..1
 };
 cbuffer A : register(b0, space3) { AirParams A; };
 
@@ -51,33 +51,58 @@ float valueNoise(float2 p) {
     const float2 i = floor(p), f = frac(p), u = f * f * (3.0 - 2.0 * f);
     return lerp(lerp(cellHash(i), cellHash(i + float2(1, 0)), u.x), lerp(cellHash(i + float2(0, 1)), cellHash(i + float2(1, 1)), u.x), u.y);
 }
-float fs_map(VOut v) : SV_Target0 {
-    float2 p = (A.map.xy + (v.uv * 2.0 - 1.0) * A.map.z) / max(A.cld2.x, 1.0);
+float pattern(float2 p) {
     float n = 0.0, a = 0.5;
     for (int i = 0; i < 3; i++) { n += valueNoise(p) * a; p = p * 2.03 + 17.0; a *= 0.5; }
     return n * 1.142857;
 }
+float2 fs_map(VOut v) : SV_Target0 {  // x: the game's pattern, y: one of our own, wider, for the layer above
+    const float2 w = A.map.xy + (v.uv * 2.0 - 1.0) * A.map.z;
+    return float2(pattern(w / max(A.cld2.x, 1.0)), pattern(float2(0.82 * w.x + 0.57 * w.y, 0.82 * w.y - 0.57 * w.x) / (2.3 * max(A.cld2.x, 1.0)) + 311.7));
+}
 
 // ---- clouds
-float cloudAt(float3 p, bool fine) {
-    const float h = (p.y - A.cld.x) / A.cld.y;
-    if (h <= 0.0 || h >= 1.0) return 0.0;
+// A layer of clouds: its lowest underside, how thick it is, how far undersides differ in height, 0 the lower one or 1 the one above it (m).
+float4 lowLayer() { return float4(A.cld.x, A.cld.y, A.look.x > 1.5 ? 130.0 : 0.0, 0.0); }
+float4 midLayer() { return float4(A.cld.x * 2.4 + A.cld.y + 130.0, 0.55 * A.cld.y + 30.0, 260.0, 1.0); }
+// foot: size (m) of a pixel there. Detail smaller than that only flickers: its average instead.
+float cloudAt(float3 p, bool fine, float foot, float4 lay) {
     const float2 q = p.xz + A.cld2.zw * A.cam.w;  // the pattern drifts with the wind
-    const float n = T2.SampleLevel(S2, (q - A.map.xy) / (2.0 * A.map.z) + 0.5, 0).r;
-    float e = n - 1.0 + A.cld.z + A.cld2.y * 0.5;        // over 0: cloud here
+    const float2 m = T2.SampleLevel(S2, (q - A.map.xy) / (2.0 * A.map.z) + 0.5, 0).rg;
+    const bool upper = lay.w > 0.5;
+    const float h = (p.y - lay.x - lay.z * smoothstep(0.3, 0.7, upper ? m.x : m.y)) / lay.y;
+    if (h <= 0.0 || h >= 1.0) return 0.0;
+    float e = (upper ? m.y - 0.06 : m.x) - 1.0 + A.cld.z + A.cld2.y * 0.5;  // over 0: cloud here
     e -= 0.40 * h * sqrt(h);                             // the thicker the pattern, the higher the cloud stands
     e -= 0.10 * saturate(1.0 - h / 0.10);                // rounded underside
     if (e <= -0.02) return 0.0;
     const float3 w = float3(q.x, p.y, q.y);
     const float3 lo = T3.SampleLevel(S3, w / 210.0, 0).rgb;
-    e -= 0.26 * (1.0 - lo.g) + 0.10 * (lo.r - 0.5) - 0.12;
-    if (fine) e -= 0.10 * (1.0 - T3.SampleLevel(S3, w / 61.0, 0).g) - 0.02;
-    return saturate(e / (0.12 - 0.035 * A.shade.w));
+    e -= lerp(0.02, 0.26 * (1.0 - lo.g) + 0.10 * (lo.r - 0.5) - 0.12, saturate(1.6 - foot / 25.0));
+    const float k = fine ? saturate(1.5 - foot / 6.0) : 0.0;
+    if (k > 0.0) e -= k * (0.10 * (1.0 - T3.SampleLevel(S3, w / 61.0, 0).g) - 0.05);
+    if (fine) e -= 0.03;
+    return saturate(e / (0.12 - 0.035 * A.shade.w)) * (upper ? 0.6 : 1.0);
+}
+// Clouds far away take on the colour of the sky in front of them (t: m), and are gone where the pattern map ends.
+float cloudVeil(float t) { const float q = t / 7500.0; return 1.0 - exp(-q * sqrt(q)); }
+float cloudShown(float t) { return 1.0 - smoothstep(8500.0, 13000.0, t); }
+// The shadow the clouds throw at a place in the world, as the game's own shaders work it out: 1 = sun.
+float cloudShade(float3 w) {
+    if (A.sunCol.w <= 0.0 || A.cld.z <= 0.0) return 1.0;
+    const float n = pattern((w.xz + A.sunDir.xz * (max(A.cld.x - w.y, 0.0) / max(A.sunDir.y, 0.1)) + A.cld2.zw * A.cam.w) / max(A.cld2.x, 1.0));
+    const float e = max(A.cld2.y, 1e-3);
+    return 1.0 - A.sunCol.w * smoothstep(0.0, 1.0, (n - 1.0 + A.cld.z + e) / (2.0 * e));
+}
+float3 skyAt(float3 d) {  // sky_fs without sun disc and clouds
+    const float mu = saturate(dot(d, A.sunDir.xyz));
+    const float k = pow(max(saturate(d.y), 1e-6), max(A.skyLow.w, 0.001));
+    return lerp(A.skyLow.rgb, A.skyHigh.rgb, k) + A.skySun.rgb * (0.18 * pow(max(mu, 1e-6), 8.0) + A.skySun.w * pow(max(mu, 1e-6), max(A.haze.w, 0.1)));
 }
 float hg(float c, float g) { const float k = 1.0 + g * g - 2.0 * g * c; return (1.0 - g * g) / (k * sqrt(k)); }
 
 // ---- the game's shadow map; p is relative to the game's camera
-float sunAt(float3 p) {
+float mapSun(float3 p) {
     if (A.off.w < 0.5) return 1.0;
     float4 s = mul(A.lightVP, float4(p, 1.0));
     float2 u = float2(s.x, -s.y) * 0.5 + 0.5;
@@ -87,6 +112,51 @@ float sunAt(float3 p) {
     u = float2(s.x, -s.y) * 0.5 + 0.5;
     if (all(u > 0.004) && all(u < 0.996) && s.z < 1.0) return T1.SampleLevel(S1, float2(1.0 - A.shFar.w + u.x * A.shFar.w, 0.5 + 0.5 * u.y), 0).r > s.z - A.shFar.y ? 1.0 : 0.0;
     return 1.0;
+}
+float sunAt(float3 p) { return mapSun(p) * cloudShade(p - A.off.xyz + A.cam.xyz); }
+// Thin streaks of ice far above, as a flat sheet: light (times its share) and share.
+float4 wisps(float3 d) {
+    const float base = A.cld.x * 7.0 + 600.0, t = (base - A.cam.y) / max(d.y, 0.01), show = 1.0 - smoothstep(14000.0, 30000.0, t);
+    if (d.y < 0.03 || show <= 0.0) return 0.0;
+    const float2 wd = normalize(A.cld2.zw + float2(1e-3, 0.0)), q = A.cam.xz + d.xz * t + A.cld2.zw * A.cam.w;
+    const float2 u = float2(dot(q, wd), dot(q, float2(-wd.y, wd.x)));
+    const float bend = T3.SampleLevel(S3, float3(u / 7300.0, 0.31), 0).r - 0.5;
+    const float2 b = float2(u.x, u.y + 1500.0 * bend);
+    const float where = T3.SampleLevel(S3, float3(u.yx / 15100.0, 0.77), 0).r, streak = T3.SampleLevel(S3, float3(b.x / 9800.0, b.y / 2600.0, 0.13), 0).r;
+    const float thin = T3.SampleLevel(S3, float3(b.x / 3100.0, b.y / 640.0, 0.59), 0).r;
+    const float a = show * 0.55 * smoothstep(0.42, 0.68, where + 0.25 * A.cld.z) * saturate(2.6 * (0.6 * streak + 0.4 * thin) - 0.95);
+    const float mu = saturate(dot(d, A.sunDir.xyz));
+    return float4(a * lerp(lerp(A.shade.rgb, A.lit.rgb, 0.8) + A.sunCol.rgb * 0.25 * pow(mu, 12.0), skyAt(d), 0.6 * cloudVeil(0.45 * t)), a);
+}
+// one layer along dir, in front of what is there already behind T; j: 0..1, a different place in the step for each pixel
+void cloudLayer(float3 dir, float j, float4 lay, int n, int m, inout float3 L, inout float T) {
+    const float t0 = (lay.x - A.cam.y) / dir.y, shown = cloudShown(t0);
+    if (shown <= 0.0 || T < 0.01 || A.cam.y >= lay.x) return;
+    const float mu = dot(dir, A.sunDir.xyz), sil = 0.05 * hg(mu, 0.75), pixel = 2.0 * length(A.rayY.xyz) / A.size.y;
+    const float dt = (lay.y + lay.z) / dir.y / n;
+    float cT = 1.0, veil = 0.0;
+    float3 cL = 0.0;
+    for (int i = 0; i < n && cT > 0.02; i++) {
+        const float at = t0 + (i + j) * dt, foot = at * pixel;
+        const float3 p = A.cam.xyz + dir * at;
+        const float d = cloudAt(p, true, foot, lay);
+        if (d <= 0.0) continue;
+        float tau = 0.0, ls = lay.y * 0.05, lt = ls;
+        for (int k = 0; k < m; k++) { tau += cloudAt(p + A.sunDir.xyz * lt, false, foot, lay) * ls; ls *= 1.6; lt += ls; }
+        tau *= 0.032 * (1.0 + 0.35 * A.shade.w);
+        const float e = max(exp(-tau), (0.65 - 0.12 * A.shade.w) * exp(-0.3 * tau));  // light bounced inside keeps the shaded side from going black
+        const float h = saturate((p.y - lay.x) / (lay.y + lay.z));
+        const float3 c = lerp(A.shade.rgb * (0.86 - 0.06 * A.shade.w + (0.22 + 0.18 * A.shade.w) * h), A.lit.rgb * 1.06, saturate(e * 1.12 - 0.06)) + A.sunCol.rgb * sil * exp(-tau * 0.8);
+        const float a = exp(-d * 0.055 * min(dt, 60.0));
+        veil += cT * (1.0 - a) * cloudVeil(at);
+        cL += cT * (1.0 - a) * c;
+        cT *= a;
+    }
+    const float full = 1.0 - cT;
+    cT = saturate((cT - 0.02) / 0.98);
+    if (full > 1e-4) cL = lerp(cL * ((1.0 - cT) / full), (1.0 - cT) * skyAt(dir), veil / full);
+    L += T * shown * cL;
+    T *= lerp(1.0, cT, shown);
 }
 struct AirOut { float4 c : SV_Target0; float d : SV_Target1; };  // c: light added, share of the scene that stays; d: distance along the view axis
 AirOut fs_air(VOut v) {
@@ -99,35 +169,14 @@ AirOut fs_air(VOut v) {
     static const float bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};  // smoothed away by fs_blur
     const uint2 px = uint2(v.pos.xy) & 3;
     const float j = (bayer[px.y * 4 + px.x] + 0.5) / 16.0;
-    const float mu = dot(dir, A.sunDir.xyz);
     float3 L = 0.0;
     float T = 1.0;
 
-    const float up = saturate((dir.y - 0.015) / 0.085), shown = up * up * (3.0 - 2.0 * up);  // fades out at the horizon like the game's
-    if (sky && A.cld.w > 0.5 && shown > 0.0 && T > 0.01 && A.cam.y < A.cld.x) {
-        const float t0 = (A.cld.x - A.cam.y) / dir.y, span = A.cld.y / dir.y;
-        const int n = (int)A.cld3.x, m = (int)A.cld3.y;
-        const float dt = span / n;
-        const float sil = 0.05 * hg(mu, 0.75);
-        float cT = 1.0;
-        float3 cL = 0.0;
-        for (int i = 0; i < n && cT > 0.02; i++) {
-            const float3 p = A.cam.xyz + dir * (t0 + (i + j) * dt);
-            const float d = cloudAt(p, true);
-            if (d <= 0.0) continue;
-            float tau = 0.0, ls = A.cld.y * 0.05, lt = ls;
-            for (int k = 0; k < m; k++) { tau += cloudAt(p + A.sunDir.xyz * lt, false) * ls; ls *= 1.6; lt += ls; }
-            tau *= 0.032 * (1.0 + 0.35 * A.shade.w);
-            const float e = max(exp(-tau), (0.65 - 0.12 * A.shade.w) * exp(-0.3 * tau));  // light bounced inside keeps the shaded side from going black
-            const float h = saturate((p.y - A.cld.x) / A.cld.y);
-            const float3 c = lerp(A.shade.rgb * (0.86 - 0.06 * A.shade.w + (0.22 + 0.18 * A.shade.w) * h), A.lit.rgb * 1.06, saturate(e * 1.12 - 0.06)) + A.sunCol.rgb * sil * exp(-tau * 0.8);
-            const float a = exp(-d * 0.055 * min(dt, 60.0));
-            cL += cT * (1.0 - a) * c;
-            cT *= a;
-        }
-        cT = saturate((cT - 0.02) / 0.98);
-        L += T * shown * cL;
-        T *= lerp(1.0, cT, shown);
+    if (sky && A.cld.w > 0.5 && dir.y > 0.01) {
+        const int n = (int)(A.cld3.x * (1.0 + 0.6 * saturate(A.cld.x / dir.y / 5000.0))), m = (int)A.cld3.y;
+        cloudLayer(dir, j, lowLayer(), n, m, L, T);
+        if (A.look.x > 1.5) cloudLayer(dir, j, midLayer(), n / 2, 3, L, T);
+        if (A.look.x > 2.5 && T > 0.01) { const float4 w = wisps(dir); L += T * w.rgb; T *= 1.0 - w.a; }
     }
     o.c = float4(L, T);
     o.d = vd;
@@ -171,32 +220,32 @@ float4 fs_up(VOut v) : SV_Target0 {
 // ---- water. The game's shaders mix in a plain sky colour by the angle, as if the water were flat. This takes that out again and puts in
 // what a rippled surface would mirror: the picture itself where the ray meets it, else the sky with its clouds.
 bool isWater(float4 nd) { const float l = length(nd.xyz); return abs(l - 0.36) < 0.004 && nd.w < 50000.0; }  // air::markWater: the game writes 0.4 for water, but for some ground and machines too
-float3 skyAt(float3 d) {  // sky_fs without sun disc and clouds
-    const float mu = saturate(dot(d, A.sunDir.xyz));
-    const float k = pow(max(saturate(d.y), 1e-6), max(A.skyLow.w, 0.001));
-    return lerp(A.skyLow.rgb, A.skyHigh.rgb, k) + A.skySun.rgb * (0.18 * pow(max(mu, 1e-6), 8.0) + A.skySun.w * pow(max(mu, 1e-6), max(A.haze.w, 0.1)));
-}
-float3 skyClouds(float3 d, float3 c) {
-    const float up = saturate((d.y - 0.015) / 0.085), shown = up * up * (3.0 - 2.0 * up);
-    if (A.cld3.z < 0.5 || shown <= 0.0 || A.cam.y >= A.cld.x) return c;
-    const float t0 = (A.cld.x - A.cam.y) / d.y;
-    if (A.cld3.z < 1.5) {
-        const float2 q = A.cam.xz + d.xz * t0 + A.cld2.zw * A.cam.w;
-        const float n = T2.SampleLevel(S2, (q - A.map.xy) / (2.0 * A.map.z) + 0.5, 0).r;
-        const float a = smoothstep(0.0, 1.0, (n - 1.0 + A.cld3.w + A.cld2.y * 0.5) / max(A.cld2.y, 1e-3));
-        return lerp(c, lerp(A.shade.rgb, A.lit.rgb, smoothstep(0.0, 1.0, (0.85 - a) * 1.3333)), a * shown);
-    }
-    const int n = 10;
-    const float dt = A.cld.y / d.y / n;
+float4 cloudsQuick(float3 d, float4 lay, int n) {  // for the mirror in the water: light (times its share) and share
+    const float t0 = (lay.x - A.cam.y) / d.y, shown = cloudShown(t0), dt = (lay.y + lay.z) / d.y / n;
+    if (shown <= 0.0 || A.cam.y >= lay.x) return 0.0;
     float T = 1.0;
     float3 L = 0.0;
     for (int i = 0; i < n && T > 0.03; i++) {
         const float3 p = A.cam.xyz + d * (t0 + (i + 0.5) * dt);
-        const float a = 1.0 - exp(-cloudAt(p, false) * 0.055 * min(dt, 60.0));
-        L += T * a * lerp(A.shade.rgb, A.lit.rgb, 0.35 + 0.6 * saturate((p.y - A.cld.x) / A.cld.y));
+        const float a = 1.0 - exp(-cloudAt(p, false, 8.0, lay) * 0.055 * min(dt, 60.0));
+        L += T * a * lerp(A.shade.rgb, A.lit.rgb, 0.35 + 0.6 * saturate((p.y - lay.x) / (lay.y + lay.z)));
         T *= 1.0 - a;
     }
-    return lerp(c, L + c * T, shown);
+    return shown * float4(lerp(L, (1.0 - T) * skyAt(d), cloudVeil(t0 + 0.3 * n * dt)), 1.0 - T);
+}
+float3 skyClouds(float3 d, float3 c) {
+    if (A.cld3.z < 0.5 || d.y < 0.01 || A.cam.y >= A.cld.x) return c;
+    if (A.cld3.z < 1.5) {  // the game's flat ones
+        const float up = saturate((d.y - 0.015) / 0.085), shown = up * up * (3.0 - 2.0 * up);
+        const float2 q = A.cam.xz + d.xz * ((A.cld.x - A.cam.y) / d.y) + A.cld2.zw * A.cam.w;
+        const float n = T2.SampleLevel(S2, (q - A.map.xy) / (2.0 * A.map.z) + 0.5, 0).r;
+        const float a = smoothstep(0.0, 1.0, (n - 1.0 + A.cld3.w + A.cld2.y * 0.5) / max(A.cld2.y, 1e-3));
+        return lerp(c, lerp(A.shade.rgb, A.lit.rgb, smoothstep(0.0, 1.0, (0.85 - a) * 1.3333)), a * shown);
+    }
+    if (A.look.x > 2.5) { const float4 w = wisps(d); c = c * (1.0 - w.a) + w.rgb; }
+    if (A.look.x > 1.5) { const float4 w = cloudsQuick(d, midLayer(), 6); c = c * (1.0 - w.a) + w.rgb; }
+    const float4 w = cloudsQuick(d, lowLayer(), 10);
+    return c * (1.0 - w.a) + w.rgb;
 }
 float3 noised(float2 p) {  // smooth noise and its slope
     const float2 i = floor(p), f = frac(p);
@@ -329,8 +378,8 @@ float4 fs_wmix(VOut v) : SV_Target0 {
     return float4(clear * (f1 * now - a * f0 * was) + (1.0 - clear) * (1.0 - a) * hz, a);
 }
 
-// ---- looks (v1.1.8-test8): contact shadows, soft shadow edges, wet shores, ground detail, shine. A half-size pass finds the shade, the wetness
-// and the light around a shadow's edge; fs_lblur smooths them; fs_lmix puts them on the full picture as light + scene * a.
+// ---- looks (v1.1.8-test8): wet shores, ground detail, shine, plants. A half-size pass finds the wetness and the sun on metal and leaves;
+// fs_lblur smooths them; fs_lmix puts them on the full picture as light + scene * a.
 float len3(float4 nd) { return length(nd.xyz); }
 static const float kLongest = 4.0;  // what the game highlights (the machine within reach) is 1.5 long and more: 1 + half its kind of highlight
 bool isGround(float l) { return abs(l - 0.38) < 0.003; }                         // air::kGroundMark
@@ -349,19 +398,9 @@ float2 fs_lum(VOut v) : SV_Target0 {  // brightness; what it is + how green (0 .
     return float2(y, kindOf(T1.Load(int3(int2(v.pos.xy), 0)).a) + clamp((c.g - 0.5 * (c.r + c.b)) / max(y, 1e-4), 0.0, 0.9));
 }
 
-// how far (m) the sun's light is blocked above p (relative to the game's camera), -1: lit
-float blockAt(float3 p) {
-    const float4 s = mul(A.lightVP, float4(p, 1.0));
-    const float2 u = float2(s.x, -s.y) * 0.5 + 0.5;
-    if (any(u < 0.004) || any(u > 0.996) || s.z >= 1.0) return -1.0;
-    const float d = T1.SampleLevel(S1, float2(u.x * A.shMain.x, u.y), 0).r;
-    return d > s.z - 0.0005 ? -1.0 : (s.z - d) * A.look2.w;
-}
-struct LookOut { float4 a : SV_Target0; float4 b : SV_Target1; };  // a: contact shade, wetness, sun 0..1 (softened), sun on metal and leaves; b: shaded and lit brightness * weight, weight
-LookOut fs_look(VOut v) {
-    LookOut o;
-    o.a = float4(1.0, 0.0, 1.0, 1.0);
-    o.b = 0.0;
+// x: wetness, y: sun on metal and leaves
+float4 fs_look(VOut v) : SV_Target0 {
+    float4 o = float4(0.0, 1.0, 0.0, 1.0);
     const float2 uv = (floor(v.uv * A.size.zw) + 0.5) / A.size.zw;
     const float4 nd = T0.Load(int3(int2(uv * A.size.zw), 0));
     const float z = nd.w, l = len3(nd);
@@ -370,29 +409,10 @@ LookOut fs_look(VOut v) {
     const float j = dither(v.pos.xy), turn = 6.2831853 * j;
     const float kind = floor(T2.Load(int3(int2(uv * A.size.zw), 0)).g);
     const bool machine = isMachine(kind);
-    const int N = (int)A.look2.z;
     const bool grassy = isGrass(kind), tree = isTree(kind);
-    if (machine && A.look2.x > 0.0) o.a.w = sunAt(P + A.off.xyz + n * 0.08);
-    if ((grassy || tree) && A.veg.x > 0.0) o.a.w = sunAt(P + A.off.xyz + A.sunDir.xyz * (tree ? 1.2 : 0.25));  // only what lies deep in the shade stays dark
+    if (machine && A.look2.x > 0.0) o.y = sunAt(P + A.off.xyz + n * 0.08);
+    if ((grassy || tree) && A.veg.x > 0.0) o.y = sunAt(P + A.off.xyz + A.sunDir.xyz * (tree ? 1.2 : 0.25));  // only what lies deep in the shade stays dark
 
-    const float close = grassy || tree ? max(A.look.x, A.veg.z) : A.look.x;
-    if (close > 0.0) {  // what stands close in front of this place keeps the light of the sky away
-        const float R = grassy ? lerp(0.75, 0.4, A.veg.z) : tree ? lerp(0.75, 1.6, A.veg.z) : 0.75;
-        const float2 ur = min(0.5 * R / (z * float2(length(A.rayX.xyz), length(A.rayY.xyz))), 0.15);
-        const float seen = saturate(ur.y * A.size.w / 6.0 - 0.5);
-        if (seen > 0.0) {
-            float s = 0.0;
-            for (int i = 0; i < N; i++) {
-                const float k = (i + 0.5) / N, w = turn + 2.39996 * i;
-                const float2 q = uv + ur * k * float2(cos(w), sin(w));
-                if (any(q < 0.0) || any(q > 1.0)) continue;
-                const float3 d = rayAt(q) * depthAt(q) - P;
-                const float dd = dot(d, d), f = saturate(1.0 - dd / (R * R));
-                s += f * max(dot(d, n) - 0.012 - 0.004 * z, 0.0) / (sqrt(dd) + 0.03);
-            }
-            o.a.x = 1.0 - min(close * seen * 5.0 * s / N, 0.8);
-        }
-    }
     if (A.look.z > 0.0 && !machine && z < 60.0) {  // water close by and hardly lower: wet ground
         float wet = 0.0;
         for (int i = 0; i < 12; i++) {
@@ -406,68 +426,24 @@ LookOut fs_look(VOut v) {
             const float3 d = P - rayAt(u) * m.w;
             wet = max(wet, saturate(1.15 - length(d.xz) / 0.75) * saturate(1.2 - max(d.y, 0.0) / 0.22) * saturate(1.0 + d.y / 0.1));
         }
-        o.a.y = wet;
-    }
-    // edges of shadows: the wider, the higher what casts it. Not in the cab one sits in, whose shadows come from a finer map of the game's, nor on grass
-    const float near = saturate((38.0 - z) / 10.0), away = machine && A.look2.y > 0.0 ? saturate((z - 2.5) / 1.0) : 1.0;
-    const bool grass = grassy;
-    if (A.look.y > 0.0 && A.off.w > 0.5 && near * away > 0.0 && !grass && dot(n, A.sunDir.xyz) > 0.08) {
-        const float3 t = normalize(cross(n, abs(n.x) < 0.7 ? float3(1, 0, 0) : float3(0, 0, 1))), b = cross(n, t);
-        const float texel = A.look3.x, wide = max(0.30 * A.look.y, 1.5 * texel);
-        const float3 base = P + A.off.xyz + n * (0.5 * texel) + A.sunDir.xyz * 0.02;
-        float hit = 0.0, high = 0.0, nl = 0.0, ns = 0.0, ll = 0.0, ls = 0.0, lo = 1e3, hi = 0.0;
-        float seen[16];
-        for (int i = 0; i < N; i++) {
-            const float w = turn + 2.39996 * i, r = 1.6 * wide * sqrt((i + 0.5) / N);
-            const float3 d = r * (cos(w) * t + sin(w) * b);
-            const float h = blockAt(base + d);
-            seen[i] = -1.0;
-            if (h >= 0.0) { hit += 1.0; high += h; }
-            const float3 q = toPic(P + d);
-            const float2 u = picUv(q);
-            if (q.z < 0.1 || any(u < 0.0) || any(u > 1.0)) continue;
-            const float4 m = T0.Load(int3(int2(u * A.size.zw), 0));
-            if (abs(m.w - q.z) > 0.03 + 0.02 * q.z || abs(len3(m) - l) > 0.01) continue;
-            const float e = T2.Load(int3(int2(u * A.size.zw), 0)).r;
-            seen[i] = e; lo = min(lo, e); hi = max(hi, e);
-            if (h >= 0.0) { ns += 1.0; ls += e; } else { nl += 1.0; ll += e; }
-        }
-        if (hit > 0.0 && hit < N - 0.5) {
-            const float r = clamp(A.look.y * 0.06 * high / hit, 0.9 * texel, wide);
-            float lit = 0.0;
-            for (int i = 0; i < N; i++) {
-                const float w = turn + 1.2 + 2.39996 * i;
-                if (blockAt(base + r * sqrt((i + 0.5) / N) * (cos(w) * t + sin(w) * b)) < 0.0) lit += 1.0;
-            }
-            o.a.z = lit / N;
-            if (nl > 0.5 && ns > 0.5 && ll / nl > 1.05 * ls / ns) {  // the picture's own edge is not exactly the map's: its two sides by their brightness
-                const float mid = 0.5 * (lo + hi), k = near * away;
-                float4 m = 0.0;
-                for (int i = 0; i < N; i++) if (seen[i] >= 0.0) m += seen[i] < mid ? float4(seen[i], 0.0, 1.0, 0.0) : float4(0.0, seen[i], 0.0, 1.0);
-                o.b = float4(k * m.x / max(m.z, 1.0), k * m.y / max(m.w, 1.0), k, 0.0);
-            }
-        } else if (hit > 0.0) o.a.z = 0.0;
+        o.x = wet;
     }
     return o;
 }
-LookOut fs_lblur(VOut v) {  // T0, T1: fs_look's; T2: normal / distance
+float4 fs_lblur(VOut v) : SV_Target0 {  // T0: fs_look's; T1: normal / distance
     const int2 p = int2(v.pos.xy), hi = int2(A.look3.yz) - 1;
     const float2 up = A.size.zw / A.look3.yz;
-    const float d = T2.Load(int3(int2(v.uv * A.size.zw), 0)).w;
-    LookOut o;
-    o.a = o.b = 0.0;
+    const float d = T1.Load(int3(int2(v.uv * A.size.zw), 0)).w;
+    float4 s = 0.0;
     float w = 0.0;
     for (int y = -2; y < 2; y++)
         for (int x = -2; x < 2; x++) {
             const int2 c = clamp(p + int2(x, y), 0, hi);
-            const float k = max(1.0 - abs(T2.Load(int3(int2((c + 0.5) * up), 0)).w - d) / (0.04 * d + 0.05), 0.0) + 1e-4;
-            o.a += T0.Load(int3(c, 0)) * k;
-            o.b += T1.Load(int3(c, 0)) * k;
+            const float k = max(1.0 - abs(T1.Load(int3(int2((c + 0.5) * up), 0)).w - d) / (0.04 * d + 0.05), 0.0) + 1e-4;
+            s += T0.Load(int3(c, 0)) * k;
             w += k;
         }
-    o.a /= w;
-    o.b /= w;
-    return o;
+    return s / w;
 }
 // The noise is a block that repeats. Every use of it on the ground is turned its own way, by angles that never bring two copies in line.
 static const float3x3 kTurn1 = {0.6533, 0.4193, 0.6305, -0.7071, 0.6409, 0.3065, -0.2756, -0.6461, 0.7151};
@@ -492,40 +468,33 @@ float grain(float3 W, float3 sun, float3 from, float3 k, float lit) {
     return d;
 }
 
-// T0: normal / distance, T1, T2: fs_lblur's, T3: noise, T4: brightness of the scene
+// T0: normal / distance, T1: fs_lblur's, T2: brightness of the scene, T3: noise
 float4 fs_lmix(VOut v) : SV_Target0 {
     const float4 nd = T0.Load(int3(int2(v.pos.xy), 0));
     const float z = nd.w, l = len3(nd);
     if (z > 400.0 || z < 0.05 || l < 0.2 || l > kLongest || isWater(nd)) discard;
     const float2 up = A.size.zw / A.look3.yz, f = v.uv * A.look3.yz, t = frac(f);
     const int2 b = int2(floor(f)), hi = int2(A.look3.yz) - 1;
-    float4 s = 0.0, e = 0.0;
+    float2 s = 0.0;
     float w = 0.0;
     for (int i = 0; i < 4; i++) {
         const int2 o = int2(i & 1, i >> 1), c = clamp(b + o, 0, hi);
         const float2 g = lerp(1.0 - t, t, float2(o));
         const float k = (g.x * g.y + 1e-3) * (max(1.0 - abs(T0.Load(int3(int2((c + 0.5) * up), 0)).w - z) / (0.04 * z + 0.05), 0.0) + 1e-4);
-        s += T1.Load(int3(c, 0)) * k;
-        e += T2.Load(int3(c, 0)) * k;
+        s += T1.Load(int3(c, 0)).xy * k;
         w += k;
     }
-    s /= w; e /= w;
+    s /= w;
+    const float wetness = s.x, sunny = s.y;
     const float3 r = rayAt(v.uv), P = r * z, dir = normalize(r), n = worldN(nd.xyz);
     const float dist = length(P), foot = dist * A.look3.w, nv = saturate(-dot(dir, n));
-    float a = s.x;
+    float a = 1.0;
     float3 L = 0.0;
 
-    const float2 got = T4.Load(int3(int2(v.pos.xy), 0)).rg;
+    const float2 got = T2.Load(int3(int2(v.pos.xy), 0)).rg;
     const float3 seen = float3(got.x, frac(got.y), floor(got.y));
     const bool grassy = isGrass(seen.z), tree = isTree(seen.z);
     const float lum = seen.x;
-    if (e.z > 0.01) {  // this pixel's own light, from shade to sun, replaced by the soft edge's
-        const float dark = e.x / e.z, light = e.y / e.z;
-        if (light > 1.06 * dark) {
-            const float own = saturate((lum - dark) / (light - dark));
-            a *= lerp(1.0, clamp(lerp(dark, light, s.z) / max(lerp(dark, light, own), 1e-4), 0.35, 2.5), saturate(e.z * smoothstep(1.06, 1.2, light / max(dark, 1e-4))));
-        }
-    }
     const float flat = foot / max(nv, 0.12), wide = lerp(foot, flat, 0.6);  // a pixel's length on the ground, seen at a low angle
     if (A.look.w > 0.0 && isGround(l) && wide < 0.034) {  // grain and small bumps, lying still on the ground
         const float3 W = P + A.cam.xyz, sd = A.sunDir.xyz - n * dot(n, A.sunDir.xyz), sun = sd / max(length(sd), 0.2);
@@ -535,8 +504,8 @@ float4 fs_lmix(VOut v) : SV_Target0 {
         const float at = low.r * 8.0, b = smoothstep(0.1, 0.9, frac(at));
         const float3 k = float3(k1, k2, k3);
         float d = 0.0;
-        if (b < 1.0) d += (1.0 - b) * grain(W, sun, frac(floor(at) * kStep), k, s.z);
-        if (b > 0.0) d += b * grain(W, sun, frac((floor(at) + 1.0) * kStep), k, s.z);
+        if (b < 1.0) d += (1.0 - b) * grain(W, sun, frac(floor(at) * kStep), k, 1.0);
+        if (b > 0.0) d += b * grain(W, sun, frac((floor(at) + 1.0) * kStep), k, 1.0);
         d *= (0.7 + 0.65 * low.g) / sqrt(b * b + (1.0 - b) * (1.0 - b));  // two mixed are flatter than one
         a *= clamp(1.0 + A.look.w * d, 0.6, 1.5);
     }
@@ -547,18 +516,18 @@ float4 fs_lmix(VOut v) : SV_Target0 {
         const float k = A.veg.y * leaf, far = foot / (isGround(l) ? max(nv, 0.05) : 1.0);  // gone before a pixel covers more than their detail
         const float f1 = saturate(1.5 - far / 0.8), f2 = saturate(1.5 - far / 0.17);
         a *= clamp(1.0 + k * (1.3 * v1 * f1 + 0.9 * v2 * f2), 0.55, 1.5);
-        L += k * lum * s.x * f1 * saturate(2.5 * dry + 0.6 * v2 * f2) * float3(0.55, 0.24, 0.0);
+        L += k * lum * f1 * saturate(2.5 * dry + 0.6 * v2 * f2) * float3(0.55, 0.24, 0.0);
     }
     if (A.veg.x > 0.0 && (grassy || tree) && leaf > 0.0 && A.sunDir.y > 0.0) {  // the sun behind them shines through
-        const float back = pow(saturate(dot(dir, A.sunDir.xyz) * 0.6 + 0.4), 4.0), k = A.veg.x * leaf * back * s.w * saturate(A.sunDir.y * 12.0);
+        const float back = pow(saturate(dot(dir, A.sunDir.xyz) * 0.6 + 0.4), 4.0), k = A.veg.x * leaf * back * sunny * saturate(A.sunDir.y * 12.0);
         a *= 1.0 + 1.3 * k;
         L += k * lum * float3(0.75, 0.70, 0.05);
     }
-    const float wet = s.y * A.look.z;
+    const float wet = wetness * A.look.z;
     if (wet > 0.0) {
         const float3 R = reflect(dir, n);
         a *= 1.0 - 0.62 * wet;
-        L += wet * (0.02 + 0.45 * pow(1.0 - nv, 5.0)) * skyAt(float3(R.x, max(R.y, 0.02), R.z)) * s.x;
+        L += wet * (0.02 + 0.45 * pow(1.0 - nv, 5.0)) * skyAt(float3(R.x, max(R.y, 0.02), R.z));
     }
     if (A.look2.x > 0.0 && isMachine(seen.z) && z > A.look2.y) {  // seen from the seat the cab itself is left out: no sky in there
         const float k = A.look2.x * (A.look2.y > 0.0 ? saturate((z - A.look2.y) / 1.2) : 1.0) * smoothstep(0.02, 0.12, lum);  // rubber stays dull
@@ -567,8 +536,8 @@ float4 fs_lmix(VOut v) : SV_Target0 {
         const float F = k * (0.18 + 0.62 * pow(1.0 - nv, 3.0));
         const float mu = saturate(dot(R, A.sunDir.xyz));
         a *= 1.0 - F;
-        L += F * s.x * env;
-        if (mu > 0.8) L += k * A.sunCol.rgb * (1.4 * pow(mu, 180.0) + 0.25 * pow(mu, 20.0)) * s.w;
+        L += F * env;
+        if (mu > 0.8) L += k * A.sunCol.rgb * (1.4 * pow(mu, 180.0) + 0.25 * pow(mu, 20.0)) * sunny;
     }
     const float clear = exp(-dist * A.skyHigh.w);  // behind the haze
     return float4(L * clear, lerp(1.0, a, clear));

@@ -37,24 +37,48 @@ struct Settings {
     float cloudAmount = 0.0f;   // added to the game's own share of cloud, -50 .. 50 (%)
     float cloudThick = 150.0f;  // m
     float cloudContrast = 1.0f; // darker shaded sides, brighter sunny ones and crisper edges, 0 .. 2
+    float cloudShadow = 0.8f;   // how much of the sun the clouds keep off the ground, 0 .. 1 (the game: 0.35)
+    int cloudLayers = 3;        // 1: the low ones alone, 2: and a layer above them, 3: and thin streaks far above
     float mirror = 0.4f;        // water: more mirror than the angle gives, 0 .. 1
     float ripples = 0.4f;       // 0 .. 1
     float murk = 0.5f;          // water: 0 as clear as the game's, 1 hardly any of the bed shows
     int quality = 1;            // 0 low, 1 medium, 2 high
     // each 0 (off) .. 1
     bool graphics = true;       // master switch for everything here
-    float contact = 0.6f;       // dark where things touch or stand close
-    float soft = 0.5f;          // soft edges of shadows
     float shore = 0.6f;         // wet ground beside water
     float detail = 0.5f;        // grain and bumps on the ground
     float shine = 0.4f;         // sky and sun on paint, steel and glass
     float leaf = 0.6f;          // the sun through leaves and blades
     float patches = 0.5f;       // lighter, darker and drier patches
-    float inner = 0.5f;         // shade between blades and inside treetops
     float grassTall = 1.0f;     // times the game's, 0.5 .. 2
     float grassSway = 1.0f;     // times the game's, 0 .. 3
     float treeSway = 1.0f;      // the game's trees stand still; 1: 0.16 m at 10 m up, 0 .. 3
-    bool looks() const { return contact > 0.0f || soft > 0.0f || shore > 0.0f || detail > 0.0f || shine > 0.0f || leaf > 0.0f || patches > 0.0f || inner > 0.0f; }
+    // The switches of the single settings: which are off. Their numbers stay as they were set.
+    enum Switch { kAmount, kThick, kContrast, kShadow, kLayers, kMirror, kRipples, kMurk, kShore, kDetail, kShine, kLeaf, kPatches, kGrassTall, kTreeSway, kSwitches };
+    unsigned off = 0;
+    bool isOn(int w) const { return !(off & (1u << w)); }
+    void turn(int w, bool on) { off = on ? off & ~(1u << w) : off | (1u << w); }
+    Settings active() const {  // what is drawn: the game's own (or nothing) for those that are off
+        Settings s = *this;
+        s.off = 0;
+        if (!isOn(kAmount)) s.cloudAmount = 0.0f;
+        if (!isOn(kThick)) s.cloudThick = 150.0f;
+        if (!isOn(kContrast)) s.cloudContrast = 0.0f;
+        if (!isOn(kShadow)) s.cloudShadow = -1.0f;
+        if (!isOn(kLayers)) s.cloudLayers = 1;
+        if (!isOn(kMirror)) s.mirror = 0.0f;
+        if (!isOn(kRipples)) s.ripples = 0.0f;
+        if (!isOn(kMurk)) s.murk = 0.0f;
+        if (!isOn(kShore)) s.shore = 0.0f;
+        if (!isOn(kDetail)) s.detail = 0.0f;
+        if (!isOn(kShine)) s.shine = 0.0f;
+        if (!isOn(kLeaf)) s.leaf = 0.0f;
+        if (!isOn(kPatches)) s.patches = 0.0f;
+        if (!isOn(kGrassTall)) s.grassTall = 1.0f;
+        if (!isOn(kTreeSway)) s.treeSway = 0.0f;
+        return s;
+    }
+    bool looks() const { const Settings s = active(); return s.shore > 0.0f || s.detail > 0.0f || s.shine > 0.0f || s.leaf > 0.0f || s.patches > 0.0f; }
     bool any() const { return graphics && (clouds || water || looks()); }
 };
 
@@ -66,7 +90,7 @@ struct Params {  // the shaders' AirParams
 static_assert(sizeof(Params) == 33 * 16 + 128, "must match AirParams in air.hlsl");
 
 inline void lowSize(int quality, Uint32 w, Uint32 h, Uint32 &lw, Uint32 &lh) {
-    const Uint32 d = quality <= 0 ? 6u : quality == 1 ? 4u : 3u;
+    const Uint32 d = quality <= 0 ? 5u : quality == 1 ? 3u : 2u;
     lw = std::max<Uint32>((w + d - 1) / d, 16);
     lh = std::max<Uint32>((h + d - 1) / d, 16);
 }
@@ -129,9 +153,20 @@ inline void waterSize(int quality, Uint32 w, Uint32 h, Uint32 &lw, Uint32 &lh) {
     lh = std::max<Uint32>((h + d - 1) / d, 16);
 }
 
+// The game's shaders darken the sun where its cloud pattern passes over, but only by 35 %, which with its bright shade is hardly 15 % of the light.
+// With our clouds: as dark as the player wants, and for as many clouds as there are. s: Settings::active().
+static const int kCloudDark = 119, kCloudShare = 123;
+inline void cloudLight(float *cam, const Settings &s) {
+    if (!s.graphics || !s.clouds) return;
+    cam[kCloudShare] = std::min(std::max(cam[kCloudShare] + s.cloudAmount / 100.0f, 0.0f), 1.0f);
+    if (s.cloudShadow >= 0.0f) cam[kCloudDark] = std::min(s.cloudShadow, 1.0f);
+}
+
 // cam: the game's camera block (2128 bytes, View_0 in its shaders) with this eye's rays and position; off: the eye minus the game's
 // camera (m); shadow: the game's shadow map can be read.
-inline Params makeParams(const float *cam, const float off[3], const Settings &s, bool shadow) {
+// set: the player's, share: cam has been through cloudLight already.
+inline Params makeParams(const float *cam, const float off[3], const Settings &set, bool shadow, bool share = false) {
+    const Settings s = set.active();
     Params p;
     memset(&p, 0, sizeof p);
     for (int i = 0; i < 3; i++) {
@@ -161,7 +196,7 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
     const float game = cam[123];
     p.cld[0] = cam[128];
     p.cld[1] = std::max(s.cloudThick, 10.0f);
-    p.cld[2] = std::min(std::max(game + s.cloudAmount / 100.0f, 0.0f), 1.0f);
+    p.cld[2] = std::min(std::max(game + (s.clouds && !share ? s.cloudAmount / 100.0f : 0.0f), 0.0f), 1.0f);
     p.cld[3] = s.clouds && p.cld[2] > 0.0f && cam[128] > 0.0f ? 1.0f : 0.0f;
     p.cld2[0] = std::max(cam[129], 1.0f);
     p.cld2[1] = cam[127];
@@ -171,6 +206,7 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
     p.cld3[1] = s.quality <= 0 ? 4.0f : 5.0f;
     p.cld3[2] = p.cld[3] > 0.5f ? 2.0f : !s.clouds && game > 0.0f && cam[128] > 0.0f ? 1.0f : 0.0f;
     p.cld3[3] = game;
+    p.sunCol[3] = cam[128] > 0.0f ? std::min(std::max(share || !s.clouds || s.cloudShadow < 0.0f ? cam[kCloudDark] : s.cloudShadow, 0.0f), 1.0f) : 0.0f;
     p.skyLow[3] = cam[116];
     p.skyHigh[3] = std::max(cam[80], 0.0f);
     p.skySun[3] = cam[117];
@@ -188,6 +224,7 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
         p.wat[1] = 0.30f * s.ripples;
         p.wat[2] = s.quality <= 0 ? 20.0f : s.quality == 1 ? 32.0f : 48.0f;
     }
+    p.look[0] = (float)std::min(std::max(s.cloudLayers, 1), 3);
     memcpy(p.lightVP, cam + 32, sizeof p.lightVP);
     memcpy(p.farVP, cam + 404, sizeof p.farVP);
     memcpy(p.shMain, cam + 396, sizeof p.shMain);
@@ -196,18 +233,12 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
     memcpy(p.vm1, cam + 52, sizeof p.vm1);
     memcpy(p.vm2, cam + 56, sizeof p.vm2);
     if (turned) {
-        const float v[4] = {s.contact, s.soft, s.shore, s.detail};
-        for (int i = 0; i < 4; i++) p.look[i] = std::min(std::max(v[i], 0.0f), 1.0f);
+        p.look[2] = std::min(std::max(s.shore, 0.0f), 1.0f);
+        p.look[3] = std::min(std::max(s.detail, 0.0f), 1.0f);
         p.look2[0] = std::min(std::max(s.shine, 0.0f), 1.0f);
-        const float g[3] = {s.leaf, s.patches, s.inner};
-        for (int i = 0; i < 3; i++) p.veg[i] = std::min(std::max(g[i], 0.0f), 1.0f);
+        const float g[2] = {s.leaf, s.patches};
+        for (int i = 0; i < 2; i++) p.veg[i] = std::min(std::max(g[i], 0.0f), 1.0f);
     }
-    p.look2[2] = s.quality <= 0 ? 8.0f : s.quality == 1 ? 12.0f : 16.0f;
-    const float *M = p.lightVP;
-    const float lx = std::sqrt(M[0] * M[0] + M[4] * M[4] + M[8] * M[8]), lz = std::sqrt(M[2] * M[2] + M[6] * M[6] + M[10] * M[10]);
-    p.look2[3] = lz > 1e-9f ? 1.0f / lz : 0.0f;
-    p.look3[0] = lx > 1e-9f ? 2.0f * cam[71] / lx : 0.0f;
-    if (!(lx > 1e-9f) || !(lz > 1e-9f)) p.look[1] = 0.0f;
     for (int i = 0; i < 3; i++) p.gnd[i] = 0.30f * cam[140 + i] * cam[328 + i];
     return p;
 }
@@ -287,18 +318,18 @@ public:
         SDL_GPUShader *fx = shader(g, dev, g_air_wmix, sizeof g_air_wmix, "fs_wmix", false, 2, 1);
         SDL_GPUShader *l1 = shader(g, dev, g_air_lum, sizeof g_air_lum, "fs_lum", false, 2, 0);
         SDL_GPUShader *l2 = shader(g, dev, g_air_look, sizeof g_air_look, "fs_look", false, 3, 1);
-        SDL_GPUShader *l3 = shader(g, dev, g_air_lblur, sizeof g_air_lblur, "fs_lblur", false, 3, 1);
-        SDL_GPUShader *l4 = shader(g, dev, g_air_lmix, sizeof g_air_lmix, "fs_lmix", false, 5, 1);
+        SDL_GPUShader *l3 = shader(g, dev, g_air_lblur, sizeof g_air_lblur, "fs_lblur", false, 2, 1);
+        SDL_GPUShader *l4 = shader(g, dev, g_air_lmix, sizeof g_air_lmix, "fs_lmix", false, 4, 1);
         if (vs && l1 && l2 && l3 && l4) {  // without these the clouds and the water still work
             const SDL_GPUTextureFormat f4 = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
             pLum_ = pipe(g, dev, vs, l1, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, SDL_GPU_TEXTUREFORMAT_INVALID, false);
-            pLook_ = pipe(g, dev, vs, l2, f4, f4, false);
-            pLblur_ = pipe(g, dev, vs, l3, f4, f4, false);
+            pLook_ = pipe(g, dev, vs, l2, f4, SDL_GPU_TEXTUREFORMAT_INVALID, false);
+            pLblur_ = pipe(g, dev, vs, l3, f4, SDL_GPU_TEXTUREFORMAT_INVALID, false);
             pLmix_ = pipe(g, dev, vs, l4, target, SDL_GPU_TEXTUREFORMAT_INVALID, true);
         }
         if (vs && fm && fa && fb && fu && fw && fx) {
             const SDL_GPUTextureFormat rgba = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, r16 = SDL_GPU_TEXTUREFORMAT_R16_FLOAT;
-            pMap_ = pipe(g, dev, vs, fm, r16, SDL_GPU_TEXTUREFORMAT_INVALID, false);
+            pMap_ = pipe(g, dev, vs, fm, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, SDL_GPU_TEXTUREFORMAT_INVALID, false);
             pAir_ = pipe(g, dev, vs, fa, rgba, r16, false);
             pBlur_ = pipe(g, dev, vs, fb, rgba, SDL_GPU_TEXTUREFORMAT_INVALID, false);
             pUp_ = pipe(g, dev, vs, fu, target, SDL_GPU_TEXTUREFORMAT_INVALID, true);
@@ -309,7 +340,7 @@ public:
         smpNear_ = sampler(g, dev, SDL_GPU_FILTER_NEAREST, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE);
         smpLin_ = sampler(g, dev, SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE);
         smpWrap_ = sampler(g, dev, SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_REPEAT);
-        map_ = texture(g, dev, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, kMap, kMap);
+        map_ = texture(g, dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, kMap, kMap);
         white_ = texture(g, dev, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, 1, 1);
         if (!pMap_ || !pAir_ || !pBlur_ || !pUp_ || !pWater_ || !pMix_ || !smpNear_ || !smpLin_ || !smpWrap_ || !map_ || !white_ || !uploadNoise(g, dev)) return fail("a GPU object could not be made");
         std::vector<unsigned char>().swap(noisePx_);
@@ -327,7 +358,7 @@ public:
         if (st_ != 2) return;
         const bool clouds = p.cld[3] > 0.5f;
         water = water && p.wat[2] > 0.0f;
-        looks = looks && looksReady() && (p.look[0] > 0.0f || p.look[1] > 0.0f || p.look[2] > 0.0f || p.look[3] > 0.0f || p.look2[0] > 0.0f || p.veg[0] > 0.0f || p.veg[1] > 0.0f || p.veg[2] > 0.0f);
+        looks = looks && looksReady() && (p.look[2] > 0.0f || p.look[3] > 0.0f || p.look2[0] > 0.0f || p.veg[0] > 0.0f || p.veg[1] > 0.0f);
         if (!clouds && !water && !looks) return;
         const SDL_GPUTextureFormat rgba = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
         Low &lo = low_[eye & 1];
@@ -349,11 +380,11 @@ public:
             if (!lo.r) { fail("no memory for its textures"); return; }
         }
         if (looks && (lo.fw != w || lo.fh != h)) {
-            for (SDL_GPUTexture **t : {&lo.lum, &lo.l0, &lo.l1, &lo.l2, &lo.l3}) { if (*t) g.SDL_ReleaseGPUTexture(dev, *t); *t = nullptr; }
+            for (SDL_GPUTexture **t : {&lo.lum, &lo.l0, &lo.l1}) { if (*t) g.SDL_ReleaseGPUTexture(dev, *t); *t = nullptr; }
             lo.lum = texture(g, dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, w, h);
-            for (SDL_GPUTexture **t : {&lo.l0, &lo.l1, &lo.l2, &lo.l3}) *t = texture(g, dev, rgba, (w + 1) / 2, (h + 1) / 2);
+            for (SDL_GPUTexture **t : {&lo.l0, &lo.l1}) *t = texture(g, dev, rgba, (w + 1) / 2, (h + 1) / 2);
             lo.fw = w; lo.fh = h;
-            if (!lo.lum || !lo.l0 || !lo.l1 || !lo.l2 || !lo.l3) { fail("no memory for its textures"); return; }
+            if (!lo.lum || !lo.l0 || !lo.l1) { fail("no memory for its textures"); return; }
         }
         p.look3[1] = (float)((w + 1) / 2); p.look3[2] = (float)((h + 1) / 2);
         p.look3[3] = 2.0f * std::sqrt(p.rayY[0] * p.rayY[0] + p.rayY[1] * p.rayY[1] + p.rayY[2] * p.rayY[2]) / (float)std::max<Uint32>(h, 1);
@@ -374,13 +405,13 @@ public:
                 const SDL_GPUTextureSamplerBinding b[2] = {{target, smpNear_}, {lit ? lit : white_, smpNear_}};
                 pass(g, cmd, pLum_, t, 1, SDL_GPU_LOADOP_DONT_CARE, b, 2);
             }
-            SDL_GPUTexture *t1[2] = {lo.l0, lo.l1}, *t2[2] = {lo.l2, lo.l3}, *t3[1] = {target};
+            SDL_GPUTexture *t1[1] = {lo.l0}, *t2[1] = {lo.l1}, *t3[1] = {target};
             const SDL_GPUTextureSamplerBinding b1[3] = {{nd, smpNear_}, {shadow ? shadow : white_, smpNear_}, {lo.lum, smpNear_}};
-            pass(g, cmd, pLook_, t1, 2, SDL_GPU_LOADOP_DONT_CARE, b1, 3);
-            const SDL_GPUTextureSamplerBinding b2[3] = {{lo.l0, smpNear_}, {lo.l1, smpNear_}, {nd, smpNear_}};
-            pass(g, cmd, pLblur_, t2, 2, SDL_GPU_LOADOP_DONT_CARE, b2, 3);
-            const SDL_GPUTextureSamplerBinding b3[5] = {{nd, smpNear_}, {lo.l2, smpNear_}, {lo.l3, smpNear_}, {noise_, smpWrap_}, {lo.lum, smpNear_}};
-            pass(g, cmd, pLmix_, t3, 1, SDL_GPU_LOADOP_LOAD, b3, 5);
+            pass(g, cmd, pLook_, t1, 1, SDL_GPU_LOADOP_DONT_CARE, b1, 3);
+            const SDL_GPUTextureSamplerBinding b2[2] = {{lo.l0, smpNear_}, {nd, smpNear_}};
+            pass(g, cmd, pLblur_, t2, 1, SDL_GPU_LOADOP_DONT_CARE, b2, 2);
+            const SDL_GPUTextureSamplerBinding b3[4] = {{nd, smpNear_}, {lo.l1, smpNear_}, {lo.lum, smpNear_}, {noise_, smpWrap_}};
+            pass(g, cmd, pLmix_, t3, 1, SDL_GPU_LOADOP_LOAD, b3, 4);
         }
         // target last: the water mirrors the clouds above, so they go first
         const SDL_GPUTextureSamplerBinding in[5] = {{nd, smpNear_}, {shadow ? shadow : white_, smpNear_}, {map_, smpLin_}, {noise_, smpWrap_}, {target, smpLin_}};
@@ -404,9 +435,9 @@ public:
     }
 
 private:
-    static const Uint32 kMap = 1024;
-    static constexpr float kMapHalf = 9000.0f;
-    struct Low { SDL_GPUTexture *c = nullptr, *d = nullptr, *b = nullptr, *r = nullptr, *lum = nullptr, *l0 = nullptr, *l1 = nullptr, *l2 = nullptr, *l3 = nullptr; Uint32 fw = 0, fh = 0, w = 0, h = 0, ww = 0, wh = 0; } low_[2];
+    static const Uint32 kMap = 2048;
+    static constexpr float kMapHalf = 14000.0f;
+    struct Low { SDL_GPUTexture *c = nullptr, *d = nullptr, *b = nullptr, *r = nullptr, *lum = nullptr, *l0 = nullptr, *l1 = nullptr; Uint32 fw = 0, fh = 0, w = 0, h = 0, ww = 0, wh = 0; } low_[2];
     int st_ = 0;  // 0 not started, 1 noise being made, 2 ready, -1 cannot
     std::thread work_;
     std::atomic<bool> noiseDone_{false};
