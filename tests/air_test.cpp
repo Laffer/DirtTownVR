@@ -22,6 +22,8 @@ TEST(air_params_follow_the_game) {
     const auto c = camBlock();
     const float off[3] = {0.03f, 0.0f, 0.0f};
     air::Settings s;
+    s.cloudAmount = 0.0f;
+    s.cloudThick = 150.0f;
     CHECK(!s.clouds);  // off unless asked for
     s.clouds = true;
     const air::Params p = air::makeParams(c.data(), off, s, true);

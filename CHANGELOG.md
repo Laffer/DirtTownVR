@@ -1601,10 +1601,11 @@ Performance work from a user's report (fast turns while digging miss frames; tha
   sends motion to SimHub.
 
 ## v1.1.8
-- New: **Graphics** tab in the VR menu, with improvements to the game's picture. One switch at the top turns all of them on or off, every
-  option has its own switch ([5] on its row) and keeps its value while it is off, and **Graphics quality** sets how much GPU time they take.
+- New: **Graphics** tab in the VR menu, with improvements to the game's picture. They are off at first: the switch at the top, **Graphics
+  improvements**, turns them all on. Every option has its own switch ([5] on its row) and keeps its value while it is off, and
+  **Graphics quality** sets how much GPU time they take.
   - **Water**: reflects the sky, the ground and machines, with waves, adjustable murkiness, and rings from raindrops while it rains.
-  - **Volumetric clouds** (off at first): clouds with depth in up to three layers, which shade the ground. Amount, thickness, contrast,
+  - **Volumetric clouds**: clouds with depth in up to three layers, which shade the ground. Amount, thickness, contrast,
     shadows and the number of layers can be set.
   - **Ground**: finer detail close by, and wet shorelines.
   - **Vehicle shader**: shine and sun glints on metal and glass.

@@ -34,23 +34,23 @@ namespace air {
 
 struct Settings {
     bool clouds = false, water = true;
-    float cloudAmount = 0.0f;   // added to the game's own share of cloud, -50 .. 50 (%)
-    float cloudThick = 150.0f;  // m
+    float cloudAmount = 5.0f;   // added to the game's own share of cloud, -50 .. 50 (%)
+    float cloudThick = 300.0f;  // m
     float cloudContrast = 1.0f; // darker shaded sides, brighter sunny ones and crisper edges, 0 .. 2
-    float cloudShadow = 0.8f;   // how much of the sun the clouds keep off the ground, 0 .. 1 (the game: 0.35)
+    float cloudShadow = 1.0f;   // how much of the sun the clouds keep off the ground, 0 .. 1 (the game: 0.35)
     int cloudLayers = 3;        // 1: the low ones alone, 2: and a layer above them, 3: and thin streaks far above
-    float mirror = 0.4f;        // water: more mirror than the angle gives, 0 .. 1
+    float mirror = 0.3f;        // water: more mirror than the angle gives, 0 .. 1
     float rain = 0.7f;          // rings of raindrops on the water while it rains
-    float ripples = 0.4f;       // 0 .. 1
-    float murk = 0.5f;          // water: 0 as clear as the game's, 1 hardly any of the bed shows
-    int quality = 1;            // 0 low, 1 medium, 2 high
+    float ripples = 0.5f;       // 0 .. 1
+    float murk = 0.4f;          // water: 0 as clear as the game's, 1 hardly any of the bed shows
+    int quality = 2;            // 0 low, 1 medium, 2 high
     // each 0 (off) .. 1
     bool graphics = true;       // master switch for everything here
-    float shore = 0.6f;         // wet ground beside water
+    float shore = 0.7f;         // wet ground beside water
     float detail = 0.5f;        // grain and bumps on the ground
-    float shine = 0.4f;         // sky and sun on paint, steel and glass
+    float shine = 0.5f;         // sky and sun on paint, steel and glass
     float leaf = 0.6f;          // the sun through leaves and blades
-    float patches = 0.5f;       // lighter, darker and drier patches
+    float patches = 0.4f;       // lighter, darker and drier patches
     float grassTall = 1.0f;     // times the game's, 0.5 .. 2
     float grassSway = 1.0f;     // times the game's, 0 .. 3
     float treeSway = 1.0f;      // the game's trees stand still; 1: 0.16 m at 10 m up, 0 .. 3

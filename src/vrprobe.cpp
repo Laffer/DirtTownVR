@@ -1537,8 +1537,8 @@ static void loadSettings() {
     {
         const air::Settings d;
         g_boxSpread = iniF("grade_stick_fix", 1.0f) > 0.5f;
-        g_air.graphics = iniF("graphics_improvements", 1.0f) > 0.5f;
-        g_air.clouds = iniF("air_clouds", 0.0f) > 0.5f;
+        g_air.graphics = iniF("graphics_improvements", 0.0f) > 0.5f;
+        g_air.clouds = iniF("air_clouds", 1.0f) > 0.5f;
         g_air.cloudAmount = clampf(iniF("air_cloud_amount", d.cloudAmount), -50.0f, 50.0f);
         g_air.cloudThick = clampf(iniF("air_cloud_thickness_m", d.cloudThick), 50.0f, 400.0f);
         g_air.cloudContrast = clampf(iniF("air_cloud_contrast", d.cloudContrast), 0.0f, 2.0f);
@@ -1556,7 +1556,7 @@ static void loadSettings() {
         g_air.patches = clampf(iniF("look_plant_patches", d.patches), 0.0f, 1.0f);
         g_air.cloudShadow = clampf(iniF("air_cloud_shadows", d.cloudShadow), 0.0f, 1.0f);
         g_air.cloudLayers = (int)clampf(iniF("air_cloud_layers", (float)d.cloudLayers), 1.0f, 3.0f);
-        for (const GfxSwitch &g : kGfx) g_air.turn(g.sw, iniF((std::string(g.key) + "_on").c_str(), 1.0f) > 0.5f);
+        for (const GfxSwitch &g : kGfx) g_air.turn(g.sw, iniF((std::string(g.key) + "_on").c_str(), g.sw == air::Settings::kLeaf ? 0.0f : 1.0f) > 0.5f);
         g_air.grassTall = clampf(iniF("grass_height", d.grassTall), 0.5f, 2.0f);
         g_air.grassSway = clampf(iniF("grass_sway", d.grassSway), 0.0f, 3.0f);
         g_air.treeSway = clampf(iniF("tree_sway", d.treeSway), 0.0f, 3.0f);

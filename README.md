@@ -142,11 +142,11 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 - It draws one more view of the world, so it costs some GPU time while it is on.
 
 ### Graphics improvements (Graphics tab)
-- **Graphics improvements** turns everything on this tab on or off. Each row with a value has its own switch too: press 5; the value is kept while it is off. **Graphics quality** (low, medium, high) sets how much GPU time the clouds and reflections take.
-- **Water reflections** (on by default): the water mirrors the sky, the ground and machines. **Reflectivity**, **waves** and **murkiness** set its look. **Rain ripples**: rings from raindrops while it rains in the game, more of them in heavier rain; further away the rain blurs the reflections instead.
-- **Volumetric clouds** (off by default): clouds with depth instead of the game's flat ones, with amount, thickness and contrast. **Cloud layers** (1 to 3): low clouds, higher ones, and thin streaks. **Cloud shadows**: how much they darken the ground below.
+- **Graphics improvements** turns everything on this tab on or off. It is **off by default**: switch it on in the VR menu (**F4**), Graphics tab. Each row with a value has its own switch too: press 5; the value is kept while it is off. **Graphics quality** (low, medium, high) sets how much GPU time the clouds and reflections take.
+- **Water reflections**: the water mirrors the sky, the ground and machines. **Reflectivity**, **waves** and **murkiness** set its look. **Rain ripples**: rings from raindrops while it rains in the game, more of them in heavier rain; further away the rain blurs the reflections instead.
+- **Volumetric clouds**: clouds with depth instead of the game's flat ones, with amount, thickness and contrast. **Cloud layers** (1 to 3): low clouds, higher ones, and thin streaks. **Cloud shadows**: how much they darken the ground below.
 - **Wet shorelines**, **Ground detail** (finer grain close by) and **Vehicle shader** (shine and sun glints on metal and glass; the cab you sit in is left out).
-- **Light through leaves**, **Grass and tree colour patches**, **Grass height** and **Tree sway in the wind**.
+- **Light through leaves** (its own switch is off at first), **Grass and tree colour patches**, **Grass height** and **Tree sway in the wind**.
 - They cost GPU time, the clouds most of all. If the frame rate drops, lower the quality or the number of cloud layers first.
 
 ### Mouse block while driving
@@ -287,9 +287,9 @@ tabs out of the VR menu from the next game start (the monitor menu in flat mode 
 | `match_headset_fov` | 0 | 1 = render with the headset's own projection |
 | `fov_horizontal_pct` | 100 | field of view across, in % of the headset's (50-100); the edges go black, the render size shrinks with it |
 | `fov_vertical_pct` | 100 | field of view up and down, in % of the headset's (50-100) |
-| `graphics_improvements`, `air_quality` | 1, 1 | the Graphics tab's main switch; quality 0 low, 1 medium, 2 high |
+| `graphics_improvements`, `air_quality` | 0, 2 | the Graphics tab's main switch; quality 0 low, 1 medium, 2 high |
 | `water_reflections`, `water_rain` | 1, 0.7 | water reflections; strength of the rain ripples (0-1). Every option with a value also has a switch: its name with `_on` added |
-| `air_clouds`, `air_cloud_layers`, `air_cloud_shadows` | 0, 3, 0.8 | volumetric clouds, number of layers (1-3), strength of their shadows (0-1) |
+| `air_clouds`, `air_cloud_layers`, `air_cloud_shadows` | 1, 3, 1 | volumetric clouds, number of layers (1-3), strength of their shadows (0-1) |
 | `grade_stick_fix` | 1 | keeps parts of grade sticks that lie in the same plane slightly apart, against flickering colours |
 | `outline_width_pct` | 100 | width of the game's black outlines in VR (50-300): 100 = as on a monitor, never wider than the game's own |
 | `backend_openvr` | 0 | 1 = use OpenVR instead of OpenXR (experimental; no eye tracking; the comfort vignette is one overlay for both eyes; needs `openvr_api.dll`) |
