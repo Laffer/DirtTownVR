@@ -220,3 +220,25 @@ TEST(cloud_shadows_follow_our_clouds_and_the_clouds_do_not_grow_twice) {
     air::cloudLight(b.data(), s.active());
     CHECK(b == c);
 }
+
+TEST(rain_is_told_from_snow_and_fades_with_the_game) {
+    float b[20] = {};
+    b[0] = 24.0f; b[1] = 12.0f; b[2] = 9.0f; b[7] = 0.5f; b[11] = 0.4f;
+    air::Rain r;
+    auto run = [&](unsigned n, int frames) { for (int i = 0; i < frames; i++) { if (n) r.drawn(b, n); r.frame(1.0f / 90.0f); } };
+    run(8000, 400);
+    CHECK(r.now > 0.98f && r.most == 8000.0f);
+    run(4000, 400);
+    CHECK(std::fabs(r.now - 0.5f) < 0.02f);  // a quarter of the rainfall
+    run(0, 400);
+    CHECK(r.now == 0.0f);
+    b[11] = 0.0f;  // snow: no streaks
+    run(8000, 400);
+    CHECK(r.now == 0.0f);
+    air::Settings s;
+    s.water = true;
+    const float off[3] = {0, 0, 0};
+    CHECK(air::makeParams(camBlock().data(), off, s, true).look[1] == s.rain && s.rain > 0.0f);
+    s.turn(air::Settings::kRain, false);
+    CHECK(air::makeParams(camBlock().data(), off, s, true).look[1] == 0.0f);
+}

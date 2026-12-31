@@ -19,7 +19,7 @@ struct AirParams {
     float4 wsize;               // reflection picture w, h
     column_major float4x4 lightVP, farVP;
     float4 vm0, vm1, vm2;       // from the camera's axes to the world's
-    float4 look;                // layers of cloud 1..3, -, wet shores, ground detail, each 0..1
+    float4 look;                // layers of cloud 1..3, rain on the water 0..1, wet shores, ground detail, each 0..1
     float4 look2;               // shine 0..1, nearest it is drawn (m)
     float4 look3;               // -, half-size picture w, h, angle of a full pixel
     float4 gnd;                 // light from the ground
@@ -348,13 +348,28 @@ float4 fs_water(VOut v) : SV_Target0 {
     return float4(c, 1.0);
 }
 // onto the full picture (light + scene * a). T0: the small picture, T1: normal / distance
-float4 fs_wmix(VOut v) : SV_Target0 {
-    const float4 nd = T1.Load(int3(int2(v.pos.xy), 0));
-    if (!isWater(nd)) discard;
-    const float3 r = A.rayC.xyz + (v.uv.x * 2.0 - 1.0) * A.rayX.xyz + (1.0 - v.uv.y * 2.0) * A.rayY.xyz;
-    const float3 P = r * nd.w, dir = normalize(r);
-    if (dir.y > -0.002) discard;
-    const float2 f = v.uv * A.wsize.xy - 0.5, t = frac(f);
+// The slope (x, z) that raindrops give the surface at xz (world): in every cell of six grids now and then a drop falls, and a ring runs outward and
+// dies away. Two sizes. foot: size of a pixel there; rings finer than that are left out. s: how hard it rains.
+float2 rings(float2 xz, float foot, float s) {
+    float2 o = 0.0;
+    for (int l = 0; l < 6; l++) {
+        const bool big = l < 3;
+        const float cell = big ? 0.62 : 0.27, wide = big ? 0.026 : 0.014, k = saturate(1.6 - foot / wide);
+        if (k <= 0.0) continue;
+        const float2 p = (l & 1 ? float2(xz.y, -xz.x) : xz) / cell + float2(0.37, 0.71) * l, i = floor(p);
+        const float t = A.cam.w / (big ? 1.15 : 0.6) + cellHash(i + 19.7 * l), turn = fmod(floor(t), 61.0), age = frac(t);
+        const float2 c = i + 3.1 * turn + 7.3 * l;
+        if (cellHash(c + 0.5) > 0.12 + 0.88 * s) continue;
+        const float2 d = (p - i - 0.35 - 0.3 * float2(cellHash(c + 11.3), cellHash(c + 23.9))) * cell;
+        const float len = length(d), x = (len - 0.33 * cell * age) / wide;
+        if (abs(x) > 2.2) continue;
+        const float2 q = d / max(len, 1e-3) * (k * 0.55 * (1.0 - age) * (1.0 - age) * exp(-x * x) * cos(2.6 * x) * saturate(len / 0.01));
+        o += l & 1 ? float2(-q.y, q.x) : q;
+    }
+    return o;
+}
+float4 mirrored(float2 uv, float3 was) {  // the small picture there, a: how much of it is water
+    const float2 f = uv * A.wsize.xy - 0.5, t = frac(f);
     const int2 b = int2(floor(f)), hi = int2(A.wsize.xy) - 1;
     float4 s = 0.0;
     for (int i = 0; i < 4; i++) {
@@ -362,11 +377,29 @@ float4 fs_wmix(VOut v) : SV_Target0 {
         const float2 g = lerp(1.0 - t, t, float2(o));
         s += T0.Load(int3(clamp(b + o, 0, hi), 0)) * (g.x * g.y + 1e-4);
     }
+    return s.a > 1e-4 ? float4(s.rgb / s.a, s.a) : float4(was, 0.0);
+}
+float4 fs_wmix(VOut v) : SV_Target0 {
+    const float4 nd = T1.Load(int3(int2(v.pos.xy), 0));
+    if (!isWater(nd)) discard;
+    const float3 r = A.rayC.xyz + (v.uv.x * 2.0 - 1.0) * A.rayX.xyz + (1.0 - v.uv.y * 2.0) * A.rayY.xyz;
+    const float3 P = r * nd.w, dir = normalize(r);
+    if (dir.y > -0.002) discard;
     const float3 flat = float3(dir.x, -dir.y, dir.z), was = skyAt(flat);
-    const float3 now = s.a > 1e-4 ? s.rgb / s.a : was;
     const float dist = length(P);
     const float4 w = surface(P.xz + A.cam.xz, dir, dist);
-    const float3 n = w.yzw;
+    float3 n = w.yzw, now = mirrored(v.uv, was).rgb;
+    if (A.look.y > 0.0) {  // rain: rings close by; further away, where they are too small to see, the many of them blur what the water mirrors
+        const float foot = dist * A.look3.w / sqrt(-dir.y);
+        const float2 g = rings(P.xz + A.cam.xz, foot, A.look.y);
+        if (any(g != 0.0)) {
+            n = normalize(n + float3(-g.x, 0.0, -g.y));
+            const float3 q = toPic(P - float3(g.x, 0.0, g.y) * min(1.3 * dist, 6.0));  // a tilted surface shows what its neighbour mirrors
+            const float2 uv = q.z > 0.1 ? picUv(q) : v.uv;
+            if (all(uv > 0.0) && all(uv < 1.0)) { const float4 m = mirrored(uv, was); now = lerp(now, m.rgb, saturate(m.a * 2.0)); }
+        }
+        now = lerp(now, lerp(was, skyAt(float3(dir.x, 0.35, dir.z)), 0.5), 0.45 * A.look.y * smoothstep(0.006, 0.04, foot));
+    }
     const float f0 = min(0.02 + 0.98 * pow(1.0 - saturate(-dir.y), 5.0), 0.995);
     float f1 = 0.02 + 0.98 * pow(1.0 - saturate(dot(-dir, n)), 5.0);
     const float graze = 1.0 - saturate(dot(-dir, n));

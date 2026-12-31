@@ -89,7 +89,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8-test18"
+#define VR_VERSION "v1.1.8"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -490,11 +490,16 @@ struct GfxSwitch { int id, sw; const char *key; };
 static const GfxSwitch kGfx[] = {
     {206, air::Settings::kAmount, "air_cloud_amount"}, {207, air::Settings::kThick, "air_cloud_thickness"}, {226, air::Settings::kContrast, "air_cloud_contrast"},
     {227, air::Settings::kShadow, "air_cloud_shadows"}, {228, air::Settings::kLayers, "air_cloud_layers"}, {209, air::Settings::kMirror, "water_reflectivity"},
-    {210, air::Settings::kRipples, "water_ripples"}, {211, air::Settings::kMurk, "water_murkiness"}, {216, air::Settings::kShore, "look_wet_shores"},
+    {210, air::Settings::kRipples, "water_ripples"}, {229, air::Settings::kRain, "water_rain"}, {211, air::Settings::kMurk, "water_murkiness"}, {216, air::Settings::kShore, "look_wet_shores"},
     {217, air::Settings::kDetail, "look_ground_detail"}, {218, air::Settings::kShine, "look_shine"}, {220, air::Settings::kLeaf, "look_leaf_light"},
     {221, air::Settings::kPatches, "look_plant_patches"}, {223, air::Settings::kGrassTall, "grass_height"}, {225, air::Settings::kTreeSway, "tree_sway"},
 };
 static int gfxSwitch(int id) { for (const GfxSwitch &g : kGfx) if (g.id == id) return g.sw; return -1; }
+static double qpcNow();
+static double qpcToMs(double d);
+static air::Rain g_rain;
+static float g_flake[20] = {};  // the last 80-byte block for vertex slot 1
+static std::unordered_set<void *> g_flakeVs, g_flakePipe;  // the game's rain and snow
 static bool g_boxSpread = true;  // ini grade_stick_fix
 static bool g_rcWaterOn = true;  // ini rear_cam_water: water in the picture
 static int g_outlinePct = 100;  // v1.1.6: the game's black outlines, 100 = as wide against the objects as on a monitor (outline_math.h); ini outline_width_pct
@@ -1189,6 +1194,8 @@ static void saveRest() {
     iniPutI("water_reflections", g_air.water ? 1 : 0);
     iniPutF("water_reflectivity", g_air.mirror);
     iniPutF("water_ripples", g_air.ripples);
+    iniPutF("water_rain", g_air.rain);
+    iniPutF("rain_most_drops", g_rain.most);
     iniPutF("water_murkiness", g_air.murk);
     iniPutI("air_quality", g_air.quality);
     iniPut("look_contact", nullptr);  // gone in v1.1.8
@@ -1539,6 +1546,8 @@ static void loadSettings() {
         g_air.mirror = clampf(iniF("water_reflectivity", d.mirror), 0.0f, 1.0f);
         g_air.ripples = clampf(iniF("water_ripples", d.ripples), 0.0f, 1.0f);
         g_air.murk = clampf(iniF("water_murkiness", d.murk), 0.0f, 1.0f);
+        g_air.rain = clampf(iniF("water_rain", d.rain), 0.0f, 1.0f);
+        g_rain.most = clampf(iniF("rain_most_drops", 1500.0f), 1500.0f, 2000000.0f);
         g_air.quality = (int)clampf(iniF("air_quality", (float)d.quality), 0.0f, 2.0f);
         g_air.shore = clampf(iniF("look_wet_shores", d.shore), 0.0f, 1.0f);
         g_air.detail = clampf(iniF("look_ground_detail", d.detail), 0.0f, 1.0f);
@@ -4660,11 +4669,16 @@ static void airDraw(SDL_GPUCommandBuffer *cmd, const AirPass &a) {
         return;
     }
     const float *gc = g_fragCam[0].data();
+    static double rainT = 0.0;
+    const double t = qpcNow();
+    g_rain.frame(rainT > 0.0 ? (float)(qpcToMs(t - rainT) / 1000.0) : 0.0f);
+    rainT = t;
     SDL_GPUTexture *shadow = g_airShadowFrame == g_frame ? g_airShadow : nullptr;
     const Uint32 w = ci->second.width, h = ci->second.height;
     const bool water = g_air.water && g_airWaterFrame == g_frame && (ci->second.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER);
     for (int e = 0; e < 2; e++) {
         air::Params p = air::makeParams(g_fragCam[e].data(), g_vwOff[e], g_air, shadow != nullptr, g_cloudLit);
+        p.look[1] *= g_rain.now;
         p.look2[1] = g_inVeh && g_cplMode == 2 ? 1.8f : 0.0f;  // from the seat: no sky mirrored in the cab
         // the eye's place in the world, whichever pass pushed the block last (those with depth keep the game camera's): waves and dirt must lie at
         // the same place for both eyes
@@ -5129,13 +5143,13 @@ static const int TAB_ITEMS[NTAB][TAB_MAX] = {
     {54, 55, 56, 57, 58, 59, 63, 60, -1, -1, -1},     // foveation: mode, sharp zone, blend zone, strength, centre X/Y, debug zones, status (with gaze)
     {120, 121, 122, 123, 125, 126, 129, 130, 131, 152, 143, 132, 144, 153, 146, 147, 148, 149, 150, 151, 145, 127, 128, -1},  // music: source, play/pause (now playing), next, previous, volume, shuffle, popup, popup time, autoplay, player in the cab, place it, its size, placing distance, folder, stations
     {171, 196, 197, 178, 198, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 172, 189, 173, 174, 190, 175, 194, 176, 195, -1},  // parking camera: on, whose settings, place / size / move the screen, the camera, the picture, save, reset
-    {219, 216, 217, 218, 220, 221, 223, 225, 211, 208, 209, 210, 205, 228, 206, 207, 226, 227, 213, -1},  // all of it on/off; wet shores, ground detail, vehicles; plants: light through leaves, patches, grass height, tree sway (grass sway, 224, only in the ini: the game has its own); water: murkiness, reflections, reflectivity, waves; clouds: on, layers, amount, thickness, contrast, their shadows; quality
+    {219, 216, 217, 218, 220, 221, 223, 225, 211, 208, 209, 210, 229, 205, 228, 206, 207, 226, 227, 213, -1},  // all of it on/off; wet shores, ground detail, vehicles; plants: light through leaves, patches, grass height, tree sway (grass sway, 224, only in the ini: the game has its own); water: murkiness, reflections, reflectivity, waves, rain; clouds: on, layers, amount, thickness, contrast, their shadows; quality
 };
 // v1.0.30: head coupling and its calibration do nothing while the camera hook drives the view; their rows show only without it.
 static bool itemShown(int id) {
     if (id == 17 || id == 27 || id == 19) return !(g_camHook && gamecam::status() == 2);
     if (id == 225 && !g_treeVs) return false;  // another version of the game's shaders
-    if ((id >= 205 && id <= 218) || (id >= 220 && id <= 228)) return g_air.graphics;  // everything under the master switch
+    if ((id >= 205 && id <= 218) || (id >= 220 && id <= 229)) return g_air.graphics;  // everything under the master switch
     return true;
 }
 static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the end)
@@ -5145,7 +5159,7 @@ static int tabItem(int t, int k) {  // the k-th shown row of tab t (-1 past the 
 }
 static int tabCount(int t) { int n = 0; while (tabItem(t, n) > 0) n++; return (t == 6 && g_fxDev == 0 && n > 7) ? 7 : n; }  // FFB fx: the wheel has no tool effects. Ends at -1 or 0 (unfilled slots of a row are 0; no item has id 0)
 static int panelCurItem() { return tabItem(g_panelTab, g_panelSel); }
-static float &lookValue(int id, air::Settings &s = g_air) { return id == 216 ? s.shore : id == 217 ? s.detail : id == 220 ? s.leaf : id == 221 ? s.patches : id == 223 ? s.grassTall : id == 224 ? s.grassSway : id == 225 ? s.treeSway : id == 226 ? s.cloudContrast : id == 227 ? s.cloudShadow : id == 209 ? s.mirror : id == 210 ? s.ripples : id == 211 ? s.murk : s.shine; }
+static float &lookValue(int id, air::Settings &s = g_air) { return id == 216 ? s.shore : id == 217 ? s.detail : id == 220 ? s.leaf : id == 221 ? s.patches : id == 223 ? s.grassTall : id == 224 ? s.grassSway : id == 225 ? s.treeSway : id == 226 ? s.cloudContrast : id == 227 ? s.cloudShadow : id == 209 ? s.mirror : id == 210 ? s.ripples : id == 211 ? s.murk : id == 229 ? s.rain : s.shine; }
 static float lookDefault(int id) { air::Settings d; return lookValue(id, d); }
 // "Off", or the number. Those that do nothing at 0 are off there too.
 static bool gfxOff(int id) { const int sw = gfxSwitch(id); return !g_air.isOn(sw) || (id != 206 && id != 207 && id != 223 && id != 228 && lookValue(id) <= 0.0f); }
@@ -5419,6 +5433,7 @@ static void panelItem(int i, char *name, size_t ns, char *val, size_t vs) {
         case 209: snprintf(name, ns, "%s  [5]", tr("item.water_mirror", "Water: reflectivity")); if (gfxOff(209)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(209) * 100.0f); break;
         case 210: snprintf(name, ns, "%s  [5]", tr("item.water_ripples", "Water: waves")); if (gfxOff(210)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(210) * 100.0f); break;
         case 211: snprintf(name, ns, "%s  [5]", tr("item.water_murk", "Water: murkiness")); if (gfxOff(211)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(211) * 100.0f); break;
+        case 229: snprintf(name, ns, "%s  [5]", tr("item.water_rain", "Water: rain ripples")); if (gfxOff(229)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(229) * 100.0f); break;
         case 219: snprintf(name, ns, "%s  [5]", tr("item.graphics_all", "Graphics improvements")); snprintf(val, vs, "%s", g_air.graphics ? sOn : sOff); break;
         case 216: snprintf(name, ns, "%s  [5]", tr("item.look_wet_shores", "Wet shorelines")); if (gfxOff(216)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(216) * 100.0f); break;
         case 217: snprintf(name, ns, "%s  [5]", tr("item.look_ground_detail", "Ground detail")); if (gfxOff(217)) snprintf(val, vs, "%s", sOff); else snprintf(val, vs, "%.0f %%", lookValue(217) * 100.0f); break;
@@ -5683,7 +5698,7 @@ static void panelAdjust(int i, int d) {
         case 223: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.5f, 2.0f); break; }
         case 226: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 2.0f); break; }
         case 224: case 225: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 3.0f); break; }
-        case 209: case 210: case 211: case 216: case 217: case 218: case 220: case 221: case 227: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break; }
+        case 209: case 210: case 211: case 216: case 217: case 218: case 220: case 221: case 227: case 229: { float &v = lookValue(i); v = clampf(std::round(v * 100.0f + (fine ? 1.0f : 10.0f) * d) / 100.0f, 0.0f, 1.0f); break; }
         case 213: g_air.quality = (int)clampf((float)(g_air.quality + d), 0.0f, 2.0f); break;
         case 198: { RcSet &r = rcEdit(); r.on = !r.on; break; }
         case 182: case 183: case 184: case 185: case 186: case 187: rcMoveScreen(i, d, fine); break;
@@ -10475,6 +10490,20 @@ static void SDLCALL H_SDL_EndGPURenderPass(SDL_GPURenderPass *a) {
     }
 }
 
+// One of the game's shader files (shaders\\name.dxil), empty when it is not there.
+static std::vector<unsigned char> gameShader(const char *name) {
+    std::vector<unsigned char> v;
+    char dir[MAX_PATH], path[MAX_PATH + 64];
+    GetModuleFileNameA(nullptr, dir, MAX_PATH);
+    if (char *sl = strrchr(dir, '\\')) sl[1] = 0;
+    snprintf(path, sizeof path, "%sshaders\\%s.dxil", dir, name);
+    if (FILE *fp = fopen(path, "rb")) {
+        fseek(fp, 0, SEEK_END); const long n = ftell(fp); fseek(fp, 0, SEEK_SET);
+        if (n > 0 && n < (1 << 24)) { v.resize((size_t)n); if (fread(v.data(), 1, (size_t)n, fp) != (size_t)n) v.clear(); }
+        fclose(fp);
+    }
+    return v;
+}
 static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SDL_GPUShaderCreateInfo *ci) {
     if (ci && ci->stage == SDL_GPU_SHADERSTAGE_VERTEX && ci->code && ci->format == SDL_GPU_SHADERFORMAT_DXIL && !g_flatOnly) {  // trees that sway
         const tree::Code t = tree::replacement(ci->code, ci->code_size);
@@ -10489,6 +10518,17 @@ static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SD
         }
     }
     SDL_GPUShader *sh = g_real.SDL_CreateGPUShader(dev, ci);
+    if (sh && ci) {
+        Lock l;
+        g_flakeVs.erase(sh);
+        if (ci->stage == SDL_GPU_SHADERSTAGE_VERTEX && ci->code && ci->code_size) {
+            static const std::vector<unsigned char> flakes = gameShader("snow_vs");
+            if (flakes.size() == ci->code_size && memcmp(flakes.data(), ci->code, ci->code_size) == 0) {
+                g_flakeVs.insert(sh);
+                logf("rain: the game's shader for rain and snow recognised");
+            }
+        }
+    }
     if (!sh || !ci || ci->stage != SDL_GPU_SHADERSTAGE_FRAGMENT || !ci->code || ci->code_size == 0) return sh;
     static const char *kWater[] = {"water_fs", "water_patch_fs", "water_flow_fs", "water_patch_culvert_fs", "sky_fs", "outline_fs", "terrain_fs", "terrain_fs_sheet", "terrain_culvert_fs",
         "part_fs", "part_fade_fs", "mesh_fs", "mesh_fade_fs", "mesh_paint_fs", "mesh_paint_fade_fs", "mesh_glass_paint_fs",
@@ -10498,18 +10538,7 @@ static SDL_GPUShader *SDLCALL H_SDL_CreateGPUShader(SDL_GPUDevice *dev, const SD
     static bool loaded = false;
     if (!loaded) {
         loaded = true;
-        char dir[MAX_PATH];
-        GetModuleFileNameA(nullptr, dir, MAX_PATH);
-        if (char *sl = strrchr(dir, '\\')) sl[1] = 0;
-        for (int i = 0; i < kFiles; i++) {
-            char path[MAX_PATH + 64];
-            snprintf(path, sizeof path, "%sshaders\\%s.dxil", dir, kWater[i]);
-            if (FILE *fp = fopen(path, "rb")) {
-                fseek(fp, 0, SEEK_END); const long n = ftell(fp); fseek(fp, 0, SEEK_SET);
-                if (n > 0 && n < (1 << 24)) { files[i].resize((size_t)n); if (fread(files[i].data(), 1, (size_t)n, fp) != (size_t)n) files[i].clear(); }
-                fclose(fp);
-            }
-        }
+        for (int i = 0; i < kFiles; i++) files[i] = gameShader(kWater[i]);
     }
     { Lock l; g_lookFs.erase(sh); }  // the address of a released one
     for (int i = 0; i < kFiles; i++)
@@ -10557,6 +10586,8 @@ static SDL_GPUGraphicsPipeline *SDLCALL H_SDL_CreateGPUGraphicsPipeline(SDL_GPUD
         Lock l;
         if (mark && look) (look == 1 ? g_groundPipe : look == 2 ? g_machPipe : look == 3 ? g_treePipe : g_grassPipe).insert(pl);
         else if (mark) { g_markPipe.insert(pl); logf("water: pipeline %p marked", (void *)pl); }
+        g_flakePipe.erase(pl);
+        if (g_flakeVs.count(ci->vertex_shader)) g_flakePipe.insert(pl);
         if (g_skyFs && ci->fragment_shader == g_skyFs) g_skyPipe.insert(pl);
         if (g_outlineFs && ci->fragment_shader == g_outlineFs) g_outlinePipe.insert(pl);
         if (g_waterFs.count(ci->fragment_shader)) {
@@ -10951,8 +10982,10 @@ static void spreadBoxes(const TbSpan &sp, unsigned char *mapped) {
     static int most = 0, logs = 0;
     static double slow = 0.0;
     const double ms = qpcToMs(qpcNow() - t0);
-    if ((wide > most || ms > slow * 1.5 + 0.2) && logs < 20) {
+    static size_t thin = 0;
+    if ((logs == 0 || wide > most || work.size() > 2 * thin || ms > slow * 1.5 + 0.2) && logs < 30) {
         logs++;
+        thin = (std::max)(thin, work.size());
         most = (std::max)(most, wide); slow = (std::max)(slow, ms);
         logf("grade sticks: %d boxes with shared faces set apart (%d thin ones among %d parts, %.2f ms)", wide, (int)work.size(), n, ms);
     }
@@ -11016,6 +11049,11 @@ static void noteDraw(SDL_GPURenderPass *a, const char *kind, Uint32 n) {
 static void SDLCALL H_SDL_DrawGPUPrimitives(SDL_GPURenderPass *a, Uint32 b, Uint32 c, Uint32 d, Uint32 e) {
     if (g_fpSkip) { g_fpHidden++; if (g_skinPipe.size() < 64) g_skinPipe.insert(g_lastPipe); return; }
     waterDraw(a, c);
+    if (!g_flakePipe.empty() && g_flakePipe.count(g_lastPipe)) {
+        g_rain.drawn(g_flake, c);
+        static int told = 0;
+        if (told < 6 && air::Rain::falls(g_flake) && (told == 0 || g_frame % 1200 == 0)) { told++; logf("rain: %u drops (most seen %.0f), opacity %.2f, streaks %.2f m, box %.0f x %.0f m", c, g_rain.most, g_flake[7], g_flake[11], g_flake[0], g_flake[1]); }
+    }
     noteDraw(a, "prim", b);
     if (g_dual) { Lock l; if (RecPass *rp = recFor(a)) { RecOp &o = recOp(*rp, OP_DRAW); o.a = b; o.b = c; o.c = d; o.d = e; } }
     g_real.SDL_DrawGPUPrimitives(a, b, c, d, e);
@@ -11067,6 +11105,7 @@ static void SDLCALL H_SDL_BlitGPUTexture(SDL_GPUCommandBuffer *a, const SDL_GPUB
 
 static void SDLCALL H_SDL_PushGPUVertexUniformData(SDL_GPUCommandBuffer *a, Uint32 b, const void *c, Uint32 d) {
     float buf[kCamMax / 4], plants[532];
+    if (b == 1 && c && d == sizeof g_flake) memcpy(g_flake, c, sizeof g_flake);
     if (b == 0 && c && d == sizeof plants && g_xrOk && !g_flat && !g_flatOnly && g_air.graphics) {  // grass and trees: in every pass alike (picture, shadows, mirrors)
         memcpy(plants, c, sizeof plants);
         const air::Settings now = g_air.active();

@@ -1599,3 +1599,18 @@ Performance work from a user's report (fast turns while digging miss frames; tha
   out (**Smooth turning**). Both are in the 1st person tab, with 0 to turn them off.
 - The hooklift truck and the dirt bike are recognised as vehicles of their own, for the per vehicle settings and SimHub. The dirt bike now
   sends motion to SimHub.
+
+## v1.1.8
+- New: **Graphics** tab in the VR menu, with improvements to the game's picture. One switch at the top turns all of them on or off, every
+  option has its own switch ([5] on its row) and keeps its value while it is off, and **Graphics quality** sets how much GPU time they take.
+  - **Water**: reflects the sky, the ground and machines, with waves, adjustable murkiness, and rings from raindrops while it rains.
+  - **Volumetric clouds** (off at first): clouds with depth in up to three layers, which shade the ground. Amount, thickness, contrast,
+    shadows and the number of layers can be set.
+  - **Ground**: finer detail close by, and wet shorelines.
+  - **Vehicle shader**: shine and sun glints on metal and glass.
+  - **Trees and grass**: light through leaves, patches of colour, grass height, and trees that sway in the wind.
+- New: vehicles are recognised by the game's own names, so detection is right away and certain. The snowmobile, drum roller, tracked carrier
+  and track feeder are new, and vehicles added by the game's mods get settings of their own too.
+- New launcher layout: tabs for start, controls, headset, SimHub, force feedback, effects, music and tools. LAUNCH is always in view.
+- Fixed a crash that could happen while the game loaded pictures, for example of Workshop mods.
+- Parts of grade sticks that lie in the same plane are kept slightly apart, against flickering colours. ini `grade_stick_fix`.

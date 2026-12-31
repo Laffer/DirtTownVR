@@ -40,6 +40,7 @@ struct Settings {
     float cloudShadow = 0.8f;   // how much of the sun the clouds keep off the ground, 0 .. 1 (the game: 0.35)
     int cloudLayers = 3;        // 1: the low ones alone, 2: and a layer above them, 3: and thin streaks far above
     float mirror = 0.4f;        // water: more mirror than the angle gives, 0 .. 1
+    float rain = 0.7f;          // rings of raindrops on the water while it rains
     float ripples = 0.4f;       // 0 .. 1
     float murk = 0.5f;          // water: 0 as clear as the game's, 1 hardly any of the bed shows
     int quality = 1;            // 0 low, 1 medium, 2 high
@@ -54,7 +55,7 @@ struct Settings {
     float grassSway = 1.0f;     // times the game's, 0 .. 3
     float treeSway = 1.0f;      // the game's trees stand still; 1: 0.16 m at 10 m up, 0 .. 3
     // The switches of the single settings: which are off. Their numbers stay as they were set.
-    enum Switch { kAmount, kThick, kContrast, kShadow, kLayers, kMirror, kRipples, kMurk, kShore, kDetail, kShine, kLeaf, kPatches, kGrassTall, kTreeSway, kSwitches };
+    enum Switch { kAmount, kThick, kContrast, kShadow, kLayers, kMirror, kRipples, kRain, kMurk, kShore, kDetail, kShine, kLeaf, kPatches, kGrassTall, kTreeSway, kSwitches };
     unsigned off = 0;
     bool isOn(int w) const { return !(off & (1u << w)); }
     void turn(int w, bool on) { off = on ? off & ~(1u << w) : off | (1u << w); }
@@ -68,6 +69,7 @@ struct Settings {
         if (!isOn(kLayers)) s.cloudLayers = 1;
         if (!isOn(kMirror)) s.mirror = 0.0f;
         if (!isOn(kRipples)) s.ripples = 0.0f;
+        if (!isOn(kRain)) s.rain = 0.0f;
         if (!isOn(kMurk)) s.murk = 0.0f;
         if (!isOn(kShore)) s.shore = 0.0f;
         if (!isOn(kDetail)) s.detail = 0.0f;
@@ -153,6 +155,24 @@ inline void waterSize(int quality, Uint32 w, Uint32 h, Uint32 &lw, Uint32 &lh) {
     lh = std::max<Uint32>((h + d - 1) / d, 16);
 }
 
+// How hard it rains, 0 .. 1. The game draws rain and snow with one shader (snow_vs), so many instances, from a block of 80 bytes: [7] opacity,
+// which it fades in and out, [11] length of a streak (0 for snow). The instances go with the square root of the rainfall; how many there are at most
+// is in the game's own files, so the most seen counts as a downpour.
+struct Rain {
+    float most = 1500.0f, now = 0.0f, want = 0.0f;
+    static bool falls(const float *b) { return b[11] > 0.001f && b[11] < 5.0f && b[7] > 0.0f && b[7] <= 4.0f && b[0] > 0.5f && b[2] > 0.0f; }
+    void drawn(const float *b, unsigned n) {
+        if (!falls(b) || n == 0 || n > 2000000u) return;
+        most = std::max(most, (float)n);
+        want = std::max(want, std::min((float)n / most, 1.0f));
+    }
+    void frame(float dt) {  // once per frame
+        now += (want - now) * (1.0f - std::exp(-std::min(std::max(dt, 0.0f), 0.1f) / 0.4f));
+        if (want == 0.0f && now < 0.005f) now = 0.0f;
+        want = 0.0f;
+    }
+};
+
 // The game's shaders darken the sun where its cloud pattern passes over, but only by 35 %, which with its bright shade is hardly 15 % of the light.
 // With our clouds: as dark as the player wants, and for as many clouds as there are. s: Settings::active().
 static const int kCloudDark = 119, kCloudShare = 123;
@@ -221,6 +241,7 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
     if (turned) for (int i = 0; i < 3; i++) { p.invX[i] = yc[i] / det; p.invY[i] = cx[i] / det; p.invZ[i] = xy[i] / det; }
     if (s.water && turned) {
         p.wat[0] = 0.4f * s.mirror;
+        p.look[1] = std::min(std::max(s.rain, 0.0f), 1.0f);  // times how hard it rains
         p.wat[1] = 0.30f * s.ripples;
         p.wat[2] = s.quality <= 0 ? 20.0f : s.quality == 1 ? 32.0f : 48.0f;
     }

@@ -141,6 +141,14 @@ If a box says *"Couldn't load an overriding SDL library"*, the path to `vrprobe.
 - On articulated vehicles the camera follows the rear section.
 - It draws one more view of the world, so it costs some GPU time while it is on.
 
+### Graphics improvements (Graphics tab)
+- **Graphics improvements** turns everything on this tab on or off. Each row with a value has its own switch too: press 5; the value is kept while it is off. **Graphics quality** (low, medium, high) sets how much GPU time the clouds and reflections take.
+- **Water reflections** (on by default): the water mirrors the sky, the ground and machines. **Reflectivity**, **waves** and **murkiness** set its look. **Rain ripples**: rings from raindrops while it rains in the game, more of them in heavier rain; further away the rain blurs the reflections instead.
+- **Volumetric clouds** (off by default): clouds with depth instead of the game's flat ones, with amount, thickness and contrast. **Cloud layers** (1 to 3): low clouds, higher ones, and thin streaks. **Cloud shadows**: how much they darken the ground below.
+- **Wet shorelines**, **Ground detail** (finer grain close by) and **Vehicle shader** (shine and sun glints on metal and glass; the cab you sit in is left out).
+- **Light through leaves**, **Grass and tree colour patches**, **Grass height** and **Tree sway in the wind**.
+- They cost GPU time, the clouds most of all. If the frame rate drops, lower the quality or the number of cloud layers first.
+
 ### Mouse block while driving
 - **F1** (rebindable, Bindings tab) blocks the real mouse's motion and wheel in the game, so a bumped mouse does not turn the cab. Mouse buttons still work, head coupling and gamepads are unaffected, and menus that show a cursor still get the mouse. It only acts in the vehicle cockpit view and is **on** by default (1st pers. tab, "Lock mouse look in the cockpit"; the launcher has the same switch). The key only switches it until the game closes. The key is not passed on to the game.
 
@@ -180,7 +188,7 @@ time. Right click on the title puts it back in the centre.
 - Sends the vehicle's motion to SimHub as an external sim (UDP, `127.0.0.1:30777`, about 100 Hz): speed, yaw / pitch / roll, surge / sway / heave, plus the **vehicle name and id**.
 - Only while you are in a vehicle. Values come from the cab part's real movement, so turning the camera or moving the mouse does not create motion. In third person the values are held and the accelerations fade to zero (third-person motion is not supported).
 - Switching between cockpit and third person eases the output over a short time ("View switch smoothing"). "Motion smoothing" sets the filter (20-500 ms).
-- **Vehicle detection** is automatic, from the cab's own parts or else the bottom-left HUD panel (truck, loaders, hauler, dozer, excavator), or you can choose the vehicle by hand ("Vehicle for SimHub profile"). Use the vehicle id in SimHub to switch motion profiles automatically.
+- **Vehicle detection** is automatic, by the game's own name for the machine (truck, loaders, hauler, dozer, excavator, hooklift truck, dirt bike, snowmobile, drum roller, tracked carrier, track feeder, and vehicles of the game's mods), or you can choose the vehicle by hand ("Vehicle for SimHub profile"). Use the vehicle id in SimHub to switch motion profiles automatically.
 - Experimental: SimHub output is **off by default**. Turn it on in the SimHub tab. The live pitch / roll / speed being sent is shown there.
 
 **SimHub setup**
@@ -188,8 +196,8 @@ time. Right click on the title puts it back in the centre.
 1. Keep the `simhub` folder (with `Dirt Town.simdef` and `icon.jpg`) next to `vrprobe.dll`. The mod registers the definition when the game starts (a `.simlink` file under `%LocalAppData%\SimHub\ExternalSims\Registrations`). Restart SimHub once afterwards so it picks the game up.
 2. In SimHub, pick "Dirt Town" as the game, set up your motion profile(s).
 3. In the VR panel, SimHub tab: switch "SimHub motion output" on.
-   Note: the SimHub profiles are placeholders, and vehicle detection only knows the truck, loaders, hauler and dozer so far.
-4. For automatic profile switching, use the game's vehicle id (`truck`, `loaders`, `hauler`, `dozer`) in SimHub's profile / car filter.
+   Note: the SimHub profiles are placeholders.
+4. For automatic profile switching, use the game's vehicle id (`truck`, `loaders`, `hauler`, `dozer`, `excavator`, `hooklift`, `dirtbike`, `snowmobile`, `compactor`, `bandvagn`, `feeder`, or the name of a mod's vehicle) in SimHub's profile / car filter.
 
 ### Flat Earth Edition: SimHub and force feedback without VR
 `DirtTown SimHub FFB.exe` is a second launcher for players without a headset. It installs the same mod files and starts the
@@ -218,6 +226,7 @@ output and the force feedback (wheel and FFB joystick).
 | View | pitch offset, world scale, desktop mirror, loading screen, resolution from, game HUD shape, render scale, headset projection, field of view horizontal / vertical, outline width, play flat on the monitor |
 | 1st person | first person on foot, eye height / forward / pitch, smooth rough ground, smooth turning, first person on the dirt bike (eye height, eye forward, smooth bumps), cockpit seat forward / back and cockpit eye height (all vehicles / this vehicle), hide your character in vehicles, cockpit rotation lock, body sway in the cab, stay level on slopes, cockpit mouse lock, face cab forward on entering |
 | Parking | parking camera (off, when reversing, always), stay-on time, fade out, camera on / off and all settings per vehicle, place / size / move the screen, save camera picture |
+| Graphics | all improvements on / off, wet shorelines, ground detail, vehicle shader, plants, tree sway, water reflections / waves / murkiness / rain ripples, volumetric clouds and their layers and shadows, quality |
 | Comfort | head-coupled camera, axes, recalibrate mouse sensitivity (these three only show when the camera hook is off or not found), comfort vignette, steady game clock, performance overlay |
 | UI & input | UI panel width and distance, mouse cursor mode and hide delay, recenter now, auto-recenter and countdown, mouse smoothing, spray can aim marker, hide the game's crosshair with the marker |
 | SimHub | motion output on/off, UDP port, motion smoothing, view switch smoothing, vehicle for SimHub profile, live values and status |
@@ -278,6 +287,10 @@ tabs out of the VR menu from the next game start (the monitor menu in flat mode 
 | `match_headset_fov` | 0 | 1 = render with the headset's own projection |
 | `fov_horizontal_pct` | 100 | field of view across, in % of the headset's (50-100); the edges go black, the render size shrinks with it |
 | `fov_vertical_pct` | 100 | field of view up and down, in % of the headset's (50-100) |
+| `graphics_improvements`, `air_quality` | 1, 1 | the Graphics tab's main switch; quality 0 low, 1 medium, 2 high |
+| `water_reflections`, `water_rain` | 1, 0.7 | water reflections; strength of the rain ripples (0-1). Every option with a value also has a switch: its name with `_on` added |
+| `air_clouds`, `air_cloud_layers`, `air_cloud_shadows` | 0, 3, 0.8 | volumetric clouds, number of layers (1-3), strength of their shadows (0-1) |
+| `grade_stick_fix` | 1 | keeps parts of grade sticks that lie in the same plane slightly apart, against flickering colours |
 | `outline_width_pct` | 100 | width of the game's black outlines in VR (50-300): 100 = as on a monitor, never wider than the game's own |
 | `backend_openvr` | 0 | 1 = use OpenVR instead of OpenXR (experimental; no eye tracking; the comfort vignette is one overlay for both eyes; needs `openvr_api.dll`) |
 | `fov_mode` | 0 | foveation: 0 off, 1 fixed, 2 tracked (eyes) |

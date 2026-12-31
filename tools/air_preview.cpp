@@ -135,6 +135,7 @@ static void markTest(SDL_GPUDevice *dev, bool kind) {
         printf("mark %d (%d): %.4f %.4f %.4f %.2f\n", m, ok, hf(h[0]), hf(h[1]), hf(h[2]), hf(h[3]));
     }
 }
+static float rain = 0.0f, clockAt = -1.0f;
 static bool halfN = true, reach = false;  // reach: the game highlights the machines
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
@@ -148,7 +149,7 @@ int main(int argc, char **argv) {
     float yaw = 0, pitch = 0, tanv = 0.9f; float level = -2.6f; int shots = 0; bool raw = false;
     for (int i = 5; i < argc; i++) {
         const std::string a = argv[i]; const size_t e = a.find('='); const std::string k = a.substr(0, e); const float v = (float)atof(a.c_str() + e + 1);
-        if (k == "clouds") s.clouds = v != 0; else if (k == "shadow") s.cloudShadow = v; else if (k == "layers") s.cloudLayers = (int)v; else if (k == "contrast") s.cloudContrast = v; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "reach") reach = v != 0; else if (k == "meadow") meadow = v != 0; else if (k == "leaf") s.leaf = v; else if (k == "patches") s.patches = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
+        if (k == "clouds") s.clouds = v != 0; else if (k == "shadow") s.cloudShadow = v; else if (k == "rain") rain = v; else if (k == "clock") clockAt = v; else if (k == "layers") s.cloudLayers = (int)v; else if (k == "contrast") s.cloudContrast = v; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "reach") reach = v != 0; else if (k == "meadow") meadow = v != 0; else if (k == "leaf") s.leaf = v; else if (k == "patches") s.patches = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
         else if (k == "q") s.quality = (int)v; else if (k == "yaw") yaw = v; else if (k == "pitch") pitch = v; else if (k == "tan") tanv = v; else if (k == "time") shots = (int)v; else if (k == "raw") raw = v != 0;
         else if (k == "t") cam[70] += v; else if (k == "x") cam[64] += v; else if (k == "sunup") { cam[73] = v; }
     }
@@ -228,7 +229,7 @@ int main(int argc, char **argv) {
     while (!r.prepare(g, dev, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT)) { if (r.failed()) { printf("failed: %s (%s)\n", r.error, SDL_GetError()); return 6; } SDL_Delay(1); }
     printf("ready in %.0f ms\n", (SDL_GetTicksNS() - t0) / 1e6);
     const float off[3] = {0, 0, 0};
-    air::Params p = air::makeParams(cam, off, s, true);
+    air::Params p = air::makeParams(cam, off, s, true); p.look[1] = rain; if (clockAt >= 0) p.cam[3] = clockAt;
     auto frame = [&](int n) {
         SDL_GPUCommandBuffer *c = SDL_AcquireGPUCommandBuffer(dev);
         if (!raw) for (int i = 0; i < n; i++) r.draw(g, dev, c, 0, p, s.quality, s.water, true, tc, w, h, tn, ts, tl);
