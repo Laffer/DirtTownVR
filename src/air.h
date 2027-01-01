@@ -92,9 +92,9 @@ struct Params {  // the shaders' AirParams
 static_assert(sizeof(Params) == 33 * 16 + 128, "must match AirParams in air.hlsl");
 
 inline void lowSize(int quality, Uint32 w, Uint32 h, Uint32 &lw, Uint32 &lh) {
-    const Uint32 d = quality <= 0 ? 5u : quality == 1 ? 3u : 2u;
-    lw = std::max<Uint32>((w + d - 1) / d, 16);
-    lh = std::max<Uint32>((h + d - 1) / d, 16);
+    const Uint32 d = quality <= 0 ? 10u : quality == 1 ? 6u : 4u;  // half pixels
+    lw = std::max<Uint32>((2 * w + d - 1) / d, 16);
+    lh = std::max<Uint32>((2 * h + d - 1) / d, 16);
 }
 // The game's water writes a normal 0.4 long, and so do parts of its ground, grass and machines. To tell the water apart, its pipelines
 // get this blend state on the normal / distance target: the normal times the pass's blend constant, the distance as it is. With SDL's
@@ -243,9 +243,11 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
         p.wat[0] = 0.4f * s.mirror;
         p.look[1] = std::min(std::max(s.rain, 0.0f), 1.0f);  // times how hard it rains
         p.wat[1] = 0.30f * s.ripples;
-        p.wat[2] = s.quality <= 0 ? 20.0f : s.quality == 1 ? 32.0f : 48.0f;
+        p.wat[2] = s.quality <= 0 ? 20.0f : s.quality == 1 ? 32.0f : 28.0f;
+        p.look2[2] = s.quality <= 1 ? 1.0f : 2.0f;  // rays
     }
     p.look[0] = (float)std::min(std::max(s.cloudLayers, 1), 3);
+    p.look3[0] = s.quality <= 0 ? 0.0f : s.quality == 1 ? 1.5f : 3.3f;
     memcpy(p.lightVP, cam + 32, sizeof p.lightVP);
     memcpy(p.farVP, cam + 404, sizeof p.farVP);
     memcpy(p.shMain, cam + 396, sizeof p.shMain);
@@ -450,7 +452,7 @@ public:
             SDL_GPUTexture *t[1] = {lo.r};
             pass(g, cmd, pWater_, t, 1, SDL_GPU_LOADOP_DONT_CARE, in, 5);
             SDL_GPUTexture *t2[1] = {target};
-            const SDL_GPUTextureSamplerBinding b[2] = {{lo.r, smpNear_}, {nd, smpNear_}};
+            const SDL_GPUTextureSamplerBinding b[2] = {{lo.r, smpLin_}, {nd, smpNear_}};
             pass(g, cmd, pMix_, t2, 1, SDL_GPU_LOADOP_LOAD, b, 2);
         }
     }

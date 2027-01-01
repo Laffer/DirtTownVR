@@ -1,6 +1,7 @@
 // air_preview: draws the clouds and the water reflections (src/air.h) over a made-up site without the game, and times them.
 //   air_preview <camera block .bin (2128 bytes)> <out.ppm> [w h key=value ...]
 #include <SDL3/SDL.h>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -136,6 +137,7 @@ static void markTest(SDL_GPUDevice *dev, bool kind) {
     }
 }
 static float rain = 0.0f, clockAt = -1.0f;
+static int coarse = 1;  // the made-up site is worked out for every so many pixels only: quick, for timing large pictures
 static bool halfN = true, reach = false;  // reach: the game highlights the machines
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
@@ -149,7 +151,7 @@ int main(int argc, char **argv) {
     float yaw = 0, pitch = 0, tanv = 0.9f; float level = -2.6f; int shots = 0; bool raw = false;
     for (int i = 5; i < argc; i++) {
         const std::string a = argv[i]; const size_t e = a.find('='); const std::string k = a.substr(0, e); const float v = (float)atof(a.c_str() + e + 1);
-        if (k == "clouds") s.clouds = v != 0; else if (k == "shadow") s.cloudShadow = v; else if (k == "rain") rain = v; else if (k == "clock") clockAt = v; else if (k == "layers") s.cloudLayers = (int)v; else if (k == "contrast") s.cloudContrast = v; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "reach") reach = v != 0; else if (k == "meadow") meadow = v != 0; else if (k == "leaf") s.leaf = v; else if (k == "patches") s.patches = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
+        if (k == "coarse") coarse = std::max((int)v, 1); else if (k == "clouds") s.clouds = v != 0; else if (k == "shadow") s.cloudShadow = v; else if (k == "rain") rain = v; else if (k == "clock") clockAt = v; else if (k == "layers") s.cloudLayers = (int)v; else if (k == "contrast") s.cloudContrast = v; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "reach") reach = v != 0; else if (k == "meadow") meadow = v != 0; else if (k == "leaf") s.leaf = v; else if (k == "patches") s.patches = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
         else if (k == "q") s.quality = (int)v; else if (k == "yaw") yaw = v; else if (k == "pitch") pitch = v; else if (k == "tan") tanv = v; else if (k == "time") shots = (int)v; else if (k == "raw") raw = v != 0;
         else if (k == "t") cam[70] += v; else if (k == "x") cam[64] += v; else if (k == "sunup") { cam[73] = v; }
     }
@@ -188,7 +190,7 @@ int main(int argc, char **argv) {
         } });
     }
     std::vector<float> col((size_t)w * h * 4), nd((size_t)w * h * 4);
-    rows((int)h, [&](int y) { for (Uint32 x = 0; x < w; x++) {
+    rows((int)h, [&](int y) { if (y % coarse == 0) for (Uint32 x = 0; x < w; x += coarse) {
         const float nx = (x + 0.5f) / w * 2 - 1, ny = 1 - (y + 0.5f) / h * 2;
         const V r{cam[28] + nx * cam[16] + ny * cam[20], cam[29] + nx * cam[17] + ny * cam[21], cam[30] + nx * cam[18] + ny * cam[22]};
         const float l = std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z); const V d{r.x / l, r.y / l, r.z / l};
@@ -217,8 +219,12 @@ int main(int argc, char **argv) {
             }
         }
     } });
+    if (coarse > 1) rows((int)h, [&](int y) { for (Uint32 x = 0; x < w; x++) {
+        const size_t to = ((size_t)y * w + x) * 4, from = ((size_t)(y - y % coarse) * w + x - x % coarse) * 4;
+        if (to != from) for (int i = 0; i < 4; i++) { col[to + i] = col[from + i]; nd[to + i] = nd[from + i]; }
+    } });
     std::vector<float> nq = nd;
-    if (halfN) for (float &v : nq) { int e; const float m = std::frexp(v, &e); v = std::ldexp(std::round(m * 2048) / 2048, e); }  // the game's texture holds half floats
+    if (halfN) rows((int)h, [&](int y) { for (size_t i = (size_t)y * w * 4, n = i + (size_t)w * 4; i < n; i++) { float &v = nq[i]; int e; const float m = std::frexp(v, &e); v = std::ldexp(std::round(m * 2048) / 2048, e); } });  // the game's texture holds half floats
     if (!SDL_Init(SDL_INIT_VIDEO)) return 4;
     SDL_GPUDevice *dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXIL, true, "direct3d12");
     if (!dev) { printf("no device: %s\n", SDL_GetError()); return 5; }
@@ -250,10 +256,10 @@ int main(int argc, char **argv) {
     SDL_WaitForGPUFences(dev, true, &fe, 1);
     const float *px = (const float *)SDL_MapGPUTransferBuffer(dev, tb, false);
     std::vector<unsigned char> out((size_t)w * h * 3);
-    int bad = 0;
-    for (size_t i = 0; i < (size_t)w * h; i++) for (int k = 0; k < 3; k++) { const float v = px[i * 4 + k]; if (!(v >= 0 && v < 100)) bad++; out[i * 3 + k] = (unsigned char)(std::min(std::max(v, 0.0f), 1.0f) * 255 + 0.5f); }
+    std::atomic<int> bad{0};
+    rows((int)h, [&](int y) { for (size_t i = (size_t)y * w, n = i + w; i < n; i++) for (int k = 0; k < 3; k++) { const float v = px[i * 4 + k]; if (!(v >= 0 && v < 100)) bad++; out[i * 3 + k] = (unsigned char)(std::min(std::max(v, 0.0f), 1.0f) * 255 + 0.5f); } });
     f = fopen(argv[2], "wb"); fprintf(f, "P6\n%u %u\n255\n", w, h); fwrite(out.data(), 1, out.size(), f); fclose(f);
-    printf("bad values: %d\n", bad);
+    printf("bad values: %d\n", bad.load());
     if (shots == 1000) {  // each of the looks by itself, and all, at the three qualities
         const air::Settings def = s;
         for (int q = 0; q < 3; q++) {

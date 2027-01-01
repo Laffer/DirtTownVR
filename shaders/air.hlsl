@@ -20,8 +20,8 @@ struct AirParams {
     column_major float4x4 lightVP, farVP;
     float4 vm0, vm1, vm2;       // from the camera's axes to the world's
     float4 look;                // layers of cloud 1..3, rain on the water 0..1, wet shores, ground detail, each 0..1
-    float4 look2;               // shine 0..1, nearest it is drawn (m)
-    float4 look3;               // -, half-size picture w, h, angle of a full pixel
+    float4 look2;               // shine 0..1, nearest it is drawn (m), rays for each pixel of the mirrored picture
+    float4 look3;               // how much the filter of the clouds keeps edges, half-size picture w, h, angle of a full pixel
     float4 gnd;                 // light from the ground
     float4 veg;                 // light through leaves, patches of colour, each 0..1
 };
@@ -80,9 +80,11 @@ float cloudAt(float3 p, bool fine, float foot, float4 lay) {
     const float3 lo = T3.SampleLevel(S3, w / 210.0, 0).rgb;
     e -= lerp(0.02, 0.26 * (1.0 - lo.g) + 0.10 * (lo.r - 0.5) - 0.12, saturate(1.6 - foot / 25.0));
     const float k = fine ? saturate(1.5 - foot / 6.0) : 0.0;
-    if (k > 0.0) e -= k * (0.10 * (1.0 - T3.SampleLevel(S3, w / 61.0, 0).g) - 0.05);
+    if (k > 0.0 && e < 0.24) e -= k * (0.16 * (1.0 - T3.SampleLevel(S3, w / 61.0, 0).g) - 0.08);
+    const float k2 = fine ? saturate(1.5 - foot / 2.2) : 0.0;
+    if (k2 > 0.0 && e > -0.05 && e < 0.20) e -= k2 * (0.11 * (1.0 - T3.SampleLevel(S3, w.zxy / 23.0, 0).g) - 0.058);
     if (fine) e -= 0.03;
-    return saturate(e / (0.12 - 0.035 * A.shade.w)) * (upper ? 0.6 : 1.0);
+    return saturate(e / ((0.12 - 0.035 * A.shade.w) * (1.0 - 0.4 * k2))) * (upper ? 0.6 : 1.0);
 }
 // Clouds far away take on the colour of the sky in front of them (t: m), and are gone where the pattern map ends.
 float cloudVeil(float t) { const float q = t / 7500.0; return 1.0 - exp(-q * sqrt(q)); }
@@ -134,20 +136,32 @@ void cloudLayer(float3 dir, float j, float4 lay, int n, int m, inout float3 L, i
     if (shown <= 0.0 || T < 0.01 || A.cam.y >= lay.x) return;
     const float mu = dot(dir, A.sunDir.xyz), sil = 0.05 * hg(mu, 0.75), pixel = 2.0 * length(A.rayY.xyz) / A.size.y;
     const float dt = (lay.y + lay.z) / dir.y / n;
-    float cT = 1.0, veil = 0.0;
+    float cT = 1.0, veil = 0.0, empty = 1.0, tau = 0.0;
+    bool lightNow = true;
     float3 cL = 0.0;
     for (int i = 0; i < n && cT > 0.02; i++) {
         const float at = t0 + (i + j) * dt, foot = at * pixel;
         const float3 p = A.cam.xyz + dir * at;
         const float d = cloudAt(p, true, foot, lay);
-        if (d <= 0.0) continue;
-        float tau = 0.0, ls = lay.y * 0.05, lt = ls;
-        for (int k = 0; k < m; k++) { tau += cloudAt(p + A.sunDir.xyz * lt, false, foot, lay) * ls; ls *= 1.6; lt += ls; }
-        tau *= 0.032 * (1.0 + 0.35 * A.shade.w);
+        if (d <= 0.0) { empty = 1.0; lightNow = true; continue; }
+        float len = dt;
+        if (empty > 0.5) {  // where the cloud begins, not where the step happened to land
+            float lo = max(at - dt, t0), hi = at;
+            for (int k = 0; k < 2; k++) { const float h = 0.5 * (lo + hi); if (cloudAt(A.cam.xyz + dir * h, true, foot, lay) > 0.0) hi = h; else lo = h; }
+            len = at - hi + 0.5 * dt;
+            empty = 0.0;
+        }
+        if (lightNow) {  // the sun's way through the cloud changes little from one step to the next: every other one will do
+            float ls = lay.y * 0.05, lt = ls;
+            tau = 0.0;
+            for (int k = 0; k < m; k++) { tau += cloudAt(p + A.sunDir.xyz * lt, k < 1, foot, lay) * ls; ls *= 1.6; lt += ls; }
+            tau *= 0.032 * (1.0 + 0.35 * A.shade.w);
+        }
+        lightNow = !lightNow;
         const float e = max(exp(-tau), (0.65 - 0.12 * A.shade.w) * exp(-0.3 * tau));  // light bounced inside keeps the shaded side from going black
         const float h = saturate((p.y - lay.x) / (lay.y + lay.z));
         const float3 c = lerp(A.shade.rgb * (0.86 - 0.06 * A.shade.w + (0.22 + 0.18 * A.shade.w) * h), A.lit.rgb * 1.06, saturate(e * 1.12 - 0.06)) + A.sunCol.rgb * sil * exp(-tau * 0.8);
-        const float a = exp(-d * 0.055 * min(dt, 60.0));
+        const float a = exp(-d * 0.055 * min(len, 60.0));
         veil += cT * (1.0 - a) * cloudVeil(at);
         cL += cT * (1.0 - a) * c;
         cT *= a;
@@ -186,15 +200,17 @@ AirOut fs_air(VOut v) {
 // 4 x 4 average over the dither pattern, only over pixels at about the same distance
 float4 fs_blur(VOut v) : SV_Target0 {
     const int2 p = int2(v.pos.xy), hi = int2(A.size.xy) - 1;
-    const float d = T1.Load(int3(p, 0)).r;
+    const float d = T1.Load(int3(p, 0)).r, me = T0.Load(int3(p, 0)).a;
     float4 s = 0.0;
     float w = 0.0;
     for (int y = -2; y < 2; y++)
         for (int x = -2; x < 2; x++) {
             const int3 q = int3(clamp(p + int2(x, y), 0, hi), 0);
             const float k = max(1.0 - abs(T1.Load(q).r - d) / (0.08 * d + 0.3), 0.0) + 1e-4;
-            s += T0.Load(q) * k;
-            w += k;
+            const float4 c = T0.Load(q);
+            const float u = (c.a - me) * A.look3.x, l = k / (1.0 + u * u);  // the edge of a cloud stays an edge
+            s += c * l;
+            w += l;
         }
     return s / w;
 }
@@ -292,11 +308,12 @@ float2 picUv(float3 q) { return float2(0.5 + 0.5 * q.x / q.z, 0.5 - 0.5 * q.y / 
 float edge(float2 uv) { const float2 e = saturate(min(uv, 1.0 - uv) / 0.14); return e.x * e.y; }
 float depthAt(float2 uv) { return T0.Load(int3(int2(min(uv * A.size.zw, A.size.zw - 1.0)), 0)).w; }
 
-// the mirrored light at one place of the small picture; a: 1 = water here. T0 normal / distance, T1 shadow map, T2 cloud pattern, T3 noise, T4 scene
-float4 fs_water(VOut v) : SV_Target0 {
-    const float4 nd = T0.Load(int3(int2(floor(v.uv * A.size.zw)), 0));
+// the mirrored light at one place of the picture; a: 1 = water here. j: 0..1, where in its steps the ray looks.
+// T0 normal / distance, T1 shadow map, T2 cloud pattern, T3 noise, T4 scene
+float4 mirrorAt(float2 at, float j) {
+    const float4 nd = T0.Load(int3(int2(floor(at * A.size.zw)), 0));
     if (!isWater(nd)) return 0.0;
-    const float3 r = A.rayC.xyz + (v.uv.x * 2.0 - 1.0) * A.rayX.xyz + (1.0 - v.uv.y * 2.0) * A.rayY.xyz;
+    const float3 r = A.rayC.xyz + (at.x * 2.0 - 1.0) * A.rayX.xyz + (1.0 - at.y * 2.0) * A.rayY.xyz;
     const float3 P = r * nd.w, dir = normalize(r);
     if (dir.y > -0.002) return 0.0;  // seen from below
     const float dist = length(P);
@@ -321,31 +338,38 @@ float4 fs_water(VOut v) : SV_Target0 {
         m = saturate(m);
         const float ka = 1.0 / a.z, kb = 1.0 / b.z;
         const int n = (int)A.wat.z;
-        static const float bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
-        const uint2 px = uint2(v.pos.xy) & 3;
-        const float j = (bayer[px.y * 4 + px.x] + 0.5) / 16.0;
         float s0 = 0.0, z0 = a.z;
+        bool behind = false;
         for (int i = 0; i < n; i++) {
             const float s = m * (i + j) / n, z = 1.0 / lerp(ka, kb, s), df = z - depthAt(ua + d * s);
-            if (df > 0.0 && df < 0.25 + 0.03 * z + 1.5 * abs(z - z0)) {
+            if (df > 0.0 && (!behind || df < 0.25 + 0.03 * z + 1.5 * abs(z - z0))) {  // it went behind something in this step, or is just behind: where exactly?
                 float lo = s0, hi = s;
                 for (int k = 0; k < 6; k++) {
                     const float h = 0.5 * (lo + hi);
                     if (1.0 / lerp(ka, kb, h) > depthAt(ua + d * h)) hi = h; else lo = h;
                 }
-                const float zh = 1.0 / lerp(ka, kb, hi);
-                const float2 uv = ua + d * hi;
+                float zh = 1.0 / lerp(ka, kb, hi);
+                float2 uv = ua + d * hi;
+                if (abs(zh - depthAt(uv)) >= 0.25 + 0.03 * zh && df < 0.25 + 0.03 * z + 1.5 * abs(z - z0)) { zh = z - df; uv = ua + d * s; }  // it came out from behind something: what it meets there
                 if (abs(zh - depthAt(uv)) < 0.25 + 0.03 * zh) {
                     c = lerp(c, min(T4.SampleLevel(S4, uv, 0).rgb, 4.0), edge(uv) * saturate((g.z + 0.5) * 3.0));
                     break;
                 }
             }
-            s0 = s; z0 = z;
+            s0 = s; z0 = z; behind = df > 0.0;
         }
     }
     const float mu = saturate(dot(R, A.sunDir.xyz));
     if (mu > 0.95) c += A.sunCol.rgb * (3.0 * pow(mu, 1500.0) + 0.45 * pow(mu, 220.0)) * sunAt(P + A.off.xyz);  // the sun on the ripples
     return float4(c, 1.0);
+}
+// The small picture: the average of a few rays, each a little beside the others, so the edges of what is mirrored are no staircases.
+float4 fs_water(VOut v) : SV_Target0 {
+    static const float2 beside[4] = {float2(-0.25, -0.25), float2(0.25, 0.25), float2(0.25, -0.25), float2(-0.25, 0.25)};
+    const int n = (int)A.look2.z;
+    float4 s = 0.0;
+    for (int i = 0; i < n; i++) s += mirrorAt(v.uv + beside[i] / A.wsize.xy, (i + 0.5) / n);
+    return s / n;  // light times the share of water, and that share
 }
 // onto the full picture (light + scene * a). T0: the small picture, T1: normal / distance
 // The slope (x, z) that raindrops give the surface at xz (world): in every cell of six grids now and then a drop falls, and a ring runs outward and
@@ -368,16 +392,14 @@ float2 rings(float2 xz, float foot, float s) {
     }
     return o;
 }
-float4 mirrored(float2 uv, float3 was) {  // the small picture there, a: how much of it is water
-    const float2 f = uv * A.wsize.xy - 0.5, t = frac(f);
-    const int2 b = int2(floor(f)), hi = int2(A.wsize.xy) - 1;
-    float4 s = 0.0;
-    for (int i = 0; i < 4; i++) {
-        const int2 o = int2(i & 1, i >> 1);
-        const float2 g = lerp(1.0 - t, t, float2(o));
-        s += T0.Load(int3(clamp(b + o, 0, hi), 0)) * (g.x * g.y + 1e-4);
-    }
-    return s.a > 1e-4 ? float4(s.rgb / s.a, s.a) : float4(was, 0.0);
+// The small picture there, a: how much of it is water. A soft filter (cubic B-spline, four linear samples) hides its pixels.
+float4 mirrored(float2 uv, float3 was) {
+    const float2 p = uv * A.wsize.xy - 0.5, i = floor(p), f = p - i, f2 = f * f, f3 = f2 * f;
+    const float2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0, w3 = f3 / 6.0, w2 = 1.0 - w0 - w1 - w3;
+    const float2 a = w0 + w1, b = w2 + w3, ua = (i - 0.5 + w1 / a) / A.wsize.xy, ub = (i + 1.5 + w3 / b) / A.wsize.xy;
+    const float4 s = (T0.SampleLevel(S0, ua, 0) * a.x + T0.SampleLevel(S0, float2(ub.x, ua.y), 0) * b.x) * a.y
+                   + (T0.SampleLevel(S0, float2(ua.x, ub.y), 0) * a.x + T0.SampleLevel(S0, ub, 0) * b.x) * b.y;
+    return s.a > 1e-3 ? float4(s.rgb / s.a, s.a) : float4(was, 0.0);
 }
 float4 fs_wmix(VOut v) : SV_Target0 {
     const float4 nd = T1.Load(int3(int2(v.pos.xy), 0));

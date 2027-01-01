@@ -1615,3 +1615,8 @@ Performance work from a user's report (fast turns while digging miss frames; tha
 - New launcher layout: tabs for start, controls, headset, SimHub, force feedback, effects, music and tools. LAUNCH is always in view.
 - Fixed a crash that could happen while the game loaded pictures, for example of Workshop mods.
 - Parts of grade sticks that lie in the same plane are kept slightly apart, against flickering colours. ini `grade_stick_fix`.
+
+## v1.1.10
+- Water reflections are smoother: the edges of what the water mirrors are no longer jagged or dotted, at every **Graphics quality**.
+- Volumetric clouds are sharper, with finer detail at their edges, most of all at high **Graphics quality**. They take a little more GPU
+  time there.

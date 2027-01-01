@@ -89,7 +89,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.8"
+#define VR_VERSION "v1.1.10"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -4697,10 +4697,9 @@ static void airDraw(SDL_GPUCommandBuffer *cmd, const AirPass &a) {
     static bool lookTold = false;
     if (g_air.looks() && !lookTold) {
         lookTold = true;
-        const air::Params p = air::makeParams(g_fragCam[0].data(), g_vwOff[0], g_air, shadow != nullptr, g_cloudLit);
         const air::Settings now = g_air.active();
-        logf("looks: wet shores %.2f, ground detail %.2f, shine %.2f, light through leaves %.2f, patches %.2f; %s, %u ground, %u machine, %u tree and %u grass pipelines marked%s, shadow map texel %.3f m, depth %.0f m",
-             now.shore, now.detail, now.shine, now.leaf, now.patches, g_airR.looksReady() ? "ready" : "NOT ready", (unsigned)g_groundPipe.size(), (unsigned)g_machPipe.size(), (unsigned)g_treePipe.size(), (unsigned)g_grassPipe.size(), a.lit ? "" : ", scene texture NOT found", p.look3[0], p.look2[3]);
+        logf("looks: wet shores %.2f, ground detail %.2f, shine %.2f, light through leaves %.2f, patches %.2f; %s, %u ground, %u machine, %u tree and %u grass pipelines marked%s",
+             now.shore, now.detail, now.shine, now.leaf, now.patches, g_airR.looksReady() ? "ready" : "NOT ready", (unsigned)g_groundPipe.size(), (unsigned)g_machPipe.size(), (unsigned)g_treePipe.size(), (unsigned)g_grassPipe.size(), a.lit ? "" : ", scene texture NOT found");
     }
     if (g_airDrawn++ == 0 || g_airDrawn % 5400 == 0) {
         Uint32 lw, lh;
