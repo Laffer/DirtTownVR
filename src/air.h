@@ -20,9 +20,8 @@
 #undef max
 #include "air_vs_dxil.h"
 #include "air_map_dxil.h"
-#include "air_air_dxil.h"
-#include "air_blur_dxil.h"
-#include "air_up_dxil.h"
+#include "air_dome_dxil.h"
+#include "air_sky_dxil.h"
 #include "air_water_dxil.h"
 #include "air_wmix_dxil.h"
 #include "air_lum_dxil.h"
@@ -87,15 +86,13 @@ struct Settings {
 struct Params {  // the shaders' AirParams
     float rayC[4], rayX[4], rayY[4], cam[4], off[4], cld[4], cld2[4], cld3[4], lit[4], shade[4], sunDir[4], sunCol[4],
         map[4], size[4], shMain[4], shFar[4], invX[4], invY[4], invZ[4], wat[4], skyLow[4], skyHigh[4], skySun[4], haze[4], wsize[4], lightVP[16], farVP[16],
-        vm0[4], vm1[4], vm2[4], look[4], look2[4], look3[4], gnd[4], veg[4];
+        vm0[4], vm1[4], vm2[4], look[4], look2[4], look3[4], gnd[4], veg[4], dome[4], domeA[4], domeB[4];
 };
-static_assert(sizeof(Params) == 33 * 16 + 128, "must match AirParams in air.hlsl");
+static_assert(sizeof(Params) == 36 * 16 + 128, "must match AirParams in air.hlsl");
 
-inline void lowSize(int quality, Uint32 w, Uint32 h, Uint32 &lw, Uint32 &lh) {
-    const Uint32 d = quality <= 0 ? 10u : quality == 1 ? 6u : 4u;  // half pixels
-    lw = std::max<Uint32>((2 * w + d - 1) / d, 16);
-    lh = std::max<Uint32>((2 * h + d - 1) / d, 16);
-}
+// The picture of the sky (fs_dome): so many pixels on a side, and so many frames to draw one.
+inline Uint32 domeSize(int quality) { return quality <= 0 ? 1536u : quality == 1 ? 2304u : 3072u; }
+inline int domeFrames(int) { return 24; }
 // The game's water writes a normal 0.4 long, and so do parts of its ground, grass and machines. To tell the water apart, its pipelines
 // get this blend state on the normal / distance target: the normal times the pass's blend constant, the distance as it is. With SDL's
 // default constant (1) nothing changes; with kWaterMark it is 0.36 long, which nothing else is.
@@ -222,7 +219,7 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
     p.cld2[1] = cam[127];
     p.cld2[2] = cam[130];
     p.cld2[3] = cam[131];
-    p.cld3[0] = s.quality <= 0 ? 24.0f : s.quality == 1 ? 36.0f : 56.0f;
+    p.cld3[0] = s.quality <= 0 ? 64.0f : s.quality == 1 ? 96.0f : 160.0f;
     p.cld3[1] = s.quality <= 0 ? 4.0f : 5.0f;
     p.cld3[2] = p.cld[3] > 0.5f ? 2.0f : !s.clouds && game > 0.0f && cam[128] > 0.0f ? 1.0f : 0.0f;
     p.cld3[3] = game;
@@ -247,7 +244,6 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
         p.look2[2] = s.quality <= 1 ? 1.0f : 2.0f;  // rays
     }
     p.look[0] = (float)std::min(std::max(s.cloudLayers, 1), 3);
-    p.look3[0] = s.quality <= 0 ? 0.0f : s.quality == 1 ? 1.5f : 3.3f;
     memcpy(p.lightVP, cam + 32, sizeof p.lightVP);
     memcpy(p.farVP, cam + 404, sizeof p.farVP);
     memcpy(p.shMain, cam + 396, sizeof p.shMain);
@@ -264,6 +260,12 @@ inline Params makeParams(const float *cam, const float off[3], const Settings &s
     }
     for (int i = 0; i < 3; i++) p.gnd[i] = 0.30f * cam[140 + i] * cam[328 + i];
     return p;
+}
+
+// The eye (or the clock) is too far from where a picture of the sky was taken for it to be of use.
+inline bool domeFar(const float a[4], const float b[4]) {
+    const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+    return !(x * x + y * y + z * z < 40.0f * 40.0f && std::fabs(a[3] - b[3]) < 4.0f);
 }
 
 // ---- the 3D noise (repeats in every direction): red billows, green rounded cells
@@ -334,9 +336,8 @@ public:
         fmt_ = target;
         SDL_GPUShader *vs = shader(g, dev, g_air_vs, sizeof g_air_vs, "vs_full", true, 0, 0);
         SDL_GPUShader *fm = shader(g, dev, g_air_map, sizeof g_air_map, "fs_map", false, 0, 1);
-        SDL_GPUShader *fa = shader(g, dev, g_air_air, sizeof g_air_air, "fs_air", false, 4, 1);
-        SDL_GPUShader *fb = shader(g, dev, g_air_blur, sizeof g_air_blur, "fs_blur", false, 2, 1);
-        SDL_GPUShader *fu = shader(g, dev, g_air_up, sizeof g_air_up, "fs_up", false, 3, 1);
+        SDL_GPUShader *fd = shader(g, dev, g_air_dome, sizeof g_air_dome, "fs_dome", false, 4, 1);
+        SDL_GPUShader *fs = shader(g, dev, g_air_sky, sizeof g_air_sky, "fs_sky", false, 6, 1);
         SDL_GPUShader *fw = shader(g, dev, g_air_water, sizeof g_air_water, "fs_water", false, 5, 1);
         SDL_GPUShader *fx = shader(g, dev, g_air_wmix, sizeof g_air_wmix, "fs_wmix", false, 2, 1);
         SDL_GPUShader *l1 = shader(g, dev, g_air_lum, sizeof g_air_lum, "fs_lum", false, 2, 0);
@@ -350,22 +351,21 @@ public:
             pLblur_ = pipe(g, dev, vs, l3, f4, SDL_GPU_TEXTUREFORMAT_INVALID, false);
             pLmix_ = pipe(g, dev, vs, l4, target, SDL_GPU_TEXTUREFORMAT_INVALID, true);
         }
-        if (vs && fm && fa && fb && fu && fw && fx) {
+        if (vs && fm && fd && fs && fw && fx) {
             const SDL_GPUTextureFormat rgba = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, r16 = SDL_GPU_TEXTUREFORMAT_R16_FLOAT;
             pMap_ = pipe(g, dev, vs, fm, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, SDL_GPU_TEXTUREFORMAT_INVALID, false);
-            pAir_ = pipe(g, dev, vs, fa, rgba, r16, false);
-            pBlur_ = pipe(g, dev, vs, fb, rgba, SDL_GPU_TEXTUREFORMAT_INVALID, false);
-            pUp_ = pipe(g, dev, vs, fu, target, SDL_GPU_TEXTUREFORMAT_INVALID, true);
+            pDome_ = pipe(g, dev, vs, fd, rgba, r16, false);
+            pSky_ = pipe(g, dev, vs, fs, target, SDL_GPU_TEXTUREFORMAT_INVALID, true);
             pWater_ = pipe(g, dev, vs, fw, rgba, SDL_GPU_TEXTUREFORMAT_INVALID, false);
             pMix_ = pipe(g, dev, vs, fx, target, SDL_GPU_TEXTUREFORMAT_INVALID, true);
         }
-        for (SDL_GPUShader *s : {vs, fm, fa, fb, fu, fw, fx, l1, l2, l3, l4}) if (s) g.SDL_ReleaseGPUShader(dev, s);
+        for (SDL_GPUShader *s : {vs, fm, fd, fs, fw, fx, l1, l2, l3, l4}) if (s) g.SDL_ReleaseGPUShader(dev, s);
         smpNear_ = sampler(g, dev, SDL_GPU_FILTER_NEAREST, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE);
         smpLin_ = sampler(g, dev, SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE);
         smpWrap_ = sampler(g, dev, SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_REPEAT);
         map_ = texture(g, dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, kMap, kMap);
         white_ = texture(g, dev, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, 1, 1);
-        if (!pMap_ || !pAir_ || !pBlur_ || !pUp_ || !pWater_ || !pMix_ || !smpNear_ || !smpLin_ || !smpWrap_ || !map_ || !white_ || !uploadNoise(g, dev)) return fail("a GPU object could not be made");
+        if (!pMap_ || !pDome_ || !pSky_ || !pWater_ || !pMix_ || !smpNear_ || !smpLin_ || !smpWrap_ || !map_ || !white_ || !uploadNoise(g, dev)) return fail("a GPU object could not be made");
         std::vector<unsigned char>().swap(noisePx_);
         st_ = 2;
         return true;
@@ -385,17 +385,8 @@ public:
         if (!clouds && !water && !looks) return;
         const SDL_GPUTextureFormat rgba = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
         Low &lo = low_[eye & 1];
-        Uint32 lw, lh, ww, wh;
-        lowSize(quality, w, h, lw, lh);
+        Uint32 ww, wh;
         waterSize(quality, w, h, ww, wh);
-        if (clouds && (lo.w != lw || lo.h != lh)) {
-            for (SDL_GPUTexture **t : {&lo.c, &lo.d, &lo.b}) { if (*t) g.SDL_ReleaseGPUTexture(dev, *t); *t = nullptr; }
-            lo.c = texture(g, dev, rgba, lw, lh);
-            lo.b = texture(g, dev, rgba, lw, lh);
-            lo.d = texture(g, dev, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, lw, lh);
-            lo.w = lw; lo.h = lh;
-            if (!lo.c || !lo.d || !lo.b) { fail("no memory for its textures"); return; }
-        }
         if (water && (lo.ww != ww || lo.wh != wh)) {
             if (lo.r) g.SDL_ReleaseGPUTexture(dev, lo.r);
             lo.r = texture(g, dev, rgba, ww, wh);
@@ -411,7 +402,7 @@ public:
         }
         p.look3[1] = (float)((w + 1) / 2); p.look3[2] = (float)((h + 1) / 2);
         p.look3[3] = 2.0f * std::sqrt(p.rayY[0] * p.rayY[0] + p.rayY[1] * p.rayY[1] + p.rayY[2] * p.rayY[2]) / (float)std::max<Uint32>(h, 1);
-        p.size[0] = (float)lw; p.size[1] = (float)lh; p.size[2] = (float)w; p.size[3] = (float)h;
+        p.size[2] = (float)w; p.size[3] = (float)h;
         p.wsize[0] = (float)ww; p.wsize[1] = (float)wh;
         p.wat[3] = 2.0f * std::sqrt(p.rayY[0] * p.rayY[0] + p.rayY[1] * p.rayY[1] + p.rayY[2] * p.rayY[2]) / (float)std::max<Uint32>(wh, 1);
         // the cloud pattern map: drawn again only when the eye (moving with the wind) has left its middle
@@ -439,14 +430,16 @@ public:
         // target last: the water mirrors the clouds above, so they go first
         const SDL_GPUTextureSamplerBinding in[5] = {{nd, smpNear_}, {shadow ? shadow : white_, smpNear_}, {map_, smpLin_}, {noise_, smpWrap_}, {target, smpLin_}};
         if (clouds) {
-            SDL_GPUTexture *t[2] = {lo.c, lo.d};
-            pass(g, cmd, pAir_, t, 2, SDL_GPU_LOADOP_DONT_CARE, in, 4);
-            SDL_GPUTexture *t2[1] = {lo.b};
-            const SDL_GPUTextureSamplerBinding b[2] = {{lo.c, smpNear_}, {lo.d, smpNear_}};
-            pass(g, cmd, pBlur_, t2, 1, SDL_GPU_LOADOP_DONT_CARE, b, 2);
-            SDL_GPUTexture *t3[1] = {target};
-            const SDL_GPUTextureSamplerBinding b3[3] = {{lo.b, smpNear_}, {lo.d, smpNear_}, {nd, smpNear_}};
-            pass(g, cmd, pUp_, t3, 1, SDL_GPU_LOADOP_LOAD, b3, 3);
+            if (eye == 0 || !domeOk_) { if (!drawDome(g, dev, cmd, p, quality)) return; }
+            p.dome[0] = (float)domeRow_ / domeFrames(quality);
+            p.dome[2] = (float)domeSize_;
+            const Dome &was = dome_[domeTwo_ ? 0 : 1];
+            memcpy(p.domeA, was.eye, sizeof p.domeA);
+            memcpy(p.domeB, dome_[1].eye, sizeof p.domeB);
+            g.SDL_PushGPUFragmentUniformData(cmd, 0, &p, sizeof p);
+            SDL_GPUTexture *t[1] = {target};
+            const SDL_GPUTextureSamplerBinding b[6] = {{nd, smpNear_}, {was.c, smpLin_}, {was.h, smpLin_}, {noise_, smpWrap_}, {dome_[1].c, smpLin_}, {dome_[1].h, smpLin_}};
+            pass(g, cmd, pSky_, t, 1, SDL_GPU_LOADOP_LOAD, b, 6);
         }
         if (water) {
             SDL_GPUTexture *t[1] = {lo.r};
@@ -458,15 +451,69 @@ public:
     }
 
 private:
+    // The picture of the sky, three times: [0] the older and [1] the newer of those shown, [2] the one being drawn, as seen from eye (w: when).
+    struct Dome { SDL_GPUTexture *c = nullptr, *h = nullptr; float eye[4] = {0, 0, 0, 0}; } dome_[3];
+    Uint32 domeSize_ = 0;
+    int domeRow_ = 0;       // parts of [2] that are done
+    bool domeOk_ = false, domeTwo_ = false;  // [1] can be shown, and [0]
+    Params domeP_;          // what [2] is drawn with: one moment for all of its parts
+    void domePart(const G &g, SDL_GPUCommandBuffer *cmd, Uint32 y0, Uint32 y1) {
+        domeP_.map[0] = mapX_; domeP_.map[1] = mapZ_;  // the pattern map may have moved on meanwhile
+        g.SDL_PushGPUFragmentUniformData(cmd, 0, &domeP_, sizeof domeP_);
+        SDL_GPUTexture *t[2] = {dome_[2].c, dome_[2].h};
+        const SDL_GPUTextureSamplerBinding b[4] = {{white_, smpNear_}, {white_, smpNear_}, {map_, smpLin_}, {noise_, smpWrap_}};
+        const SDL_Rect part = {0, (int)y0, (int)domeSize_, (int)(y1 - y0)};
+        pass(g, cmd, pDome_, t, 2, SDL_GPU_LOADOP_LOAD, b, 4, &part);
+    }
+    void domeStart(const Params &p) {
+        domeP_ = p;
+        domeP_.dome[1] = 3.2f / domeSize_;  // detail of a pixel or two would only glitter
+        memcpy(dome_[2].eye, p.cam, sizeof dome_[2].eye);
+        domeRow_ = 0;
+    }
+    // Once per frame: the next part of the picture being drawn. All of it at once at first, and after a jump in place or time.
+    bool drawDome(const G &g, SDL_GPUDevice *dev, SDL_GPUCommandBuffer *cmd, const Params &p, int quality) {
+        const Uint32 n = domeSize(quality);
+        if (n != domeSize_) {
+            for (Dome &d : dome_) {
+                for (SDL_GPUTexture **t : {&d.c, &d.h}) { if (*t) g.SDL_ReleaseGPUTexture(dev, *t); *t = nullptr; }
+                d.c = texture(g, dev, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, n, n);
+                d.h = texture(g, dev, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, n, n);
+                if (!d.c || !d.h) return fail("no memory for its textures");
+            }
+            domeSize_ = n;
+            domeOk_ = false;
+        }
+        const int parts = domeFrames(quality);
+        if (!domeOk_ || domeFar(dome_[1].eye, p.cam)) {
+            domeStart(p);
+            domePart(g, cmd, 0, n);
+            std::swap(dome_[1], dome_[2]);
+            domeStart(p);
+            domeOk_ = true;
+            domeTwo_ = false;
+            return true;
+        }
+        if (domeRow_ >= parts) {  // finished: the newer one becomes the older one
+            std::swap(dome_[0], dome_[1]);
+            std::swap(dome_[1], dome_[2]);
+            domeStart(p);
+            domeTwo_ = true;
+        }
+        domePart(g, cmd, n * domeRow_ / parts, n * (domeRow_ + 1) / parts);
+        domeRow_++;
+        return true;
+    }
+
     static const Uint32 kMap = 2048;
     static constexpr float kMapHalf = 14000.0f;
-    struct Low { SDL_GPUTexture *c = nullptr, *d = nullptr, *b = nullptr, *r = nullptr, *lum = nullptr, *l0 = nullptr, *l1 = nullptr; Uint32 fw = 0, fh = 0, w = 0, h = 0, ww = 0, wh = 0; } low_[2];
+    struct Low { SDL_GPUTexture *r = nullptr, *lum = nullptr, *l0 = nullptr, *l1 = nullptr; Uint32 fw = 0, fh = 0, ww = 0, wh = 0; } low_[2];
     int st_ = 0;  // 0 not started, 1 noise being made, 2 ready, -1 cannot
     std::thread work_;
     std::atomic<bool> noiseDone_{false};
     std::vector<unsigned char> noisePx_;
     SDL_GPUTextureFormat fmt_ = SDL_GPU_TEXTUREFORMAT_INVALID;
-    SDL_GPUGraphicsPipeline *pMap_ = nullptr, *pAir_ = nullptr, *pBlur_ = nullptr, *pUp_ = nullptr, *pWater_ = nullptr, *pMix_ = nullptr,
+    SDL_GPUGraphicsPipeline *pMap_ = nullptr, *pDome_ = nullptr, *pSky_ = nullptr, *pWater_ = nullptr, *pMix_ = nullptr,
         *pLum_ = nullptr, *pLook_ = nullptr, *pLblur_ = nullptr, *pLmix_ = nullptr;
     SDL_GPUSampler *smpNear_ = nullptr, *smpLin_ = nullptr, *smpWrap_ = nullptr;
     SDL_GPUTexture *map_ = nullptr, *white_ = nullptr, *noise_ = nullptr;
@@ -559,13 +606,14 @@ private:
         return ok;
     }
     static void pass(const G &g, SDL_GPUCommandBuffer *cmd, SDL_GPUGraphicsPipeline *pl, SDL_GPUTexture *const *t, Uint32 n, SDL_GPULoadOp load,
-                     const SDL_GPUTextureSamplerBinding *b, Uint32 nb) {
+                     const SDL_GPUTextureSamplerBinding *b, Uint32 nb, const SDL_Rect *part = nullptr) {
         SDL_GPUColorTargetInfo ct[2];
         memset(ct, 0, sizeof ct);
         for (Uint32 i = 0; i < n; i++) { ct[i].texture = t[i]; ct[i].load_op = load; ct[i].store_op = SDL_GPU_STOREOP_STORE; }
         SDL_GPURenderPass *p = g.SDL_BeginGPURenderPass(cmd, ct, n, nullptr);
         if (!p) return;
         g.SDL_BindGPUGraphicsPipeline(p, pl);
+        if (part) g.SDL_SetGPUScissor(p, part);
         if (nb) g.SDL_BindGPUFragmentSamplers(p, 0, b, nb);
         g.SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
         g.SDL_EndGPURenderPass(p);

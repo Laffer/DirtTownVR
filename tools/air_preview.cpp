@@ -1,6 +1,7 @@
 // air_preview: draws the clouds and the water reflections (src/air.h) over a made-up site without the game, and times them.
 //   air_preview <camera block .bin (2128 bytes)> <out.ppm> [w h key=value ...]
 #include <SDL3/SDL.h>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -13,7 +14,7 @@ struct Gpu {
     FN(SDL_CreateGPUTexture) FN(SDL_ReleaseGPUTexture) FN(SDL_CreateGPUTransferBuffer) FN(SDL_ReleaseGPUTransferBuffer) FN(SDL_MapGPUTransferBuffer)
     FN(SDL_UnmapGPUTransferBuffer) FN(SDL_AcquireGPUCommandBuffer) FN(SDL_SubmitGPUCommandBuffer) FN(SDL_BeginGPUCopyPass) FN(SDL_EndGPUCopyPass)
     FN(SDL_UploadToGPUTexture) FN(SDL_BeginGPURenderPass) FN(SDL_EndGPURenderPass) FN(SDL_BindGPUGraphicsPipeline) FN(SDL_BindGPUFragmentSamplers)
-    FN(SDL_SetGPUBlendConstants) FN(SDL_PushGPUFragmentUniformData) FN(SDL_DrawGPUPrimitives)
+    FN(SDL_SetGPUBlendConstants) FN(SDL_SetGPUScissor) FN(SDL_PushGPUFragmentUniformData) FN(SDL_DrawGPUPrimitives)
 } g;
 static SDL_GPUTexture *upload(SDL_GPUDevice *d, const std::vector<float> &px, Uint32 w, Uint32 h, int ch) {
     SDL_GPUTextureCreateInfo ci{};
@@ -104,7 +105,7 @@ static void markTest(SDL_GPUDevice *dev, bool kind) {
     SDL_GPUColorTargetDescription ct{}; ct.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     const bool ok = kind ? air::markKind(ct) : air::markWater(ct);
     SDL_GPUGraphicsPipelineCreateInfo pi{};
-    pi.vertex_shader = shader(g_air_vs, sizeof g_air_vs, "vs_full", true); pi.fragment_shader = shader(g_air_blur, sizeof g_air_blur, "fs_blur", false);
+    pi.vertex_shader = shader(g_air_vs, sizeof g_air_vs, "vs_full", true); pi.fragment_shader = shader(g_air_lblur, sizeof g_air_lblur, "fs_lblur", false);
     pi.target_info.color_target_descriptions = &ct; pi.target_info.num_color_targets = 1;
     SDL_GPUGraphicsPipeline *pl = SDL_CreateGPUGraphicsPipeline(dev, &pi);
     std::vector<float> a(64), one(16, 77.0f);
@@ -112,7 +113,7 @@ static void markTest(SDL_GPUDevice *dev, bool kind) {
     SDL_GPUTexture *src = upload(dev, a, 4, 4, 4), *dep = upload(dev, one, 4, 4, 1);
     SDL_GPUTextureCreateInfo ti{}; ti.format = ct.format; ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET; ti.width = ti.height = 4; ti.layer_count_or_depth = ti.num_levels = 1;
     SDL_GPUSamplerCreateInfo si{}; SDL_GPUSampler *sm = SDL_CreateGPUSampler(dev, &si);
-    air::Params p{}; p.size[0] = p.size[1] = 4;
+    air::Params p{}; p.size[2] = p.size[3] = p.look3[1] = p.look3[2] = 4;
     for (int m = 0; m < 2; m++) {
         SDL_GPUTexture *t = SDL_CreateGPUTexture(dev, &ti);
         SDL_GPUTransferBufferCreateInfo dc{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, 256 * 4}; SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &dc);
@@ -137,6 +138,7 @@ static void markTest(SDL_GPUDevice *dev, bool kind) {
     }
 }
 static float rain = 0.0f, clockAt = -1.0f;
+static int seq = 0; static float turn = 0, tick = 0.011f, drive = 0;  // seq: so many pictures of an empty sky one after the other, the head turning (degrees a frame), the clock running (s), the eye driving (m/s)
 static int coarse = 1;  // the made-up site is worked out for every so many pixels only: quick, for timing large pictures
 static bool halfN = true, reach = false;  // reach: the game highlights the machines
 int main(int argc, char **argv) {
@@ -151,10 +153,11 @@ int main(int argc, char **argv) {
     float yaw = 0, pitch = 0, tanv = 0.9f; float level = -2.6f; int shots = 0; bool raw = false;
     for (int i = 5; i < argc; i++) {
         const std::string a = argv[i]; const size_t e = a.find('='); const std::string k = a.substr(0, e); const float v = (float)atof(a.c_str() + e + 1);
-        if (k == "coarse") coarse = std::max((int)v, 1); else if (k == "clouds") s.clouds = v != 0; else if (k == "shadow") s.cloudShadow = v; else if (k == "rain") rain = v; else if (k == "clock") clockAt = v; else if (k == "layers") s.cloudLayers = (int)v; else if (k == "contrast") s.cloudContrast = v; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "reach") reach = v != 0; else if (k == "meadow") meadow = v != 0; else if (k == "leaf") s.leaf = v; else if (k == "patches") s.patches = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
+        if (k == "seq") seq = (int)v; else if (k == "turn") turn = v; else if (k == "tick") tick = v; else if (k == "drive") drive = v; else if (k == "coarse") coarse = std::max((int)v, 1); else if (k == "clouds") s.clouds = v != 0; else if (k == "shadow") s.cloudShadow = v; else if (k == "rain") rain = v; else if (k == "clock") clockAt = v; else if (k == "layers") s.cloudLayers = (int)v; else if (k == "contrast") s.cloudContrast = v; else if (k == "water") s.water = v != 0; else if (k == "mirror") s.mirror = v; else if (k == "ripples") s.ripples = v; else if (k == "level") level = v; else if (k == "half") halfN = v != 0; else if (k == "reach") reach = v != 0; else if (k == "meadow") meadow = v != 0; else if (k == "leaf") s.leaf = v; else if (k == "patches") s.patches = v; else if (k == "shore") s.shore = v; else if (k == "detail") s.detail = v; else if (k == "shine") s.shine = v; else if (k == "amount") s.cloudAmount = v; else if (k == "thick") s.cloudThick = v;
         else if (k == "q") s.quality = (int)v; else if (k == "yaw") yaw = v; else if (k == "pitch") pitch = v; else if (k == "tan") tanv = v; else if (k == "time") shots = (int)v; else if (k == "raw") raw = v != 0;
         else if (k == "t") cam[70] += v; else if (k == "x") cam[64] += v; else if (k == "sunup") { cam[73] = v; }
     }
+    auto look = [&](float *cam, float yaw) {  // turns a camera block
     const float ya = yaw * 0.0174533f, pi = pitch * 0.0174533f;
     const V fw{std::cos(pi) * std::sin(ya), std::sin(pi), std::cos(pi) * std::cos(ya)}, ri{-std::cos(ya), 0, std::sin(ya)};
     const V up{ri.y * fw.z - ri.z * fw.y, ri.z * fw.x - ri.x * fw.z, ri.x * fw.y - ri.y * fw.x};
@@ -163,6 +166,9 @@ int main(int argc, char **argv) {
     cam[80] = 0.0f;  // no haze here
     const float ax[3][3] = {{ri.x, up.x, -fw.x}, {ri.y, up.y, -fw.y}, {ri.z, up.z, -fw.z}};
     for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) cam[48 + 4 * i + j] = ax[i][j];
+    return std::array<V, 3>{ri, up, fw};
+    };
+    const auto axes = look(cam, yaw); const V ri = axes[0], up = axes[1], fw = axes[2];
     cam[71] = 1.0f / 1024;
     const float cx = cam[64], cy = cam[65], cz = cam[66];
     float sl = std::sqrt(cam[72] * cam[72] + cam[73] * cam[73] + cam[74] * cam[74]);
@@ -196,7 +202,7 @@ int main(int argc, char **argv) {
         const float l = std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z); const V d{r.x / l, r.y / l, r.z / l};
         V n{0, 1, 0}; int what = 0; float t = trace(V{cx, cy, cz}, d, cx, cz, cy, n, what);
         const float tw = d.y < -1e-4f ? level / d.y : -1.0f;
-        if (tw > 0 && tw < 400 && (t < 0 || tw < t)) { t = tw; what = 3; n = {0, 1, 0}; }
+        if (seq) t = -1.0f; else if (tw > 0 && tw < 400 && (t < 0 || tw < t)) { t = tw; what = 3; n = {0, 1, 0}; }
         float *c = &col[((size_t)y * w + x) * 4], *q = &nd[((size_t)y * w + x) * 4];
         c[3] = 1;
         if (t < 0) {
@@ -243,9 +249,20 @@ int main(int argc, char **argv) {
         SDL_WaitForGPUFences(dev, true, &fe, 1);
         SDL_ReleaseGPUFence(dev, fe);
     };
-    frame(1);
+    if (!seq) frame(1);
     SDL_GPUTransferBufferCreateInfo dc{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, w * h * 16};
     SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &dc);
+    for (int sh = -40; sh < std::max(seq, 1); sh++) {
+    if (!seq) sh = 0; else {
+        float now[532]; memcpy(now, cam, sizeof now); look(now, yaw + sh * turn); now[70] += sh * tick; now[64] += sh * tick * drive;
+        p = air::makeParams(now, off, s, true);
+        SDL_GPUCommandBuffer *c = SDL_AcquireGPUCommandBuffer(dev);
+        SDL_GPUColorTargetInfo ci{}; ci.texture = tc; ci.load_op = SDL_GPU_LOADOP_CLEAR; ci.clear_color = {0.25f, 0.42f, 0.66f, 1}; ci.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_EndGPURenderPass(SDL_BeginGPURenderPass(c, &ci, 1, nullptr));
+        SDL_SubmitGPUCommandBuffer(c);
+        frame(1);
+        if (sh < 0) continue;
+    }
     SDL_GPUCommandBuffer *c = SDL_AcquireGPUCommandBuffer(dev);
     SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(c);
     SDL_GPUTextureRegion rg{}; rg.texture = tc; rg.w = w; rg.h = h; rg.d = 1;
@@ -258,8 +275,10 @@ int main(int argc, char **argv) {
     std::vector<unsigned char> out((size_t)w * h * 3);
     std::atomic<int> bad{0};
     rows((int)h, [&](int y) { for (size_t i = (size_t)y * w, n = i + w; i < n; i++) for (int k = 0; k < 3; k++) { const float v = px[i * 4 + k]; if (!(v >= 0 && v < 100)) bad++; out[i * 3 + k] = (unsigned char)(std::min(std::max(v, 0.0f), 1.0f) * 255 + 0.5f); } });
-    f = fopen(argv[2], "wb"); fprintf(f, "P6\n%u %u\n255\n", w, h); fwrite(out.data(), 1, out.size(), f); fclose(f);
+    f = fopen((std::string(argv[2]) + (seq ? "-" + std::to_string(sh) + ".ppm" : "")).c_str(), "wb"); fprintf(f, "P6\n%u %u\n255\n", w, h); fwrite(out.data(), 1, out.size(), f); fclose(f);
+    SDL_UnmapGPUTransferBuffer(dev, tb);
     printf("bad values: %d\n", bad.load());
+    }
     if (shots == 1000) {  // each of the looks by itself, and all, at the three qualities
         const air::Settings def = s;
         for (int q = 0; q < 3; q++) {

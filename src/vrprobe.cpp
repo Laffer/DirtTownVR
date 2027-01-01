@@ -89,7 +89,7 @@ typedef struct {
 } JumpTable;
 }
 
-#define VR_VERSION "v1.1.10"
+#define VR_VERSION "v1.1.11"
 #define VR_VERSION_W L"" VR_VERSION  // follows VR_VERSION (was a separate string that stopped at v0.9.49)
 // Marker the launcher reads from vrprobe.dll to show which version is installed.
 extern "C" {
@@ -4702,8 +4702,7 @@ static void airDraw(SDL_GPUCommandBuffer *cmd, const AirPass &a) {
              now.shore, now.detail, now.shine, now.leaf, now.patches, g_airR.looksReady() ? "ready" : "NOT ready", (unsigned)g_groundPipe.size(), (unsigned)g_machPipe.size(), (unsigned)g_treePipe.size(), (unsigned)g_grassPipe.size(), a.lit ? "" : ", scene texture NOT found");
     }
     if (g_airDrawn++ == 0 || g_airDrawn % 5400 == 0) {
-        Uint32 lw, lh;
-        air::lowSize(g_air.quality, w, h, lw, lh);
+        const Uint32 lw = air::domeSize(g_air.quality), lh = lw;
         logf("clouds and water: %u frames, water in %u; clouds %s at %ux%u for %ux%u (share %.2f, set %+.0f %%, %d layers, shadows %.2f, base %.0f m, %.0f m thick), reflections %s (%.2f, ripples %.2f), shadow map %s, eye at %.1f %.1f %.1f, sun %.2f %.2f %.2f",
              g_airDrawn, waterFrames, g_air.clouds ? "on" : "off", lw, lh, w, h, gc[kCloudCover], g_air.active().cloudAmount, g_air.active().cloudLayers, gc[air::kCloudDark], gc[128], g_air.cloudThick, g_air.water ? "on" : "off", g_air.mirror, g_air.ripples,
              shadow ? "yes" : "no", gc[64], gc[65], gc[66], gc[72], gc[73], gc[74]);

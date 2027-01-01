@@ -10,7 +10,7 @@ struct AirParams {
     float4 lit, shade;          // cloud colours in the sun and in shade
     float4 sunDir, sunCol;      // sunCol.w: how dark the shadows of the clouds are, 0..1
     float4 map;                 // cloud pattern map: centre x, z (moves with the wind), half size (m), 1 / its texels
-    float4 size;                // low resolution w, h, full resolution w, h
+    float4 size;                // zw: full resolution w, h
     float4 shMain, shFar;       // the game's shadow map: main part, far part
     float4 invX, invY, invZ;    // from a place relative to the eye to x*z, y*z and z of the picture
     float4 wat;                 // water: extra mirror 0..1, size of the waves (slope), steps, angle of a pixel; steps 0 = off
@@ -21,9 +21,11 @@ struct AirParams {
     float4 vm0, vm1, vm2;       // from the camera's axes to the world's
     float4 look;                // layers of cloud 1..3, rain on the water 0..1, wet shores, ground detail, each 0..1
     float4 look2;               // shine 0..1, nearest it is drawn (m), rays for each pixel of the mirrored picture
-    float4 look3;               // how much the filter of the clouds keeps edges, half-size picture w, h, angle of a full pixel
+    float4 look3;               // yz: half-size picture w, h, w: angle of a full pixel
     float4 gnd;                 // light from the ground
     float4 veg;                 // light through leaves, patches of colour, each 0..1
+    float4 dome;                // the pictures of the sky: how far the newer one is faded in, angle of a pixel of theirs, their width in pixels
+    float4 domeA, domeB;        // where the eye was for the older and the newer one, w: when
 };
 cbuffer A : register(b0, space3) { AirParams A; };
 
@@ -32,6 +34,16 @@ Texture2D<float4> T1 : register(t1, space2);  SamplerState S1 : register(s1, spa
 Texture2D<float4> T2 : register(t2, space2);  SamplerState S2 : register(s2, space2);
 Texture3D<float4> T3 : register(t3, space2);  SamplerState S3 : register(s3, space2);
 Texture2D<float4> T4 : register(t4, space2);  SamplerState S4 : register(s4, space2);
+Texture2D<float4> T5 : register(t5, space2);  SamplerState S5 : register(s5, space2);
+
+// A picture of so many pixels through a soft filter that hides them (cubic B-spline, four linear samples).
+float4 soft(Texture2D<float4> t, SamplerState l, float2 uv, float2 size) {
+    const float2 p = uv * size - 0.5, i = floor(p), f = p - i, f2 = f * f, f3 = f2 * f;
+    const float2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0, w3 = f3 / 6.0, w2 = 1.0 - w0 - w1 - w3;
+    const float2 a = w0 + w1, b = w2 + w3, ua = (i - 0.5 + w1 / a) / size, ub = (i + 1.5 + w3 / b) / size;
+    return (t.SampleLevel(l, ua, 0) * a.x + t.SampleLevel(l, float2(ub.x, ua.y), 0) * b.x) * a.y
+         + (t.SampleLevel(l, float2(ua.x, ub.y), 0) * a.x + t.SampleLevel(l, ub, 0) * b.x) * b.y;
+}
 
 struct VOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 VOut vs_full(uint id : SV_VertexID) {
@@ -84,7 +96,7 @@ float cloudAt(float3 p, bool fine, float foot, float4 lay) {
     const float k2 = fine ? saturate(1.5 - foot / 2.2) : 0.0;
     if (k2 > 0.0 && e > -0.05 && e < 0.20) e -= k2 * (0.11 * (1.0 - T3.SampleLevel(S3, w.zxy / 23.0, 0).g) - 0.058);
     if (fine) e -= 0.03;
-    return saturate(e / ((0.12 - 0.035 * A.shade.w) * (1.0 - 0.4 * k2))) * (upper ? 0.6 : 1.0);
+    return saturate(e / (0.12 - 0.035 * A.shade.w)) * (upper ? 0.6 : 1.0);
 }
 // Clouds far away take on the colour of the sky in front of them (t: m), and are gone where the pattern map ends.
 float cloudVeil(float t) { const float q = t / 7500.0; return 1.0 - exp(-q * sqrt(q)); }
@@ -130,24 +142,25 @@ float4 wisps(float3 d) {
     const float mu = saturate(dot(d, A.sunDir.xyz));
     return float4(a * lerp(lerp(A.shade.rgb, A.lit.rgb, 0.8) + A.sunCol.rgb * 0.25 * pow(mu, 12.0), skyAt(d), 0.6 * cloudVeil(0.45 * t)), a);
 }
-// one layer along dir, in front of what is there already behind T; j: 0..1, a different place in the step for each pixel
-void cloudLayer(float3 dir, float j, float4 lay, int n, int m, inout float3 L, inout float T) {
+// one layer along dir, in front of what is there already behind T; j: 0..1, a different place in the step for each pixel of the sky's picture.
+// H: height of the cloud seen, times its share, and that share.
+void cloudLayer(float3 dir, float j, float4 lay, int n, int m, inout float3 L, inout float T, inout float2 H) {
     const float t0 = (lay.x - A.cam.y) / dir.y, shown = cloudShown(t0);
     if (shown <= 0.0 || T < 0.01 || A.cam.y >= lay.x) return;
-    const float mu = dot(dir, A.sunDir.xyz), sil = 0.05 * hg(mu, 0.75), pixel = 2.0 * length(A.rayY.xyz) / A.size.y;
+    const float mu = dot(dir, A.sunDir.xyz), sil = 0.05 * hg(mu, 0.75);
     const float dt = (lay.y + lay.z) / dir.y / n;
-    float cT = 1.0, veil = 0.0, empty = 1.0, tau = 0.0;
+    float cT = 1.0, veil = 0.0, empty = 1.0, tau = 0.0, high = 0.0;
     bool lightNow = true;
     float3 cL = 0.0;
     for (int i = 0; i < n && cT > 0.02; i++) {
-        const float at = t0 + (i + j) * dt, foot = at * pixel;
+        const float at = t0 + (i + j) * dt, foot = max(at * A.dome.y, 0.2 * dt);  // nor detail finer than the steps
         const float3 p = A.cam.xyz + dir * at;
         const float d = cloudAt(p, true, foot, lay);
         if (d <= 0.0) { empty = 1.0; lightNow = true; continue; }
         float len = dt;
         if (empty > 0.5) {  // where the cloud begins, not where the step happened to land
             float lo = max(at - dt, t0), hi = at;
-            for (int k = 0; k < 2; k++) { const float h = 0.5 * (lo + hi); if (cloudAt(A.cam.xyz + dir * h, true, foot, lay) > 0.0) hi = h; else lo = h; }
+            for (int k = 0; k < 3; k++) { const float h = 0.5 * (lo + hi); if (cloudAt(A.cam.xyz + dir * h, true, foot, lay) > 0.0) hi = h; else lo = h; }
             len = at - hi + 0.5 * dt;
             empty = 0.0;
         }
@@ -163,74 +176,65 @@ void cloudLayer(float3 dir, float j, float4 lay, int n, int m, inout float3 L, i
         const float3 c = lerp(A.shade.rgb * (0.86 - 0.06 * A.shade.w + (0.22 + 0.18 * A.shade.w) * h), A.lit.rgb * 1.06, saturate(e * 1.12 - 0.06)) + A.sunCol.rgb * sil * exp(-tau * 0.8);
         const float a = exp(-d * 0.055 * min(len, 60.0));
         veil += cT * (1.0 - a) * cloudVeil(at);
+        high += cT * (1.0 - a) * p.y;
         cL += cT * (1.0 - a) * c;
         cT *= a;
     }
     const float full = 1.0 - cT;
     cT = saturate((cT - 0.02) / 0.98);
-    if (full > 1e-4) cL = lerp(cL * ((1.0 - cT) / full), (1.0 - cT) * skyAt(dir), veil / full);
+    if (full > 1e-4) {
+        cL = lerp(cL * ((1.0 - cT) / full), (1.0 - cT) * skyAt(dir), veil / full);
+        H += T * shown * (1.0 - cT) * float2(high / full, 1.0);
+    }
     L += T * shown * cL;
     T *= lerp(1.0, cT, shown);
 }
-struct AirOut { float4 c : SV_Target0; float d : SV_Target1; };  // c: light added, share of the scene that stays; d: distance along the view axis
-AirOut fs_air(VOut v) {
-    AirOut o;
-    const float2 full = floor(v.uv * A.size.zw);
-    const float vd = min(T0.Load(int3(int2(full), 0)).w, 60000.0);
-    const bool sky = vd > 50000.0;
-    const float3 r = A.rayC.xyz + (v.uv.x * 2.0 - 1.0) * A.rayX.xyz + (1.0 - v.uv.y * 2.0) * A.rayY.xyz;
-    const float3 dir = normalize(r);
-    static const float bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};  // smoothed away by fs_blur
-    const uint2 px = uint2(v.pos.xy) & 3;
-    const float j = (bayer[px.y * 4 + px.x] + 0.5) / 16.0;
+// The sky is drawn once for both eyes, as a picture that lies still in the world: the upper half of an octahedron, unfolded into a square
+// (straight up in the middle, the horizon along the edges). A few rows of it each frame; meanwhile the last two finished ones are shown.
+float3 domeDir(float2 uv) {
+    const float2 e = uv * 2.0 - 1.0, p = 0.5 * float2(e.x + e.y, e.x - e.y);
+    return normalize(float3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y));
+}
+float2 domeUv(float3 d) { const float2 p = d.xz / (abs(d.x) + abs(d.y) + abs(d.z)); return 0.5 + 0.5 * float2(p.x + p.y, p.x - p.y); }
+float lowMiddle() { return A.cld.x + 0.3 * (A.cld.y + lowLayer().z); }
+struct DomeOut { float4 c : SV_Target0; float h : SV_Target1; };  // c: light added, share of the scene that stays; h: height of what is seen (m)
+DomeOut fs_dome(VOut v) {
+    DomeOut o;
+    const float3 dir = domeDir(v.uv);
     float3 L = 0.0;
     float T = 1.0;
-
-    if (sky && A.cld.w > 0.5 && dir.y > 0.01) {
-        const int n = (int)(A.cld3.x * (1.0 + 0.6 * saturate(A.cld.x / dir.y / 5000.0))), m = (int)A.cld3.y;
-        cloudLayer(dir, j, lowLayer(), n, m, L, T);
-        if (A.look.x > 1.5) cloudLayer(dir, j, midLayer(), n / 2, 3, L, T);
-        if (A.look.x > 2.5 && T > 0.01) { const float4 w = wisps(dir); L += T * w.rgb; T *= 1.0 - w.a; }
+    static const float bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};  // smoothed away by soft()
+    const uint2 px = uint2(v.pos.xy) & 3;
+    const float j = (bayer[px.y * 4 + px.x] + 0.5) / 16.0;
+    float2 H = float2(0.02 * lowMiddle(), 0.02);
+    if (dir.y > 0.01) {
+        const int n = (int)A.cld3.x, m = (int)A.cld3.y;
+        cloudLayer(dir, j, lowLayer(), n, m, L, T, H);
+        if (A.look.x > 1.5) cloudLayer(dir, j, midLayer(), n / 2, 3, L, T, H);
+        if (A.look.x > 2.5 && T > 0.01) { const float4 w = wisps(dir); L += T * w.rgb; H += T * w.a * float2(A.cld.x * 7.0 + 600.0, 1.0); T *= 1.0 - w.a; }
     }
     o.c = float4(L, T);
-    o.d = vd;
+    o.h = H.x / H.y;
     return o;
 }
-
-// 4 x 4 average over the dither pattern, only over pixels at about the same distance
-float4 fs_blur(VOut v) : SV_Target0 {
-    const int2 p = int2(v.pos.xy), hi = int2(A.size.xy) - 1;
-    const float d = T1.Load(int3(p, 0)).r, me = T0.Load(int3(p, 0)).a;
-    float4 s = 0.0;
-    float w = 0.0;
-    for (int y = -2; y < 2; y++)
-        for (int x = -2; x < 2; x++) {
-            const int3 q = int3(clamp(p + int2(x, y), 0, hi), 0);
-            const float k = max(1.0 - abs(T1.Load(q).r - d) / (0.08 * d + 0.3), 0.0) + 1e-4;
-            const float4 c = T0.Load(q);
-            const float u = (c.a - me) * A.look3.x, l = k / (1.0 + u * u);  // the edge of a cloud stays an edge
-            s += c * l;
-            w += l;
-        }
-    return s / w;
+// Where a picture taken from eye.xyz at the time eye.w shows the cloud that is seen along d now: the wind has carried it on and the eye has moved.
+float2 domeThen(float3 d, float h, float4 eye) {
+    const float3 p = A.cam.xyz + d * ((h - A.cam.y) / max(d.y, 0.004));
+    float3 then = p - eye.xyz;
+    then.xz += A.cld2.zw * (A.cam.w - eye.w);
+    then.y = max(then.y, 1.0);
+    return domeUv(then);
 }
-// onto the full picture: the four nearest pixels of the small one, those at this pixel's distance first
-float4 fs_up(VOut v) : SV_Target0 {
-    const float d = min(T2.Load(int3(int2(v.pos.xy), 0)).w, 60000.0);
-    const float2 f = v.uv * A.size.xy;  // fs_blur's average sits half a pixel up and to the left: cancels the half pixel of the centres
-    const int2 b = int2(floor(f)), hi = int2(A.size.xy) - 1;
-    const float2 t = frac(f);
-    float4 s = 0.0;
-    float w = 0.0;
-    for (int i = 0; i < 4; i++) {
-        const int2 o = int2(i & 1, i >> 1);
-        const int3 q = int3(clamp(b + o, 0, hi), 0);
-        const float2 g = lerp(1.0 - t, t, float2(o));
-        const float k = (g.x * g.y + 1e-3) * (max(1.0 - abs(T1.Load(q).r - d) / (0.10 * d + 0.3), 0.0) + 1e-4);
-        s += T0.Load(q) * k;
-        w += k;
-    }
-    return s / w;
+float4 domeLook(Texture2D<float4> c, Texture2D<float4> high, SamplerState s, float3 d, float4 eye) {
+    const float h = soft(high, s, domeThen(d, lowMiddle(), eye), A.dome.z).r;
+    return soft(c, s, domeThen(d, max(h, A.cam.y + 1.0), eye), A.dome.z);
+}
+// onto the full picture (light + scene * a). T0: normal / distance, T1, T2: the older picture of the sky and its heights, T4, T5: the newer
+float4 fs_sky(VOut v) : SV_Target0 {
+    if (T0.Load(int3(int2(v.pos.xy), 0)).w <= 50000.0) discard;
+    const float3 d = normalize(A.rayC.xyz + (v.uv.x * 2.0 - 1.0) * A.rayX.xyz + (1.0 - v.uv.y * 2.0) * A.rayY.xyz);
+    if (d.y <= 0.01) discard;
+    return lerp(domeLook(T1, T2, S1, d, A.domeA), domeLook(T4, T5, S1, d, A.domeB), A.dome.x);
 }
 
 // ---- water. The game's shaders mix in a plain sky colour by the angle, as if the water were flat. This takes that out again and puts in
@@ -392,13 +396,9 @@ float2 rings(float2 xz, float foot, float s) {
     }
     return o;
 }
-// The small picture there, a: how much of it is water. A soft filter (cubic B-spline, four linear samples) hides its pixels.
+// The small picture there, a: how much of it is water.
 float4 mirrored(float2 uv, float3 was) {
-    const float2 p = uv * A.wsize.xy - 0.5, i = floor(p), f = p - i, f2 = f * f, f3 = f2 * f;
-    const float2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0, w3 = f3 / 6.0, w2 = 1.0 - w0 - w1 - w3;
-    const float2 a = w0 + w1, b = w2 + w3, ua = (i - 0.5 + w1 / a) / A.wsize.xy, ub = (i + 1.5 + w3 / b) / A.wsize.xy;
-    const float4 s = (T0.SampleLevel(S0, ua, 0) * a.x + T0.SampleLevel(S0, float2(ub.x, ua.y), 0) * b.x) * a.y
-                   + (T0.SampleLevel(S0, float2(ua.x, ub.y), 0) * a.x + T0.SampleLevel(S0, ub, 0) * b.x) * b.y;
+    const float4 s = soft(T0, S0, uv, A.wsize.xy);
     return s.a > 1e-3 ? float4(s.rgb / s.a, s.a) : float4(was, 0.0);
 }
 float4 fs_wmix(VOut v) : SV_Target0 {

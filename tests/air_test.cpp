@@ -244,3 +244,12 @@ TEST(rain_is_told_from_snow_and_fades_with_the_game) {
     s.turn(air::Settings::kRain, false);
     CHECK(air::makeParams(camBlock().data(), off, s, true).look[1] == 0.0f);
 }
+
+TEST(the_sky_picture_is_kept_while_driving_and_drawn_anew_after_a_jump) {
+    const float a[4] = {100.0f, 10.0f, 50.0f, 3600.0f}, drive[4] = {115.0f, 11.0f, 50.0f, 3600.7f}, away[4] = {400.0f, 10.0f, 50.0f, 3600.0f}, later[4] = {100.0f, 10.0f, 50.0f, 3700.0f};
+    CHECK(!air::domeFar(a, a) && !air::domeFar(a, drive));
+    CHECK(air::domeFar(a, away) && air::domeFar(a, later) && air::domeFar(later, a));
+    const float bad[4] = {std::nanf(""), 0.0f, 0.0f, 0.0f};
+    CHECK(air::domeFar(bad, a));
+    for (int q = 0; q < 3; q++) CHECK(air::domeSize(q) % air::domeFrames(q) == 0);
+}

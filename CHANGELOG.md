@@ -1620,3 +1620,7 @@ Performance work from a user's report (fast turns while digging miss frames; tha
 - Water reflections are smoother: the edges of what the water mirrors are no longer jagged or dotted, at every **Graphics quality**.
 - Volumetric clouds are sharper, with finer detail at their edges, most of all at high **Graphics quality**. They take a little more GPU
   time there.
+
+## v1.1.11
+- Volumetric clouds are steady now: they no longer flicker or crawl while you turn your head or drive, and both eyes see exactly the same cloud.
+- They show about twice as much detail at every quality setting, and cost less GPU time while you look at the sky.
